@@ -2,15 +2,15 @@
   "createdAt" : "2026-12-27T01:43:33.472Z",
   "dependencies" : [
     "phone-images",
-    "link-integrate"
+    "mobile-check"
   ],
-  "details" : "Integrate reviewed 4441ff6 after 3cd7498, preserving audience and reply handling. Verify Mac Cmd-V and picker, preview/removal, image-only and text sends, phone image delivery, draft failure and scoped access in final candidate.",
+  "details" : "Integrate 4441ff6 onto f6c73fc preserving session checks and scoped authority. Test uploads through localImage, revoked sessions, malformed images, WebKit and drafts. Coordinate with Mobile control service on optional replyingTo and merge points. Use separate scratch directory, no edits to shared checkout files. Combined reply + upload tests at final landing.",
   "id" : "image-check",
   "labels" : [
     "P1"
   ],
   "parentID" : "image-input",
   "status" : "todo",
-  "title" : "Integrate phone images and verify Mac clipboard-to-provider flow",
-  "updatedAt" : "2026-12-27T01:52:20.614Z"
+  "title" : "Port paired phone images and verify delivery",
+  "updatedAt" : "2026-12-27T02:23:49.347Z"
 }

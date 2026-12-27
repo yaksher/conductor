@@ -1,16 +1,15 @@
 {
   "createdAt" : "2026-12-27T01:37:15.543Z",
   "dependencies" : [
-    "reply-chat",
-    "combined-audience"
+    "reply-chat"
   ],
-  "details" : "Integrate Mac replies. Phone sends only optional replyingTo local item ID, display TranscriptItem.reply with source jump, preserve drafts. Use ProjectEngine.submit(_:to:files:steer:replyingTo:) and enforce audience and thread at lookup, send, display and jump. Never expose hidden excerpts to For You or attachments. In PromptContext.swift add reply.promptContext before label outside section caching. Suppress duplicate quoted report while advancing report cursor. Verify mobile, main, queued and steering cases.",
+  "details" : "Port de46635 to f6c73fc. Own reply core, prompt and Mac UI, no mobile files. Keep ProjectEngine.submit(_:to:files:steer:replyingTo:) and TranscriptItem.reply API. Place reply.promptContext before label outside cache, avoid duplicate report while advancing cursor. Test main, queued and steering cases. Coordinate API with mobile replies and provide landing notes for audience filtering at lookup/send/display/jump and overlapping links. No hidden excerpts or attachment contents.",
   "id" : "reply-integrate",
   "labels" : [
-
+    "P1"
   ],
   "parentID" : "replies",
   "status" : "todo",
-  "title" : "Integrate replies with mobile, prompt delivery and audience filters",
-  "updatedAt" : "2026-12-27T01:40:52.417Z"
+  "title" : "Port Mac replies and prompt delivery to the candidate",
+  "updatedAt" : "2026-12-27T02:23:49.347Z"
 }

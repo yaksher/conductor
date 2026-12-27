@@ -1,0 +1,19 @@
+{
+  "createdAt" : "2026-12-27T02:23:49.346Z",
+  "dependencies" : [
+    "spawn-models",
+    "combined-audience",
+    "reply-integrate",
+    "link-integrate",
+    "capacity-audience-check"
+  ],
+  "details" : "Land reviewed audience, file and reply changes together. Preserve .capacity internal visibility, user steering, scoped history and safe file handling. Verify filters, source jumps, model controls and reply interactions.",
+  "id" : "assemble-chat",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "combined-build",
+  "status" : "todo",
+  "title" : "Combine independent chat patches and verify visibility",
+  "updatedAt" : "2026-12-27T02:23:49.347Z"
+}

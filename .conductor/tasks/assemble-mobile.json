@@ -1,0 +1,18 @@
+{
+  "createdAt" : "2026-12-27T02:23:49.346Z",
+  "dependencies" : [
+    "reply-phone",
+    "image-check",
+    "mac-image-check",
+    "assemble-chat"
+  ],
+  "details" : "Verify combined phone reply and image submission with scoped access, audience filtering, hidden excerpts, failures, drafts, main and worker delivery. Include Mac image tests and fixes.",
+  "id" : "assemble-mobile",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "combined-build",
+  "status" : "todo",
+  "title" : "Combine phone replies and images with Mac input tests",
+  "updatedAt" : "2026-12-27T02:23:49.347Z"
+}

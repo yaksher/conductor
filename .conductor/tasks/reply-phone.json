@@ -1,0 +1,16 @@
+{
+  "createdAt" : "2026-12-27T02:23:49.346Z",
+  "dependencies" : [
+    "reply-chat",
+    "mobile-check"
+  ],
+  "details" : "Implement mobile-only reply UI, DTO and service tests. Base f6c73fc with de46635 reply API locally for testing. Submit only optional replyingTo local item ID to ProjectEngine.submit(_:to:files:steer:replyingTo:), show TranscriptItem.reply with same-thread source jump, retain drafts on failure. Reject missing, stale, other-thread or invisible sources. Include only mobile reply deltas, not base reply or image changes. Coordinate wire fields with Phone images and Message replies.",
+  "id" : "reply-phone",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "replies",
+  "status" : "todo",
+  "title" : "Add paired phone replies and source navigation",
+  "updatedAt" : "2026-12-27T02:23:49.347Z"
+}
