@@ -49,8 +49,11 @@ extension ProjectEngine {
         }
         clock?.cancel()
         clock = Task { [weak self] in
+            var ticks = 0
             while !Task.isCancelled {
                 await self?.tick()
+                if ticks % 6 == 0 { await self?.cleanCompletedWorkspaces() }
+                ticks += 1
                 do { try await Task.sleep(for: .seconds(10)) } catch { break }
             }
         }

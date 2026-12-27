@@ -376,13 +376,20 @@ extension ProjectEngine {
             throw ConductorError("The worktree is unavailable.")
         }
         let occupants = state.agents.values.filter { $0.workspaceID == id }
+        guard !sideWorkspaceUsers.values.contains(id) else {
+            throw ConductorError("Wait for the side chat to finish reading this worktree before removing it.")
+        }
         guard occupants.allSatisfy({ $0.run == nil && $0.assignment == nil && $0.queue.isEmpty }) else {
             throw ConductorError("Stop work and clear queued messages before removing this worktree.")
         }
         blockedWorkspaces.insert(id)
         defer { blockedWorkspaces.remove(id) }
         try await Task.detached(priority: .utility) { [worktrees] in try worktrees.remove(path: tree.git.path) }.value
-        for agent in occupants {
+        retireWorkspace(id)
+    }
+
+    func retireWorkspace(_ id: String) {
+        for agent in state.agents.values where agent.workspaceID == id {
             state.agents[agent.id]?.retired = true
             state.agents[agent.id]?.workspaceID = nil
             if let thread = agent.threadID {

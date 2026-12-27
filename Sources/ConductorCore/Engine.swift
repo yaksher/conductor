@@ -72,6 +72,8 @@ public actor ProjectEngine {
     }
     var sideChats = [SideChat]()
     var sideChatTasks = [UUID: Task<Void, Never>]()
+    // A cancelled reply or a detached read can outlive its visible chat.
+    var sideWorkspaceUsers = [UUID: String]()
     let sideChatReply: @Sendable (SideChat) async throws -> String
     var provider: (any InferenceProvider)?
     var listener: Task<Void, Never>?

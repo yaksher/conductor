@@ -81,6 +81,10 @@ Use **Project Settings → Project → Show local project data** to locate the j
 
 [GitWorktrees](../Sources/ConductorCore/GitWorktrees.swift) creates `conductor/…` branches from committed HEAD. It attempts copy-on-write cloning for eligible files and falls back to Git materialization. Dirty or untracked files in the main checkout are excluded. External filters, hooks and automatic network downloads are disabled during setup. Repositories using Git LFS or submodules may need additional preparation. Managed checkout removal requires a clean worktree, including ignored and untracked files. It retains the Git branch.
 
+The local service clock checks completed worktrees at startup and about once a minute. Automatic cleanup runs only in solo mode with the project on `main` and no pending multiplayer jobs or results. Checkouts belonging to a multiplayer session stay intact after leaving. Each local worker in a shared checkout must have at least one assigned ticket and all must be done. The scan reads the ticket store without changing queues. It checks all occupants, including helpers, for work, pauses, failures, approvals and enabled schedules. Active side replies and detached checkout reads hold the workspace until they finish, even after cancellation.
+
+The engine checks ownership, Git operation markers, ancestry and cleanliness off the dispatcher first. Before removing a candidate it rechecks tickets, activity and Git state without yielding the project actor. Git removes only the registered checkout without force. Conductor releases idle provider threads and retains the agents’ transcript history.
+
 The journal uses SQLite WAL and FTS5 with a single writer lock. Active runs left at shutdown recover paused. Review the repository and queue before resuming to avoid repeating a partially completed action. A storage error stops dispatch. Shell reads use a separate read-only connection. Shell writes use a per-process temporary mailbox with per-agent signatures. A queued shell submission is asynchronous. Use `project_board` for a confirmed post.
 
 ## Native UI

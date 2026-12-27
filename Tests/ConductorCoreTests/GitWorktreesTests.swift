@@ -25,6 +25,49 @@ final class GitWorktreesTests: XCTestCase {
         try fs.removeItem(at: temporary)
     }
 
+    func testAutomaticRemovalRequiresMergedTipAndCleanFiles() throws {
+        try prepare()
+        let ws = try worktrees.create(id: "automatic", title: "Cleanup")
+        try git("commit", "--allow-empty", "-qm", "Feature", at: ws.path)
+        XCTAssertThrowsError(try worktrees.remove(path: ws.path, mergedWorkspace: ws))
+        try git("merge", "--ff-only", ws.branch)
+        try write("keep", to: "ignore.txt", at: ws.path)
+        XCTAssertThrowsError(try worktrees.remove(path: ws.path, mergedWorkspace: ws))
+        try fs.removeItem(at: ws.path.appendingPathComponent("ignore.txt"))
+        try worktrees.remove(path: ws.path, mergedWorkspace: ws)
+        XCTAssertFalse(fs.fileExists(atPath: ws.path.path))
+        try git("rev-parse", "--verify", ws.branch)
+    }
+
+    func testAutomaticRemovalRejectsWrongMainLocksSwitchedBranchesAndHiddenChanges() throws {
+        try prepare()
+        let ws = try worktrees.create(id: "guard", title: "Local")
+        func kept(line: UInt = #line) {
+            XCTAssertThrowsError(try worktrees.remove(path: ws.path, mergedWorkspace: ws), line: line)
+            XCTAssertTrue(fs.fileExists(atPath: ws.path.path), line: line)
+        }
+        try git("switch", "-qc", "not-main")
+        kept()
+        try git("switch", "-q", "main")
+        try git("worktree", "lock", "--", ws.path.path)
+        kept()
+        try git("worktree", "unlock", "--", ws.path.path)
+        let admin = try git("rev-parse", "--absolute-git-dir", at: ws.path)
+        let marker = URL(fileURLWithPath: admin).appendingPathComponent("CHERRY_PICK_HEAD")
+        try Data(ws.base.utf8).write(to: marker)
+        kept()
+        try fs.removeItem(at: marker)
+        try git("switch", "-qc", "switched", at: ws.path)
+        kept()
+        try git("switch", "-q", ws.branch, at: ws.path)
+        XCTAssertTrue(worktrees.canRemoveMerged(ws))
+        try write("local", to: "hidden", at: ws.path)
+        kept()
+        try git("update-index", "--assume-unchanged", "hidden", at: ws.path)
+        kept()
+        XCTAssertEqual(try read("hidden", at: ws.path), "local")
+    }
+
     private func prepare() throws {
         try write("ignore.txt\n", to: ".gitignore")
         try write("clean", to: "nested/file name")

@@ -224,12 +224,48 @@ public struct GitWorktrees: Sendable {
     /// Refuses unregistered directories, switched branches, and any uncommitted
     /// work, including ignored files that plain `git worktree remove` discards.
     public func remove(path: URL) throws {
-        let git = try GitCommand(root: root)
-        let workspace = try ownedWorkspace(at: path.standardizedFileURL, git: git)
-        try removeIfClean(workspace.path, git: git)
+        try remove(path: path, mergedWorkspace: nil)
+    }
+
+    func canRemoveMerged(_ workspace: GitWorkspace) -> Bool {
+        (try? checkedRemoval(at: workspace.path, expected: workspace)) != nil
+    }
+
+    func remove(path: URL, mergedWorkspace: GitWorkspace?) throws {
+        let path = path.standardizedFileURL
+        let git = try checkedRemoval(at: path, expected: mergedWorkspace)
+        try git.run(["worktree", "remove", "--", path.path])
+    }
+
+    private func checkedRemoval(at path: URL, expected: GitWorkspace?) throws -> GitCommand {
+        let git = try GitCommand(root: root, isolatedConfiguration: expected != nil)
+        let workspace = try ownedWorkspace(at: path, git: git)
+        if let expected {
+            guard workspace == expected,
+                  try git.run(["symbolic-ref", "HEAD"]).text == "refs/heads/main" else {
+                throw GitFailure("Automatic cleanup requires the original workspace and main checkout.")
+            }
+            let admin = try adminDirectory(of: workspace.path, git: git)
+            let primary = URL(fileURLWithPath: try git.run(["rev-parse", "--absolute-git-dir"]).text)
+            for directory in [primary, admin] {
+                for marker in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_START",
+                               "rebase-apply", "rebase-merge", "sequencer", "index.lock", "locked"] {
+                    var info = stat()
+                    guard lstat(directory.appendingPathComponent(marker).path, &info) != 0, errno == ENOENT else {
+                        throw GitFailure("A Git operation is in progress or the worktree is locked.")
+                    }
+                }
+            }
+            try git.run(["merge-base", "--is-ancestor", "refs/heads/" + workspace.branch, "refs/heads/main"])
+        }
+        return try cleanCommand(workspace.path, git: git)
     }
 
     private func removeIfClean(_ path: URL, git: GitCommand) throws {
+        try cleanCommand(path, git: git).run(["worktree", "remove", "--", path.path])
+    }
+
+    private func cleanCommand(_ path: URL, git: GitCommand) throws -> GitCommand {
         let git = try git.disablingFilters(at: path)
         let changes = try git.run(["status", "--ignored=matching"] + Self.statusOptions,
                                   at: path, limit: 1, truncate: true)
@@ -241,7 +277,7 @@ public struct GitWorktrees: Sendable {
         guard files.data.split(separator: 0).allSatisfy({ $0.first == 72 /* H */ }) else {
             throw GitFailure("Worktree has hidden index entries. Review them before removal.")
         }
-        try git.run(["worktree", "remove", "--", path.path])
+        return git
     }
 
     private func baseCommit(using git: GitCommand) throws -> String {

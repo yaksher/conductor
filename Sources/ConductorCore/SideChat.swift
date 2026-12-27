@@ -146,6 +146,7 @@ extension ProjectEngine {
             sideChats[index].error = "All subagents are busy. Try again when a slot opens."
             return
         }
+        sideWorkspaceUsers[token] = sideChats[index].workspaceID
         sideChats[index].isRunning = true
         sideChats[index].error = nil
         var input = sideChats[index]
@@ -163,6 +164,7 @@ extension ProjectEngine {
 
     private func finishSideChatReply(_ id: UUID, token: UUID, result: Result<String, Error>) {
         sideChatTasks.removeValue(forKey: id)
+        sideWorkspaceUsers.removeValue(forKey: token)
         defer { releaseSubagentSlot(token) }
         guard let index = sideChats.firstIndex(where: { $0.id == id }) else { return }
         sideChats[index].isRunning = false

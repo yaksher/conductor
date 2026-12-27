@@ -159,6 +159,9 @@ extension ProjectEngine {
             guard fields.keys.allSatisfy({ ["path", "offset"].contains($0) }),
                   let path = arguments["path"].string else { throw SideChatFailure.isolation }
             let offset = arguments["offset"].int ?? 0
+            let readID = UUID()
+            sideWorkspaceUsers[readID] = chat.workspaceID
+            defer { sideWorkspaceUsers.removeValue(forKey: readID) }
             let result = try await Task.detached(priority: .utility) {
                 try SideAccess.read(root: root, path: path, offset: offset)
             }.value
