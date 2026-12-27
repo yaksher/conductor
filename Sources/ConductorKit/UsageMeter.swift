@@ -42,23 +42,23 @@ struct UsageMeter: View {
             .popover(isPresented: $expanded, arrowEdge: .top) {
                 if let account = project.snapshot.account {
                     UsagePanel(account: account, now: tick.date) {
-                        Task {
-                            await project.engine.refreshUsage(force: true)
-                            await project.engine.refreshDailyUsage()
+                        project.run {
+                            try await project.client.refreshUsage(force: true)
+                            try await project.client.refreshDailyUsage()
                         }
                     } settings: {
                         expanded = false
                         project.sheet = .settings(.account)
                     }
                     .onChange(of: account.loadingLimits, initial: true) { _, loading in
-                        if !loading { Task { await project.engine.refreshDailyUsage() } }
+                        if !loading { Task { try? await project.client.refreshDailyUsage() } }
                     }
                 } else {
                     Text("Checking account…").padding()
                 }
             }
             .onChange(of: tick.date, initial: true) { _, _ in
-                if phase == .active { Task { await project.engine.refreshUsage() } }
+                if phase == .active { Task { try? await project.client.refreshUsage() } }
             }
         }
     }

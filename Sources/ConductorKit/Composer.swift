@@ -21,7 +21,7 @@ struct Composer: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            if !project.connected { ConnectionBanner(project: project) }
+            if !project.connected && !project.reconnecting { ConnectionBanner(project: project) }
             if let reply = draft.reply, reply.canDisplay(in: agent.id) {
                 HStack(alignment: .top) {
                     ReplyPreview(project: project, reply: reply, composing: true)
@@ -270,12 +270,12 @@ struct ConnectionBanner: View {
                 ProgressView().controlSize(.small)
                 Text("Complete sign-in in your browser.")
                 Spacer()
-                Button("Cancel") { project.run { try await project.engine.cancelLogin() } }
+                Button("Cancel") { project.run { try await project.client.cancelLogin() } }
             case .failed(let reason):
                 Symbol("exclamationmark.circle").foregroundStyle(Color.trouble)
                 Text(reason).lineLimit(3).help(reason)
                 Spacer()
-                Button("Retry") { Task { await project.engine.connect() } }
+                Button("Retry") { project.run { try await project.client.connect() } }
             case .offline, .connecting:
                 ProgressView().controlSize(.small)
                 Text("Connecting to local Codex…")

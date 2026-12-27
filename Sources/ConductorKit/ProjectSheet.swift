@@ -24,7 +24,7 @@ struct ProjectSheet: View {
             SheetForm(title: "Start a new Codex session?", submit: "Start New Session",
                       allowed: agent.canStartFreshSession, action: {
                 if let thread = agent.threadID {
-                    try await project.engine.startFreshSession(agent.id, replacing: thread)
+                    try await project.client.startFreshSession(agent.id, replacing: thread)
                 }
             }) {
                 Text("The next message to \(agent.name) will use a new Codex context with the latest project tools, prompts and shared memory.")
@@ -166,19 +166,19 @@ private struct DispatchSheet: View {
     var body: some View {
         SheetForm(title: title, submit: target != nil || machineID != nil ? "Assign" : "Create \(role.rawValue)", allowed: allowed, action: {
             if let target, let ticketID {
-                try await project.engine.assign(ticketID: ticketID, to: target, prompt: prompt, from: parentID)
+                try await project.client.assign(ticketID: ticketID, to: target, prompt: prompt, from: parentID)
                 project.show(target)
             } else {
                 let title = name.clean.isEmpty ? String((work?.title ?? "").prefix(100)) : name
                 if let machineID {
-                    let worker = try await project.engine.delegate(
+                    let worker = try await project.client.delegate(
                         Assignment(name: title, prompt: prompt, parentID: parentID, ticketID: ticketID), machineID: machineID)
                     project.toast("Dispatched " + worker.name)
                     return
                 }
                 let assignment = Assignment(name: title, prompt: prompt, role: role, parentID: parentID,
                                             workspaceID: treeID, ticketID: ticketID, model: model)
-                let worker = try await project.engine.delegate(assignment)
+                let worker = try await project.client.delegate(assignment)
                 if role == .subagent && parentID == Agent.mainID {
                     project.show(parentID)
                     project.toast("Dispatched " + worker.name)
@@ -300,7 +300,7 @@ private struct TicketSheet: View {
         SheetForm(title: isNew ? "New ticket" : "Edit ticket", submit: "Save & commit", allowed: !ticket.title.clean.isEmpty, action: {
             ticket.dependencies = split(dependencies)
             ticket.labels = split(tags)
-            try await project.engine.saveTickets([ticket])
+            try await project.client.saveTickets([ticket])
             project.toast("Ticket committed")
         }) {
             Labeled("Title") { TextField("What needs to change?", text: $ticket.title).textFieldStyle(.roundedBorder) }
@@ -352,7 +352,7 @@ private struct PostSheet: View {
     @State private var tags = ""
     var body: some View {
         SheetForm(title: "Post to the board", submit: targetID == nil ? "Post" : "Post and steer", allowed: !text.clean.isEmpty,
-                  action: { try await project.engine.post(text, tags: tags.split { $0 == "," || $0.isWhitespace }.map(String.init),
+                  action: { try await project.client.post(text, tags: tags.split { $0 == "," || $0.isWhitespace }.map(String.init),
                                                          recipient: targetID) }) {
             Labeled("Recipient") {
                 Picker("Recipient", selection: $targetID) {
@@ -384,7 +384,7 @@ private struct RemoveSheet: View {
     let tree: Workspace
     var body: some View {
         SheetForm(title: "Remove \(tree.name)?", submit: "Remove worktree", allowed: true, danger: true, action: {
-            try await project.engine.removeWorkspace(tree.id)
+            try await project.client.removeWorkspace(tree.id)
             project.show(Agent.mainID)
         }) {
             Text("This removes the clean checkout and ends its threads. The Git branch and local message history will remain available. Any local changes or untracked files will prevent removal.")

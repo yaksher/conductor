@@ -236,7 +236,7 @@ private struct TicketRow: View {
                         Button {
                             var change = ticket
                             change.status = value
-                            project.run { try await project.engine.saveTickets([change]) }
+                            project.run { try await project.client.saveTickets([change]) }
                         } label: { Label(value.title, systemImage: value.icon) }
                     }
                 } label: {

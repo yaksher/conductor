@@ -4,7 +4,7 @@ import XCTest
 
 @MainActor
 final class ReplyDraftTests: XCTestCase {
-    private func makeProject() async throws -> ProjectWindow {
+    private func makeProject() async throws -> (ProjectWindow, ProjectEngine) {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         let location = ProjectLocation(root: folder, storage: folder.appendingPathComponent("state"))
@@ -14,7 +14,7 @@ final class ReplyDraftTests: XCTestCase {
             await engine.shutdown()
             try FileManager.default.removeItem(at: folder)
         }
-        return ProjectWindow(engine: engine, initial: await engine.snapshot())
+        return (ProjectWindow(engine: engine, initial: await engine.snapshot()), engine)
     }
 
     private func waitFor(_ condition: () -> Bool) async throws {
@@ -26,10 +26,10 @@ final class ReplyDraftTests: XCTestCase {
     }
 
     func testInternalMainMessageCannotStartReplyOrJumpAcrossAudienceSwitch() async throws {
-        let project = try await makeProject()
+        let (project, engine) = try await makeProject()
         var hidden = TranscriptItem(agentID: "main", kind: .assistant, text: "Private coordination")
         hidden.audience = .coordination
-        await project.engine.record(hidden)
+        await engine.record(hidden)
         let quote = ReplyReference(hidden, in: .main)
         for mode in [StreamMode.fullStream, .forYou] {
             project.setStreamMode(mode)
@@ -55,8 +55,8 @@ final class ReplyDraftTests: XCTestCase {
     }
 
     func testCancelAndFailedSubmitPreserveDraftInOriginalThread() async throws {
-        let project = try await makeProject()
-        let other = try await project.engine.delegate(.init(name: "Lead", prompt: "", role: .coordinator))
+        let (project, engine) = try await makeProject()
+        let other = try await engine.delegate(.init(name: "Lead", prompt: "", role: .coordinator))
         let stale = TranscriptItem(agentID: "main", kind: .assistant, text: "Unavailable")
         let draft = project.draft
         let focus = draft.focusRequest
@@ -78,8 +78,10 @@ final class ReplyDraftTests: XCTestCase {
         XCTAssertTrue(project.draft === draft)
         XCTAssertEqual(draft.reply?.itemID, stale.id)
         project.submit()
+        XCTAssertTrue(project.hasPendingSends)
         project.show(other.id)
         try await waitFor { project.error != nil }
+        XCTAssertFalse(project.hasPendingSends)
         XCTAssertNil(project.draft.reply)
         XCTAssertEqual(draft.reply?.itemID, stale.id)
         XCTAssertEqual(draft.text, "My response")
@@ -87,8 +89,7 @@ final class ReplyDraftTests: XCTestCase {
     }
 
     func testJumpToPagedOutSourceAndSubmitFromHistory() async throws {
-        let project = try await makeProject()
-        let engine = project.engine
+        let (project, engine) = try await makeProject()
         try await engine.submit("Older message")
         let firstPage = try await engine.history("main")
         let original = try XCTUnwrap(firstPage.first)

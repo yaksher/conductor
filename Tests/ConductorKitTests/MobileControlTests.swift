@@ -28,12 +28,13 @@ final class MobileControlTests: XCTestCase {
         let chat = SideChat(title: "Side chat", context: "", approvalID: nil, model: .init())
         snapshot.sideChats = [chat]
         snapshot.state.agents["main"]?.run = Run(message: .init("Review", origin: .conductor))
-        let project = ProjectWindow(engine: engine, initial: snapshot)
+        let client = MobileClient(local: engine)
+        let project = ProjectWindow(engine: engine, initial: snapshot, mobileClient: client)
         let mobile = project.mobile
-        defer { mobile.stop() }
+        addTeardownBlock { try? await client.stop() }
         XCTAssertFalse(mobile.running)
         XCTAssertFalse(mobile.allowsApprovals)
-        mobile.beginPairing()
+        await mobile.beginPairing()?.value
         XCTAssertNil(mobile.pairing)
 
         let sheet = NSHostingView(rootView: MobileControlSheet(project: project))
@@ -94,26 +95,55 @@ final class MobileControlTests: XCTestCase {
                 .write(to: URL(fileURLWithPath: path).appendingPathComponent("side-chat-mobile.png"))
         }
         window.contentView = sheet
-        mobile.beginPairing()
+        await mobile.beginPairing()?.value
         XCTAssertNotNil(mobile.pairing)
         NotificationCenter.default.post(name: NSApplication.willResignActiveNotification, object: NSApp)
         XCTAssertNil(mobile.pairing)
-        mobile.beginPairing()
+        let deadline = ContinuousClock.now + .seconds(3)
+        while mobile.busy, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        let cancelled = try await client.status()
+        XCTAssertNil(cancelled.pairingExpiresAt)
+
+        // Detach while issuance is in flight. The code must be revoked even
+        // when the management service replies after the window disappears.
+        let issuing = try XCTUnwrap(mobile.beginPairing())
+        let timedOut = await studio.prepareToDetach(timeout: .zero)
+        XCTAssertFalse(timedOut)
+        let prepared = await studio.prepareToDetach()
+        XCTAssertTrue(prepared)
+        await issuing.value
+        XCTAssertNil(mobile.pairing)
+        // A declined handoff must leave the window usable.
+        await mobile.beginPairing()?.value
         XCTAssertNotNil(mobile.pairing)
+        let ready = await studio.prepareToDetach()
+        XCTAssertTrue(ready)
+        studio.detach()
+        let detached = try await client.status()
+        XCTAssertTrue(detached.running)
+        XCTAssertNil(detached.pairingExpiresAt)
+        let resumed = ProjectMobileControl(client: client)
+        await resumed.refresh()
+        XCTAssertTrue(resumed.running)
+        XCTAssertTrue(resumed.allowsApprovals)
+        XCTAssertEqual(resumed.origin, mobile.origin)
+        XCTAssertEqual(resumed.localPort, mobile.localPort)
+        await resumed.beginPairing()?.value
+        XCTAssertNotNil(resumed.pairing)
         await engine.disconnectMultiplayer()
-        mobile.beginPairing()
-        XCTAssertFalse(mobile.running)
-        XCTAssertNil(mobile.pairing)
-        XCTAssertNotNil(mobile.error)
-        mobile.stop()
-        XCTAssertFalse(mobile.running)
-        XCTAssertFalse(mobile.allowsApprovals)
-        XCTAssertNil(mobile.pairing)
-        XCTAssertNil(mobile.localPort)
-        XCTAssertTrue(mobile.origin.isEmpty)
+        await resumed.beginPairing()?.value
+        XCTAssertFalse(resumed.running)
+        XCTAssertNil(resumed.pairing)
+        XCTAssertNotNil(resumed.error)
+        await resumed.stop()
+        XCTAssertFalse(resumed.running)
+        XCTAssertFalse(resumed.allowsApprovals)
+        XCTAssertNil(resumed.pairing)
+        XCTAssertNil(resumed.localPort)
+        XCTAssertTrue(resumed.origin.isEmpty)
         await engine.shutdown()
-        await mobile.start(address: address, proxyPort: "8787", approvals: false)
-        XCTAssertFalse(mobile.running)
-        XCTAssertNotNil(mobile.error)
+        await resumed.start(address: address, proxyPort: "8787", approvals: false)
+        XCTAssertFalse(resumed.running)
+        XCTAssertNotNil(resumed.error)
     }
 }

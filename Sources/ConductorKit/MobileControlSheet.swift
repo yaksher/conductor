@@ -29,8 +29,8 @@ struct MobileControlSheet: View {
                         .lineLimit(1).truncationMode(.middle)
                 }
                 Spacer()
-                Label(mobile.running ? "On" : "Off", systemImage: "iphone")
-                    .foregroundStyle(mobile.running ? Color.success : Color.mutedInk)
+                Label(mobile.statusUnavailable ? "Unavailable" : mobile.running ? "On" : "Off", systemImage: "iphone")
+                    .foregroundStyle(mobile.statusUnavailable ? Color.warn : mobile.running ? Color.success : Color.mutedInk)
             }
             Line()
             ScrollView {
@@ -38,6 +38,7 @@ struct MobileControlSheet: View {
                     if mobile.running { sessions } else { setup }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading).padding(3)
+                .disabled(mobile.busy || mobile.statusUnavailable)
             }
             if let error = mobile.error {
                 Text(error).font(.callout).foregroundStyle(Color.trouble).lineLimit(3).textSelection(.enabled)
@@ -46,7 +47,7 @@ struct MobileControlSheet: View {
             HStack(spacing: 10) {
                 if mobile.running {
                     Button("Stop Mobile Control", role: .destructive) {
-                        mobile.stop()
+                        Task { await mobile.stop() }
                     }.foregroundStyle(Color.trouble)
                 } else if mobile.starting {
                     ProgressView().controlSize(.small)
@@ -62,12 +63,13 @@ struct MobileControlSheet: View {
                             approvals = false
                         }
                     }
-                    .buttonStyle(FilledStyle()).disabled(address.clean.isEmpty)
+                    .buttonStyle(FilledStyle()).disabled(address.clean.isEmpty || mobile.statusUnavailable)
                 }
-            }.disabled(mobile.starting)
+            }.disabled(mobile.starting || mobile.busy)
         }
         .padding(24).frame(width: 570, height: 526).background(Color.canvas)
         .interactiveDismissDisabled(mobile.starting)
+        .task { await mobile.refresh() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)) { _ in
             mobile.cancelPairing()
         }
@@ -130,9 +132,7 @@ struct MobileControlSheet: View {
                         .privacySensitive().textSelection(.enabled)
                     Spacer()
                     Button(copied ? "Copied" : "Copy Code") {
-                        let board = NSPasteboard.general
-                        board.clearContents()
-                        copied = board.setString(pairing.code, forType: .string)
+                        copied = PrivateClipboard.shared.copy(pairing.code)
                     }
                 }
                 Toggle("Include code in QR for automatic pairing", isOn: $includeCode)
@@ -173,7 +173,7 @@ struct MobileControlSheet: View {
                 }
             }
         }
-        Text("Closing the window keeps access on. Stop mobile control or quit Conductor to revoke all sessions.")
+        Text("Mobile access can stay on while Conductor runs in the background. Stop mobile control to revoke all sessions.")
             .font(.callout).foregroundStyle(Color.mutedInk)
     }
 }

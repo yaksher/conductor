@@ -3,39 +3,45 @@ import ConductorCore
 import Observation
 import SecurityInterface
 
-/// Each open project owns its listener. Nothing here is written to project settings or defaults.
+/// Only the management service owns the listener and paired sessions. A window
+/// keeps a status view and, briefly, the code it requested for the pairing sheet.
 @MainActor @Observable
 final class ProjectMobileControl {
-    private let engine: ProjectEngine
-    private var scope: UUID?
-    private var server: MobileServer?
+    private let client: MobileClient
+    private var status: MobileStatus?
+    private var operationError: String?
+    private var statusError: String?
     @ObservationIgnored private var monitor: Task<Void, Never>?
+    @ObservationIgnored private var operation: Task<Void, Never>?
+    @ObservationIgnored private var revision = 0
+    @ObservationIgnored private var requestingCode = false
+    @ObservationIgnored private var cancellationPending = false
+    @ObservationIgnored private var detached = false
     private(set) var starting = false
-    private(set) var running = false
-    private(set) var origin = ""
-    private(set) var localPort: UInt16?
-    private(set) var allowsApprovals = false
-    private(set) var devices: [MobileDevice] = []
+    private(set) var busy = false
     private(set) var pairing: MobilePairing?
-    var error: String?
+    var error: String? { operationError ?? statusError }
+    var statusUnavailable: Bool { statusError != nil }
+    var readyToDetach: Bool { !busy && !starting && pairing == nil && !cancellationPending }
+    var running: Bool { status?.running == true }
+    var origin: String { status?.origin ?? "" }
+    var localPort: UInt16? { status?.localPort }
+    var allowsApprovals: Bool { status?.allowsApprovals == true }
+    var devices: [MobileDevice] { status?.devices ?? [] }
 
-    init(engine: ProjectEngine) {
-        self.engine = engine
+    init(client: MobileClient) {
+        self.client = client
     }
 
+    deinit { monitor?.cancel() }
+
     func start(address: String, proxyPort: String?, approvals: Bool) async {
-        guard server == nil else { return }
-        let listener = MobileServer()
-        server = listener
+        guard !running, !busy, !starting, !detached else { return }
         starting = true
-        error = nil
-        defer { if server === listener { starting = false } }
+        operationError = nil
+        defer { starting = false }
         do {
-            guard let scope = engine.mobileScopeID else {
-                throw ConductorError("Mobile control is unavailable for this project.")
-            }
-            self.scope = scope
-            let origin = try MobileServer.normalizedOrigin(address.trimmingCharacters(in: .whitespacesAndNewlines))
+            let origin = try MobileClient.normalizedOrigin(address.trimmingCharacters(in: .whitespacesAndNewlines))
             let port: UInt16
             let identity: SecIdentity?
             if let proxyPort {
@@ -50,84 +56,111 @@ final class ProjectMobileControl {
                     throw ConductorError("Enter an HTTPS address with a valid port.")
                 }
                 port = number
-                guard let selected = try Self.chooseIdentity(host: host) else { stop(); return }
+                guard let selected = try Self.chooseIdentity(host: host) else { return }
                 identity = selected
             }
-            guard server === listener else { return }
-            try await listener.start(origin: origin, port: port, identity: identity) { [engine] in
-                let session = MobileControlSession(engine: engine, allowApprovals: approvals)
-                // A pending code must never grant access to a changed project scope.
-                if scope != engine.mobileScopeID { session.invalidate() }
-                return session
-            }
-            guard server === listener else { listener.stop(); return }
-            guard scope == engine.mobileScopeID else { stop(); return }
-            self.origin = origin
-            localPort = proxyPort == nil ? nil : port
-            allowsApprovals = approvals
-            running = true
-            monitor = Task { [weak self] in
-                while !Task.isCancelled, self != nil {
-                    try? await Task.sleep(for: .seconds(1))
-                    guard !Task.isCancelled else { return }
-                    self?.refresh()
-                }
-            }
+            await perform { [self] in
+                status = try await client.start(origin: origin, port: port, identity: identity, approvals: approvals)
+            }.value
         } catch {
-            guard server === listener else { return }
-            stop()
-            self.error = error.localizedDescription
+            operationError = error.localizedDescription
         }
     }
 
-    func stop() {
-        monitor?.cancel()
-        monitor = nil
-        server?.stop()
-        server = nil
-        scope = nil
-        starting = false
-        running = false
-        allowsApprovals = false
-        devices = []
+    func stop() async {
+        guard !busy, !detached else { return }
         pairing = nil
-        origin = ""
-        localPort = nil
-        error = nil
+        await perform { [self] in
+            try await client.stop()
+            status = nil
+            cancellationPending = false
+        }.value
     }
 
-    func beginPairing() {
-        refresh()
-        guard running, let server else { return }
-        error = nil
-        do { pairing = try server.issuePairing() }
-        catch { self.error = error.localizedDescription }
+    @discardableResult
+    func beginPairing() -> Task<Void, Never>? {
+        guard running, !busy, !detached else { return nil }
+        requestingCode = true
+        return perform { [self] in
+            defer { requestingCode = false }
+            let code = try await client.issuePairing()
+            if requestingCode { pairing = code }
+        }
     }
 
     func cancelPairing() {
-        server?.cancelPairing()
+        guard pairing != nil || requestingCode || (cancellationPending && !busy) else { return }
+        // Hide immediately and order revocation after any in-flight issuance.
+        requestingCode = false
         pairing = nil
+        cancellationPending = true
+        perform { [self] in
+            try await client.cancelPairing()
+            cancellationPending = false
+        }
     }
 
     func revoke(_ id: UUID) {
-        server?.revoke(id)
-        refresh()
+        guard !busy, !detached else { return }
+        perform { [client] in try await client.revoke(id) }
     }
 
-    private func refresh() {
-        guard running, let server else { return }
-        guard scope == engine.mobileScopeID else {
-            stop()
-            error = "The project connection changed. Start mobile control again to pair a phone."
-            return
+    func detach() {
+        detached = true
+        monitor?.cancel()
+    }
+
+    @discardableResult
+    private func perform(_ action: @escaping @MainActor () async throws -> Void) -> Task<Void, Never> {
+        let previous = operation
+        revision &+= 1
+        let version = revision
+        busy = true
+        operationError = nil
+        let task = Task {
+            await previous?.value
+            do { try await action() }
+            catch { operationError = error.localizedDescription }
+            guard revision == version else { return }
+            operation = nil
+            busy = false
+            await refresh()
         }
-        guard server.isRunning else {
-            stop()
-            error = "The mobile listener stopped. Check the network settings and start it again."
-            return
+        operation = task
+        return task
+    }
+
+    func refresh() async {
+        guard !busy, !detached else { return }
+        revision &+= 1
+        let version = revision
+        do {
+            let updated = try await client.status()
+            guard version == revision, !detached else { return }
+            if running, !updated.running, operationError == nil {
+                operationError = "The mobile listener stopped. Check the project connection and start mobile control again."
+            }
+            status = updated
+            statusError = nil
+            if updated.pairingExpiresAt != pairing?.expiresAt { pairing = nil }
+            if updated.pairingExpiresAt == nil { cancellationPending = false }
+        } catch {
+            guard version == revision, !detached else { return }
+            statusError = error.localizedDescription
         }
-        devices = server.devices
-        if server.pairingExpiresAt == nil { pairing = nil }
+        // A transport failure does not prove that the listener has stopped.
+        if !running && !statusUnavailable {
+            monitor?.cancel()
+            monitor = nil
+        } else if monitor == nil {
+            monitor = Task { [weak self] in
+                while !Task.isCancelled, self != nil {
+                    try? await Task.sleep(for: .seconds(self?.statusUnavailable == true ? 5 : 1))
+                    guard !Task.isCancelled else { return }
+                    await self?.refresh()
+                }
+            }
+        }
     }
 
     /// Read identity references only on explicit direct-TLS startup. Never export a private key.

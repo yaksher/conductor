@@ -128,7 +128,7 @@ struct ProjectBar: View {
                     IconButton("arrow.clockwise", "Refresh") {
                         project.refreshBranch()
                         if project.page == .board { project.loadBoard() }
-                        else if !project.remoteMode { project.run { try await project.engine.refreshTickets() } }
+                        else if !project.remoteMode { project.run { try await project.client.refreshTickets() } }
                     }
                 }
             }.foregroundStyle(Color.mutedInk)

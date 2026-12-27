@@ -6,7 +6,7 @@ import XCTest
 
 @MainActor
 final class AttachmentIntakeTests: XCTestCase {
-    private func project() async throws -> ProjectWindow {
+    private func makeEngine() async throws -> ProjectEngine {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         let location = ProjectLocation(root: folder.appending(path: "fixture", directoryHint: .isDirectory),
                                        storage: folder.appending(path: "state", directoryHint: .isDirectory))
@@ -17,7 +17,7 @@ final class AttachmentIntakeTests: XCTestCase {
             await engine.shutdown()
             try FileManager.default.removeItem(at: folder)
         }
-        return ProjectWindow(engine: engine, initial: await engine.snapshot())
+        return engine
     }
 
     private func screenshot() throws -> (URL, Data) {
@@ -71,7 +71,8 @@ final class AttachmentIntakeTests: XCTestCase {
     }
 
     func testPickerAndDropRetainUnlinkedScreenshotAndRestoreAfterFailure() async throws {
-        let project = try await project()
+        let engine = try await makeEngine()
+        let project = ProjectWindow(engine: engine, initial: await engine.snapshot())
         let (url, data) = try screenshot()
         let stable = project.location.root.appending(path: "example.png")
         try data.write(to: stable)
@@ -90,7 +91,7 @@ final class AttachmentIntakeTests: XCTestCase {
         let copy = try XCTUnwrap(draft.files.last)
         XCTAssertEqual(copy.deletingLastPathComponent().lastPathComponent, "Attachments")
         XCTAssertEqual(try Data(contentsOf: copy), data)
-        let history = try await project.engine.history(Agent.mainID)
+        let history = try await engine.history(Agent.mainID)
         XCTAssertTrue(history.isEmpty)
         draft.setReply(ReplyReference(.init(agentID: Agent.mainID, kind: .assistant, text: "Missing"), in: .main))
         project.submit()
@@ -107,7 +108,7 @@ final class AttachmentIntakeTests: XCTestCase {
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
         guard board.setString("fixture", forType: .string) else { throw XCTSkip("No private pasteboard service") }
-        let engine = try await project().engine
+        let engine = try await makeEngine()
         let worker = try await engine.delegate(.init(name: "Test", prompt: "", role: .worker))
         let project = ProjectWindow(engine: engine, initial: await engine.snapshot())
         let (url, data) = try screenshot()
@@ -166,11 +167,11 @@ final class AttachmentIntakeTests: XCTestCase {
         try await waitFor { second.pendingAttachments == 0 }
         XCTAssertEqual(second.files.count, 2)
         XCTAssertEqual(main.files, [primary])
-        try await project.engine.submit("", to: worker.id, files: second.files)
-        let snapshot = await project.engine.snapshot()
+        try await engine.submit("", to: worker.id, files: second.files)
+        let snapshot = await engine.snapshot()
         let agent = try XCTUnwrap(snapshot.state.agents[worker.id])
         let message = try XCTUnwrap(agent.queue.last)
-        let config = try await project.engine.configuration(for: agent)
+        let config = try await engine.configuration(for: agent)
         let turn = CodexProvider.turnParams(thread: "fixture", message: message, prompt: "", config: config)
         XCTAssertEqual(turn["input"].array?.compactMap { $0["type"].string }, ["text", "localImage", "localImage"])
         XCTAssertEqual(turn["input"].array?.compactMap { $0["path"].string }, second.files.map(\.path))

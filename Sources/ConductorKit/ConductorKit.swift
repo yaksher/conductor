@@ -80,9 +80,10 @@ final class Studio {
     }
 
     func restore(arguments: [String] = CommandLine.arguments) {
-        guard !restored else { return }
+        guard !restoring, !restored || restoreIncomplete else { return }
         restored = true
         restoring = true
+        restoreIncomplete = false
         if let index = arguments.firstIndex(of: "--project"), arguments.indices.contains(index + 1) {
             pendingOpen = (URL(fileURLWithPath: arguments[index + 1]), false)
         }
@@ -93,9 +94,14 @@ final class Studio {
                 let paths = try await openProjects()
                 var failures = [String]()
                 for path in paths {
-                    let location = ProjectLocation(root: URL(fileURLWithPath: path))
-                    do { try await attach(location) }
-                    catch { failures.append("\(location.name) — \(error.localizedDescription)") }
+                    let url = URL(fileURLWithPath: path, isDirectory: true)
+                    do {
+                        let location = await Task.detached { ProjectLocation(root: url) }.value
+                        guard location.id == path else {
+                            throw ConductorError("The folder now points to a different project.")
+                        }
+                        try await attach(location)
+                    } catch { failures.append("\(url.lastPathComponent) — \(error.localizedDescription)") }
                 }
                 if !failures.isEmpty {
                     restoreIncomplete = true
@@ -126,8 +132,22 @@ final class Studio {
         projects[location.id] = project
     }
 
-    func detach() async {
-        for project in projects.values { await project.detach() }
+    // Hold both GUI leases until outstanding mobile actions have completed.
+    // A failed handoff leaves all subscriptions and controls available.
+    func prepareToDetach(timeout: Duration = .seconds(3)) async -> Bool {
+        let controls = projects.values.map(\.mobile)
+        for control in controls { control.cancelPairing() }
+        let deadline = ContinuousClock.now + timeout
+        while controls.contains(where: { $0.starting || $0.busy }) {
+            guard ContinuousClock.now < deadline else { return false }
+            do { try await Task.sleep(for: .milliseconds(25)) }
+            catch { return false }
+        }
+        return controls.allSatisfy(\.readyToDetach)
+    }
+
+    func detach() {
+        for project in projects.values { project.detach() }
     }
 
     func choose() {

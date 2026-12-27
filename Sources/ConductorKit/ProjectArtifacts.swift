@@ -14,6 +14,10 @@ final class ProjectArtifacts {
     func setAudience(forUserOnly: Bool) {
         guard self.forUserOnly != forUserOnly else { return }
         self.forUserOnly = forUserOnly
+        resetHistory()
+    }
+
+    func resetHistory() {
         generation += 1
         cursor = .max
         recents = []

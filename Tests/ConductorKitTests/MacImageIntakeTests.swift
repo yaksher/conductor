@@ -9,7 +9,7 @@ final class MacImageIntakeTests: XCTestCase {
     func testPastedImageReachesImageOnlyProviderInputAndStaysOutOfSideChat() async throws {
         let fixture = try await MacImageFixture.make()
         addTeardownBlock {
-            await fixture.project.engine.shutdown()
+            await fixture.engine.shutdown()
             await fixture.cleanUp()
         }
         let project = fixture.project
@@ -56,7 +56,7 @@ final class MacImageIntakeTests: XCTestCase {
     func testPickerSelectionPreviewsAndSendsImageWithText() async throws {
         let fixture = try await MacImageFixture.make()
         addTeardownBlock {
-            await fixture.project.engine.shutdown()
+            await fixture.engine.shutdown()
             await fixture.cleanUp()
         }
         let project = fixture.project
@@ -82,7 +82,7 @@ final class MacImageIntakeTests: XCTestCase {
     func testAttachmentPreviewAndRemoveControls() async throws {
         let fixture = try await MacImageFixture.make()
         addTeardownBlock {
-            await fixture.project.engine.shutdown()
+            await fixture.engine.shutdown()
             await fixture.cleanUp()
         }
         let project = fixture.project

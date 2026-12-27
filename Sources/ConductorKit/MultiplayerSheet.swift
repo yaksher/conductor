@@ -68,7 +68,7 @@ struct MultiplayerSheet: View {
         .confirmationDialog(status.isRemote ? "Detach from the remote project?" : "Stop hosting this project?",
                             isPresented: $confirmingLeave) {
             Button(status.isRemote ? "Detach" : "Stop Hosting", role: .destructive) {
-                perform { await project.engine.leaveMultiplayer() }
+                perform { try await project.client.leaveMultiplayer() }
             }
         } message: {
             Text(status.isRemote
@@ -170,7 +170,7 @@ struct MultiplayerSheet: View {
                         Text("\(machine.active) / \(machine.capacity) worker slots").monospacedDigit()
                             .font(.callout).foregroundStyle(Color.mutedInk)
                         if status.mode == .hosting && machine.id != status.machineID && machine.connected {
-                            Button("Sync Git") { perform { try await project.engine.syncMultiplayer(machineID: machine.id) } }
+                            Button("Sync Git") { perform { try await project.client.syncMultiplayer(machineID: machine.id) } }
                                 .disabled(busy).accessibilityLabel("Sync Git with \(machine.name)")
                         }
                     }
@@ -240,7 +240,7 @@ struct MultiplayerSheet: View {
                 }.disabled(busy)
             }
             if status.mode == .joined {
-                Button("Disconnect") { perform { await project.engine.disconnectMultiplayer() } }.disabled(busy)
+                Button("Disconnect") { perform { try await project.client.disconnectMultiplayer() } }.disabled(busy)
             }
             Spacer()
             if status.mode == .joining {
@@ -257,12 +257,12 @@ struct MultiplayerSheet: View {
                 } else {
                     Button("Start Hosting") {
                         guard let port = hostPort else { return }
-                        perform { try await project.engine.hostMultiplayer(name: machineName, port: port, loopbackOnly: loopback) }
+                        perform { try await project.client.hostMultiplayer(name: machineName, port: port, loopbackOnly: loopback) }
                     }.buttonStyle(FilledStyle()).disabled(busy || machineName.clean.isEmpty || hostPort == nil)
                 }
             } else if status.mode == .hosting {
                 Button("Sync All Git") {
-                    perform { try await project.engine.syncMultiplayer() }
+                    perform { try await project.client.syncMultiplayer() }
                 }.buttonStyle(FilledStyle())
                     .disabled(busy || !machines.contains { $0.id != status.machineID && $0.connected })
             }
@@ -327,43 +327,30 @@ struct MultiplayerSheet: View {
     }
 
     private func copyInvite(_ credential: String) {
-        let board = NSPasteboard.general
-        let item = NSPasteboardItem()
-        item.setString(credential, forType: .string)
-        item.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
-        item.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
-        board.clearContents()
-        guard board.writeObjects([item]) else {
+        guard PrivateClipboard.shared.copy(credential) else {
             problem = "Couldn’t copy the private invite."
             return
         }
         problem = nil
         copiedInvite = true
-        let count = board.changeCount
-        Task { @MainActor in
-            try? await Task.sleep(for: .seconds(120))
-            if NSPasteboard.general.changeCount == count { NSPasteboard.general.clearContents() }
-        }
     }
 
     private func join() {
         let credential = invite.clean
         invite = ""
         perform {
-            try await project.engine.joinMultiplayer(invite: credential, name: machineName,
+            try await project.client.joinMultiplayer(invite: credential, name: machineName,
                 host: connection == .direct ? address.clean : nil,
                 sshDestination: connection == .ssh ? sshDestination.clean : nil)
         }
     }
 
     private func cancelJoin() {
-        operation = nil
-        problem = nil
-        Task { await project.engine.disconnectMultiplayer() }
+        perform { try await project.client.disconnectMultiplayer() }
     }
 
     private func resolve(_ choice: MultiplayerSettingsChoice) {
-        perform { try await project.engine.resolveMultiplayerSettings(choice) }
+        perform { try await project.client.resolveMultiplayerSettings(choice) }
     }
 
     private func perform(_ action: @escaping @MainActor () async throws -> Void) {
