@@ -4,7 +4,7 @@
     "assemble-mobile",
     "cleanup-port"
   ],
-  "details" : "Integrate cleanup changes and verify merged candidate across all features including main changes. Run debug and release, explain skips, package and verify signed preview. Preserve main and current app.",
+  "details" : "Integrate /private/tmp/cleanup-port-8T3PHWCy.patch preserving guards and main changes. Run offline debug and release checks across assembled candidate. Explain skips, package and verify signed preview. Preserve main and current app.",
   "id" : "combined-verify",
   "labels" : [
     "P1"
@@ -12,5 +12,5 @@
   "parentID" : "combined-build",
   "status" : "todo",
   "title" : "Run combined tests and build one usable candidate",
-  "updatedAt" : "2026-12-27T02:23:49.347Z"
+  "updatedAt" : "2026-12-27T02:31:10.544Z"
 }

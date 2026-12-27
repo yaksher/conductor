@@ -6,7 +6,7 @@
     "mac-image-check",
     "assemble-chat"
   ],
-  "details" : "Verify combined phone reply and image submission with scoped access, audience filtering, hidden excerpts, failures, drafts, main and worker delivery. Include Mac image tests and fixes. Apply /private/tmp/image-check.LNvKsYNF.patch with the phone reply changes. Exercise paired image-only replies, invalid source rejection and replay protection on the assembled build. Reuse the Phone images worker’s fixture if available.",
+  "details" : "Apply /private/tmp/image-check.LNvKsYNF.patch, then ONLY /private/tmp/reply-phone-after-images.patch, plus /private/tmp/mac-image-check.ss4DHI/mac-image-check.patch (7f6f69d2). Preserve item.isForUser and history(forUserOnly:) server-side, quote lookup, submit and jump visibility. Verify paired image-only reply, invalid sources, replay, main and worker, drafts, Mac intake, upload and access failures.",
   "id" : "assemble-mobile",
   "labels" : [
     "P1"
@@ -14,5 +14,5 @@
   "parentID" : "combined-build",
   "status" : "todo",
   "title" : "Combine phone replies and images with Mac input tests",
-  "updatedAt" : "2026-12-27T02:30:17.613Z"
+  "updatedAt" : "2026-12-27T02:31:10.544Z"
 }
