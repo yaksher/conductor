@@ -6,7 +6,7 @@
     "chat-media",
     "combined-context"
   ],
-  "details" : "Integrate reviewed artifact branch. Exercise pins, history, live media, local and remote ticket agents, attachment paste scoped to main composer, private side-chat isolation and combined build.",
+  "details" : "Integrate artifact branch. Test pins/history/media, main-only paste and side-chat isolation. Filter TicketAgents by state.isCurrentMember(agent); match remote ticket assignee against snapshot.multiplayer.agents, show name/role/status/machine via peers, link to Multiplayer sheet. Local workers navigate to transcript.",
   "id" : "artifact-check",
   "labels" : [
     "P1"
@@ -14,5 +14,5 @@
   "parentID" : "artifacts",
   "status" : "todo",
   "title" : "Verify artifact flows and integrate into combined build",
-  "updatedAt" : "2026-12-27T01:22:55.456Z"
+  "updatedAt" : "2026-12-27T01:23:25.039Z"
 }
