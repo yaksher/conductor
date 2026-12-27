@@ -1,9 +1,9 @@
 {
   "createdAt" : "2026-12-27T04:34:46.696Z",
   "dependencies" : [
-
+    "chat-core"
   ],
-  "details" : "P0. Typed API, reliable events, pagination and reconnect through daemon boundary.",
+  "details" : "P0. Add typed list, page, create, send and sharing operations through ProjectClient, ProjectRPC and HostProjectRPC. Use ProjectEngine.emit for invalidation and reload scoped pages on resync. Keep chat bodies out of broad snapshots and agent transcripts. Test independent view cursors, overlapping pages and quit/reopen.",
   "id" : "chat-client",
   "labels" : [
 
@@ -11,5 +11,5 @@
   "parentID" : "chat",
   "status" : "todo",
   "title" : "Client and host chat RPC",
-  "updatedAt" : "2026-12-27T04:34:46.697Z"
+  "updatedAt" : "2026-12-27T04:41:58.777Z"
 }

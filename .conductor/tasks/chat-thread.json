@@ -1,7 +1,9 @@
 {
   "createdAt" : "2026-12-27T04:34:46.696Z",
   "dependencies" : [
-
+    "chat-client",
+    "chat-editor",
+    "chat-render"
   ],
   "details" : "P0. Channel creation, DMs, messages, sharing controls, composer, loading, error and unread handling.",
   "id" : "chat-thread",
@@ -11,5 +13,5 @@
   "parentID" : "chat",
   "status" : "todo",
   "title" : "Human conversation interface",
-  "updatedAt" : "2026-12-27T04:34:46.697Z"
+  "updatedAt" : "2026-12-27T04:41:58.777Z"
 }

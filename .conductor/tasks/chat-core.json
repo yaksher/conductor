@@ -4,7 +4,7 @@
   "dependencies" : [
 
   ],
-  "details" : "P0. Durable channels, DMs limited to participants, sender verification, dedup, host-controlled sharing off by default, board publication exactly once.",
+  "details" : "P0. ProjectEngine serializes human chat writes through ProjectJournal. Scope general, named channels and participant-only DMs to project and multiplayer identity. Derive sender from authenticated connection. Assign host sequence and deduplicate by sender and message UUID. Default agent access off. Only host confirmation publishes a channel's history and subsequent posts. Persist publication with a unique source ID. Disable stops future publication. Exclude DMs entirely. Test duplicate delivery, restart, re-enable, forged sender and third-party access.",
   "id" : "chat-core",
   "labels" : [
 
@@ -12,5 +12,5 @@
   "parentID" : "chat",
   "status" : "inProgress",
   "title" : "Host chat and board sharing",
-  "updatedAt" : "2026-12-27T04:34:57.146Z"
+  "updatedAt" : "2026-12-27T04:41:58.777Z"
 }
