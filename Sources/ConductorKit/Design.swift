@@ -30,7 +30,7 @@ extension Color {
     static let canvas = adaptive(0xffffff, 0x232325)
     static let panel = adaptive(0xf5f5f6, 0x1c1c1e)
     static let tintPanel = adaptive(0xf8f8fa, 0x2a2a2d)
-    static let messageSurface = adaptive(0xf5f5f6, 0x2e2e32)
+    static let messageSurface = adaptive(0xeaf3ff, 0x26364a)
     static let ink = adaptive(0x202124, 0xeeeef0)
     static let mutedInk = adaptive(0x6b6d74, 0xbabac1)
     static let faintInk = adaptive(0x81838a, 0x9d9da5)

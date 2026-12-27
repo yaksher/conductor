@@ -132,7 +132,7 @@ struct SideChatPanel: View {
                             }
                         }
                         .padding(message.isUser ? 10 : 0)
-                        .background(message.isUser ? Color.raised : Color.clear, in: RoundedRectangle(cornerRadius: 12))
+                        .background(message.isUser ? Color.messageSurface : Color.clear, in: RoundedRectangle(cornerRadius: 12))
                         .id(message.id)
                     }
                     if chat.isRunning {

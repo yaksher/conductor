@@ -8,11 +8,46 @@ import SwiftUI
 protocol BackgroundRegistration {
     var status: SMAppService.Status { get }
     var isPackaged: Bool { get }
+    func startIfNeeded()
+    func restartMenu() async throws
     func register() throws
     func unregister() async throws
 }
 
 extension SMAppService: BackgroundRegistration {
+    private var menuJob: String {
+        let label = String(ConductorInstallation.menuPlistName.dropLast(".plist".count))
+        return "gui/\(getuid())/\(label)"
+    }
+
+    func restartMenu() async throws {
+        let process = Process()
+        process.executableURL = URL(filePath: "/bin/launchctl")
+        process.arguments = ["kickstart", "-k", menuJob]
+        process.standardError = FileHandle.nullDevice
+        let result: Int32 = try await withCheckedThrowingContinuation { continuation in
+            process.terminationHandler = { continuation.resume(returning: $0.terminationStatus) }
+            do { try process.run() }
+            catch { continuation.resume(throwing: error) }
+        }
+        guard result == 0 else {
+            throw NSError(domain: "Conductor.Menu", code: Int(result), userInfo: [
+                NSLocalizedDescriptionKey: "macOS couldn’t restart the menu bar item (code \(result)). Try repairing its registration."
+            ])
+        }
+    }
+
+    func startIfNeeded() {
+        // Ask launchd to start the existing job once. No -k, bootstrap or
+        // registration changes. A stale signature requires explicit repair.
+        guard isPackaged, status == .enabled else { return }
+        let process = Process()
+        process.executableURL = URL(filePath: "/bin/launchctl")
+        process.arguments = ["kickstart", menuJob]
+        process.standardError = FileHandle.nullDevice
+        try? process.run()
+    }
+
     var isPackaged: Bool {
         guard let app = ConductorInstallation.appURL else { return false }
         let plist = app.appending(path: "Contents/Library/LaunchAgents/\(ConductorInstallation.menuPlistName)")
@@ -36,6 +71,7 @@ final class BackgroundMode {
     private let appConnected: () async -> Bool
     private let timeout: Duration
     private(set) var status: SMAppService.Status
+    private var attemptedStart = false
     private(set) var ready = false
     private(set) var changing = false
     private(set) var issue: String?
@@ -58,6 +94,7 @@ final class BackgroundMode {
     func refresh() {
         let current = service.status
         if current != status {
+            attemptedStart = false
             status = current
             ready = false
             issue = nil
@@ -69,7 +106,71 @@ final class BackgroundMode {
         guard enabled, !changing else { return }
         let connected = await menuConnected()
         refresh()
-        if enabled, !changing { ready = connected }
+        if enabled, !changing, !Task.isCancelled { recordConnection(connected) }
+    }
+
+    private func recordConnection(_ connected: Bool) {
+        ready = connected
+        if connected { attemptedStart = false }
+        else if !attemptedStart {
+            attemptedStart = true
+            service.startIfNeeded()
+        }
+    }
+
+    func restart() async {
+        refresh()
+        guard enabled, !changing, service.isPackaged else { return }
+        changing = true
+        defer { changing = false }
+        issue = nil
+        let connected = await appConnected()
+        refresh()
+        guard enabled, !Task.isCancelled else { return }
+        guard connected else {
+            issue = "Wait for Conductor to connect to both services before restarting the menu bar item."
+            return
+        }
+        ready = false
+        do {
+            try await service.restartMenu()
+            attemptedStart = true
+            refresh()
+            _ = await waitForMenu()
+        } catch {
+            refresh()
+            if enabled { issue = error.localizedDescription }
+        }
+    }
+
+    /// A newly signed app may leave launchd pointing at an obsolete job.
+    /// Only a user action may replace it, even when a manual menu is alive.
+    func repair() async {
+        refresh()
+        guard enabled, !changing, service.isPackaged else { return }
+        changing = true
+        issue = nil
+        let connected = await appConnected()
+        refresh()
+        guard enabled, !Task.isCancelled, connected else {
+            changing = false
+            if enabled { issue = "Wait for Conductor to connect to both services before repairing the menu bar item." }
+            return
+        }
+        do { try await service.unregister() }
+        catch {
+            changing = false
+            refresh()
+            issue = error.localizedDescription
+            return
+        }
+        changing = false
+        refresh()
+        guard canRegister else {
+            if enabled { issue = "macOS hasn’t removed the previous menu bar item yet." }
+            return
+        }
+        await prepare(allowRegistration: true)
     }
 
     /// Registration is allowed only after the user explicitly chooses it.
@@ -92,12 +193,16 @@ final class BackgroundMode {
             refresh()
             if canRegister { issue = "macOS didn’t register the background item. Try again." }
         }
+        return await waitForMenu()
+    }
+
+    private func waitForMenu() async -> Bool {
         let deadline = ContinuousClock.now + timeout
         while enabled, !Task.isCancelled {
             let connected = await menuConnected()
             refresh()
             guard enabled, !Task.isCancelled else { return false }
-            ready = connected
+            recordConnection(connected)
             if connected { return true }
             if ContinuousClock.now >= deadline { return false }
             try? await Task.sleep(for: .milliseconds(200))
@@ -174,6 +279,15 @@ struct BackgroundSettings: View {
                 .font(.callout).foregroundStyle(Color.mutedInk)
             if let explanation = mode.explanation {
                 Text(explanation).font(.callout).foregroundStyle(Color.trouble)
+            }
+            if mode.enabled {
+                HStack {
+                    Button("Restart Menu Bar Item") { Task { await mode.restart() } }
+                        .help("Restart the menu bar item without changing your login settings.")
+                    Button("Repair Menu Bar Registration") { Task { await mode.repair() } }
+                        .help("Remove and register the login item again if it stopped launching after an update.")
+                }
+                .disabled(mode.changing)
             }
             if mode.status == .requiresApproval {
                 HStack {

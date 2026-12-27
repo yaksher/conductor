@@ -10,6 +10,7 @@ final class AppLifecycle: NSObject, NSApplicationDelegate {
     private var reviewingQuit = false
 
     func applicationWillFinishLaunching(_ notification: Notification) {
+        NSApplication.shared.setActivationPolicy(.regular)
         let saved = UserDefaults.standard.string(forKey: AppAppearance.preferenceKey)
         let appearance = saved.flatMap(AppAppearance.init(rawValue:)) ?? .system
         NSApplication.shared.appearance = appearance.nativeAppearance
@@ -17,13 +18,12 @@ final class AppLifecycle: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApplication.shared.setActivationPolicy(.regular)
         NSApplication.shared.activate(ignoringOtherApps: true)
         NSWindow.allowsAutomaticWindowTabbing = false
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
-        background.refresh()
+        Task { await background.checkConnection() }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
