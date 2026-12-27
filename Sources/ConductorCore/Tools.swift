@@ -52,7 +52,7 @@ enum ProjectTools {
                 """, schema: schema(["action": choices(["read", "post", "dm"]), "query": text, "text": text,
                                      "target": text, "tags": strings], ["action"])),
             ToolDefinition(name: "project_settings", description: """
-                Read local worker and subagent limits and usage, dispatch defaults, sandbox and enabled model IDs and efforts. \
+                Read local worker, coordinator and subagent limits and usage, dispatch defaults, sandbox and enabled model IDs and efforts. \
                 Use offset for the next 25 models. For notes and shared paths use project_memory read.
                 """ + (role == .conductor ? """
                  Set workerStopRecipient to a coordinator path or ID, or main to reset. Use reportRouting alone to \

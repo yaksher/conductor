@@ -21,6 +21,7 @@ actor HostProjectRPC {
             guard location.id == root.path else { throw ConductorError("The project folder changed. Open it again.") }
             let engine = try await registry.open(location, initialPrompts: request.initialPrompts ?? .defaults,
                                                 initialMaxWorkers: request.initialMaxWorkers ?? ProjectSettings.defaultMaxWorkers,
+                                                initialMaxCoordinators: request.initialMaxCoordinators ?? ProjectSettings.defaultMaxCoordinators,
                                                 initialMaxSubagents: request.initialMaxSubagents ?? ProjectSettings.defaultMaxSubagents)
             let feed = await attach(engine)
             return try await DaemonRPC.encode(engine.attachment(generation: feed.generation))

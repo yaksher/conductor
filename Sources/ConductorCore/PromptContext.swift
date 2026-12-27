@@ -30,7 +30,7 @@ extension ProjectEngine {
             "Shared files relative to \(location.root.path):\n" + settings.sharedFiles.joined(separator: "\n"),
             cleared: "Shared file list cleared.")
         if agent.role != .subagent {
-            section("capacity", "Concurrent turn limits are \(settings.maxWorkers) for workers and coordinators combined " +
+            section("capacity", "Concurrent turn limits are \(settings.maxWorkers) for workers, \(settings.maxCoordinators) for coordinators, " +
                     "and \(settings.maxSubagents) for one-shot subagents and active side chat replies combined. " +
                     "The conductor has its own slot.")
             let options = contextModels.map { "\($0.id) [\($0.efforts.joined(separator: ", "))]" }
@@ -159,6 +159,7 @@ extension ProjectEngine {
         }
         return JSONValue.object([
             "workerStopRecipient": .string(settings.workerStopRecipient ?? Agent.mainID),
+            "maxCoordinators": .int(settings.maxCoordinators), "liveCoordinators": .int(state.liveCoordinators),
             "maxWorkers": .int(settings.maxWorkers), "liveWorkers": .int(state.liveWorkers),
             "maxSubagents": .int(settings.maxSubagents), "liveSubagents": .int(snapshot().liveSubagents),
             "defaultWorker": selection(settings.defaultWorker), "defaultSubagent": selection(settings.defaultSubagent),

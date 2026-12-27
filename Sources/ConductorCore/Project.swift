@@ -118,9 +118,11 @@ public struct ModelOption: Codable, Identifiable, Hashable, Sendable {
 public struct ProjectSettings: Codable, Hashable, Sendable {
     public static let workerLimitRange = 1...64
     public static let defaultMaxWorkers = 4
+    public static let defaultMaxCoordinators = 4
     public static let defaultMaxSubagents = 4
     public var workerStopRecipient: String?
     public var maxWorkers = Self.defaultMaxWorkers
+    public var maxCoordinators = Self.defaultMaxCoordinators
     public var maxSubagents = Self.defaultMaxSubagents
     /// A missing ID follows the automatic policy, including for new provider models.
     public var modelOverrides: [String: Bool] = [:]
@@ -137,6 +139,7 @@ public struct ProjectSettings: Codable, Hashable, Sendable {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         workerStopRecipient = try values.decodeIfPresent(String.self, forKey: .workerStopRecipient)
         maxWorkers = try values.decode(Int.self, forKey: .maxWorkers)
+        maxCoordinators = try values.decodeIfPresent(Int.self, forKey: .maxCoordinators) ?? Self.defaultMaxCoordinators
         modelOverrides = try values.decodeIfPresent([String: Bool].self, forKey: .modelOverrides) ?? [:]
         maxSubagents = try values.decodeIfPresent(Int.self, forKey: .maxSubagents) ?? Self.defaultMaxSubagents
         defaultWorker = try values.decode(ModelSelection.self, forKey: .defaultWorker)
@@ -153,7 +156,10 @@ public struct ProjectSettings: Codable, Hashable, Sendable {
 
     func validateLimits() throws {
         guard Self.workerLimitRange.contains(maxWorkers) else {
-            throw ConductorError("Choose 1 to 64 slots for workers and coordinators.")
+            throw ConductorError("Choose 1 to 64 slots for workers.")
+        }
+        guard Self.workerLimitRange.contains(maxCoordinators) else {
+            throw ConductorError("Choose 1 to 64 slots for coordinators.")
         }
         guard Self.workerLimitRange.contains(maxSubagents) else {
             throw ConductorError("Choose 1 to 64 slots for subagents.")
@@ -388,7 +394,10 @@ public struct ProjectState: Codable, Sendable {
     public var orderedAgents: [Agent] { agents.values.sorted { $0.createdAt < $1.createdAt } }
     public var activeCount: Int { agents.values.filter { $0.run != nil }.count }
     public var liveWorkers: Int {
-        agents.values.count { $0.run != nil && ($0.role == .worker || $0.role == .coordinator) }
+        agents.values.count { $0.run != nil && $0.role == .worker }
+    }
+    public var liveCoordinators: Int {
+        agents.values.count { $0.run != nil && $0.role == .coordinator }
     }
     public var liveSubagents: Int { agents.values.count { $0.run != nil && $0.role == .subagent } }
     public var queueCount: Int { agents.values.reduce(0) { $0 + $1.queue.count } }

@@ -4,6 +4,7 @@ import SwiftUI
 
 struct SlotPreference {
     static let workers = SlotPreference(key: "defaultMaxWorkers", fallback: ProjectSettings.defaultMaxWorkers)
+    static let coordinators = SlotPreference(key: "defaultMaxCoordinators", fallback: ProjectSettings.defaultMaxCoordinators)
     static let subagents = SlotPreference(key: "defaultMaxSubagents", fallback: ProjectSettings.defaultMaxSubagents)
 
     let key: String
@@ -49,13 +50,16 @@ struct WorkerLimitField: View {
 
 struct SlotLimitFields: View {
     @Binding var workers: String
+    @Binding var coordinators: String
     @Binding var subagents: String
     let workerFallback: Int
+    let coordinatorFallback: Int
     let subagentFallback: Int
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            row("Workers and coordinators", $workers, workerFallback)
+            row("Workers", $workers, workerFallback)
+            row("Coordinators", $coordinators, coordinatorFallback)
             row("One-shot subagents", $subagents, subagentFallback)
         }
     }
@@ -73,18 +77,23 @@ struct GlobalSettingsView: View {
     let background: BackgroundMode
     @AppStorage(AppAppearance.preferenceKey) private var appearance = AppAppearance.system
     @AppStorage(SlotPreference.workers.key) private var savedWorkers = ProjectSettings.defaultMaxWorkers
+    @AppStorage(SlotPreference.coordinators.key) private var savedCoordinators = ProjectSettings.defaultMaxCoordinators
     @AppStorage(SlotPreference.subagents.key) private var savedSubagents = ProjectSettings.defaultMaxSubagents
     @State private var editedWorkers: String?
+    @State private var editedCoordinators: String?
     @State private var editedSubagents: String?
 
     var body: some View {
         let workers = SlotPreference.workers.checked(savedWorkers)
+        let coordinators = SlotPreference.coordinators.checked(savedCoordinators)
         let subagents = SlotPreference.subagents.checked(savedSubagents)
         let workerText = Binding(get: { editedWorkers ?? String(workers) }, set: { editedWorkers = $0 })
+        let coordinatorText = Binding(get: { editedCoordinators ?? String(coordinators) }, set: { editedCoordinators = $0 })
         let subagentText = Binding(get: { editedSubagents ?? String(subagents) }, set: { editedSubagents = $0 })
         let workerValue = WorkerLimitField.value(workerText.wrappedValue)
+        let coordinatorValue = WorkerLimitField.value(coordinatorText.wrappedValue)
         let subagentValue = WorkerLimitField.value(subagentText.wrappedValue)
-        let invalid = workerValue == nil || subagentValue == nil
+        let invalid = workerValue == nil || coordinatorValue == nil || subagentValue == nil
 
         VStack(alignment: .leading, spacing: 14) {
             Picker("Appearance", selection: $appearance) {
@@ -97,8 +106,8 @@ struct GlobalSettingsView: View {
             BackgroundSettings(mode: background)
             Line()
             Labeled("Concurrent turns for new projects") {
-                SlotLimitFields(workers: workerText, subagents: subagentText,
-                                workerFallback: workers, subagentFallback: subagents)
+                SlotLimitFields(workers: workerText, coordinators: coordinatorText, subagents: subagentText,
+                                workerFallback: workers, coordinatorFallback: coordinators, subagentFallback: subagents)
                 Text("The conductor has its own slot. Existing projects keep their limits.")
                     .font(.callout).foregroundStyle(Color.mutedInk)
                     .fixedSize(horizontal: false, vertical: true)
@@ -109,14 +118,16 @@ struct GlobalSettingsView: View {
             HStack {
                 Spacer()
                 Button("Save") {
-                    guard let workerValue, let subagentValue else { return }
+                    guard let workerValue, let coordinatorValue, let subagentValue else { return }
                     savedWorkers = workerValue
+                    savedCoordinators = coordinatorValue
                     savedSubagents = subagentValue
                     editedWorkers = nil
+                    editedCoordinators = nil
                     editedSubagents = nil
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(invalid || (workerValue == workers && subagentValue == subagents))
+                .disabled(invalid || (workerValue == workers && coordinatorValue == coordinators && subagentValue == subagents))
             }
         }
         .padding(24)
@@ -129,6 +140,7 @@ struct GlobalSettingsView: View {
         }
         .onDisappear {
             editedWorkers = nil
+            editedCoordinators = nil
             editedSubagents = nil
         }
     }

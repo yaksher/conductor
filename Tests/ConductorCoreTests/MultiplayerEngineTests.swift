@@ -113,6 +113,7 @@ final class MultiplayerEngineTests: XCTestCase {
         let (host, _) = try await project(repo)
         var offered = ProjectSettings()
         offered.maxWorkers = 20
+        offered.maxCoordinators = 11
         offered.maxSubagents = 10
         offered.modelOverrides = ["host-only": true]
         offered.permissions.mode = .never
@@ -129,6 +130,7 @@ final class MultiplayerEngineTests: XCTestCase {
             await client.connect()
             var current = ProjectSettings()
             current.maxWorkers = 2
+            current.maxCoordinators = 3
             current.maxSubagents = 1
             current.modelOverrides = ["client-only": false]
             current.defaultWorker = .init(model: "test", effort: "low")
@@ -158,6 +160,7 @@ final class MultiplayerEngineTests: XCTestCase {
             XCTAssertEqual(joined.state.settings.instructions, offered.instructions)
             XCTAssertEqual(joined.state.settings.memory, offered.memory)
             XCTAssertEqual(joined.state.settings.maxWorkers, current.maxWorkers)
+            XCTAssertEqual(joined.state.settings.maxCoordinators, current.maxCoordinators)
             XCTAssertEqual(joined.state.settings.maxSubagents, current.maxSubagents)
             XCTAssertEqual(joined.state.settings.modelOverrides, current.modelOverrides)
             XCTAssertEqual(joined.state.settings.defaultWorker, current.defaultWorker)

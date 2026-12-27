@@ -15,7 +15,7 @@ public struct MultiplayerSettingsReview: Codable, Hashable, Sendable {
     public let hostName: String
     public let changes: [MultiplayerSettingChange]
     public var localOnly: [String] {
-        ["Codex account and credentials", "Models and reasoning effort", "Worker and subagent limits",
+        ["Codex account and credentials", "Models and reasoning effort", "Worker, coordinator and subagent limits",
          "Sandbox and approvals", "Local paths and shared files", "Schedules and thread history"]
     }
 

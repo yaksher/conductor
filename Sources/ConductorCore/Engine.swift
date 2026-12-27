@@ -106,15 +106,17 @@ public actor ProjectEngine {
 
     public static func open(_ location: ProjectLocation, initialPrompts: PromptLibrary = .defaults,
                             initialMaxWorkers: Int = ProjectSettings.defaultMaxWorkers,
+                            initialMaxCoordinators: Int = ProjectSettings.defaultMaxCoordinators,
                             initialMaxSubagents: Int = ProjectSettings.defaultMaxSubagents) async throws -> ProjectEngine {
         try await Task.detached(priority: .userInitiated) {
-            try ProjectEngine(location: location, initialPrompts: initialPrompts, initialMaxWorkers: initialMaxWorkers,
+            try ProjectEngine(location: location, initialPrompts: initialPrompts, initialMaxWorkers: initialMaxWorkers, initialMaxCoordinators: initialMaxCoordinators,
                               initialMaxSubagents: initialMaxSubagents, provider: { CodexProvider() })
         }.value
     }
 
     init(location: ProjectLocation, initialPrompts: PromptLibrary = .defaults,
          initialMaxWorkers: Int = ProjectSettings.defaultMaxWorkers,
+         initialMaxCoordinators: Int = ProjectSettings.defaultMaxCoordinators,
          initialMaxSubagents: Int = ProjectSettings.defaultMaxSubagents,
          sideChatReply: @Sendable @escaping (SideChat) async throws -> String = { try await CodexProvider.sideChatReply($0) },
          provider: @Sendable @escaping () -> any InferenceProvider) throws {
@@ -128,7 +130,7 @@ public actor ProjectEngine {
         journal = try ProjectJournal(storage: location.storage)
         ticketStore = TicketStore(root: location.root)
         mailbox = try ShellMailbox()
-        var recovered = try journal.load(initialPrompts: initialPrompts, initialMaxWorkers: initialMaxWorkers,
+        var recovered = try journal.load(initialPrompts: initialPrompts, initialMaxWorkers: initialMaxWorkers, initialMaxCoordinators: initialMaxCoordinators,
                                          initialMaxSubagents: initialMaxSubagents)
         if let session = recovered.participation {
             tickets = try journal.cached([Ticket].self, name: session.key) ?? []

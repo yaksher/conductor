@@ -135,20 +135,18 @@ struct OverviewPage: View {
                         Button("Multiplayer…") { project.sheet = .multiplayer }.buttonStyle(.borderless)
                     }.font(.callout).foregroundStyle(Color.brand)
                 }
-                HStack(spacing: 10) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 10)], spacing: 14) {
                     metric("Workers", "\(project.state.liveWorkers) / \(project.state.settings.maxWorkers)")
-                        .help("Running workers and coordinators")
-                    Line(vertical: true)
+                        .help("Running workers")
+                    metric("Coordinators", "\(project.state.liveCoordinators) / \(project.state.settings.maxCoordinators)")
+                        .help("Running coordinators")
                     metric("Subagents", "\(project.snapshot.liveSubagents) / \(project.state.settings.maxSubagents)")
                         .help("Running one-shot subagents and active side chat replies")
-                    Line(vertical: true)
                     metric("In queue", "\(project.visibleQueueCount)")
-                    Line(vertical: true)
                     metric("Tickets done", "\(tasksDone) / \(taskCount)")
-                    Line(vertical: true)
                     let worktrees = project.remoteMode ? Set(agents.compactMap(\.workspaceID)).count : project.state.workspaces.count
                     metric("Worktrees", "\(worktrees)")
-                }.frame(height: 52).padding(17).background(Color.tintPanel, in: RoundedRectangle(cornerRadius: 13))
+                }.padding(17).background(Color.tintPanel, in: RoundedRectangle(cornerRadius: 13))
                 if !project.snapshot.approvals.isEmpty {
                     GroupHeading("Needs your input").padding(.top, 12)
                     ForEach(project.snapshot.approvals) { pending in

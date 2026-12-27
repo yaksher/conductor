@@ -73,6 +73,7 @@ final class Studio {
          makeWindow: @escaping @MainActor (ProjectLocation) async throws -> ProjectWindow = { location in
              let client = try await ProjectClient.open(location, initialPrompts: PromptDefaults.saved ?? .defaults,
                                                        initialMaxWorkers: SlotPreference.workers.value,
+                                                       initialMaxCoordinators: SlotPreference.coordinators.value,
                                                        initialMaxSubagents: SlotPreference.subagents.value)
              return ProjectWindow(client: client)
          }) {

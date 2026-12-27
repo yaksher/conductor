@@ -41,7 +41,7 @@ final class ProjectRPCTests: XCTestCase {
         let fixture = try ProjectFixture()
         let provider = TestProvider()
         let engine = try ProjectEngine(location: fixture.location, sideChatReply: { _ in "Test reply" }, provider: { provider })
-        let registry = HostRegistry { location, _, _, _ in
+        let registry = HostRegistry { location, _, _, _, _ in
             XCTAssertEqual(location.root, engine.location.root)
             XCTAssertEqual(location, ProjectLocation(root: location.root))
             return engine

@@ -3,51 +3,47 @@ import XCTest
 @testable import ConductorCore
 
 extension DispatcherTests {
-    func testFullWorkerPoolLetsHelpersThroughAndBothQueuesAdvanceInOrder() async throws {
+    func testWorkerCoordinatorAndHelperQueuesAdvanceIndependently() async throws {
         let (engine, provider) = try await setup()
         var settings = ProjectSettings()
         settings.maxWorkers = 1
+        settings.maxCoordinators = 1
         settings.maxSubagents = 1
         try await engine.configure(settings)
         let lead = try await engine.delegate(.init(name: "Lead", prompt: "Plan", role: .coordinator))
+        let next = try await engine.delegate(.init(name: "Next", prompt: "Evaluate", role: .coordinator))
         let worker = try await engine.delegate(.init(name: "Worker", prompt: "Implement"))
+        let second = try await engine.delegate(.init(name: "Second", prompt: "Build"))
         let a = try await engine.delegate(.init(name: "A", prompt: "Inspect", role: .subagent))
         let b = try await engine.delegate(.init(name: "B", prompt: "Review", role: .subagent))
-        let c = try await engine.delegate(.init(name: "C", prompt: "Test", role: .subagent))
-        let next = try await engine.delegate(.init(name: "Next", prompt: "Evaluate", role: .coordinator))
         try await engine.submit("Supervise")
-        try await eventually { await provider.turns.count == 3 }
+        try await eventually { await provider.turns.count == 4 }
         let full = await engine.snapshot()
         XCTAssertEqual(full.state.liveWorkers, 1)
+        XCTAssertEqual(full.state.liveCoordinators, 1)
         XCTAssertEqual(full.liveSubagents, 1)
-        XCTAssertEqual(full.activeCount, 3)
-        XCTAssertNotNil(full.state.conductor.run)
-        XCTAssertNotNil(full.state.agents[lead.id]?.run)
-        XCTAssertNotNil(full.state.agents[a.id]?.run)
-        XCTAssertEqual(full.state.queueCount, 4)
-
-        // The worker was queued before B. A full worker pool cannot block B.
+        XCTAssertEqual(full.activeCount, 4)
+        XCTAssertEqual(full.state.queueCount, 3)
+        for id in [Agent.mainID, lead.id, worker.id, a.id] {
+            XCTAssertNotNil(full.state.agents[id]?.run)
+        }
         try await provider.complete(a.id)
         try await eventually { await provider.turns.last?.agent == b.id }
         let afterHelper = await engine.snapshot().state
-        XCTAssertNil(afterHelper.agents[worker.id]?.run)
-        XCTAssertNil(afterHelper.agents[c.id]?.run)
-        try await provider.complete(lead.id)
-        try await eventually { await provider.turns.last?.agent == worker.id }
-        let afterLead = await engine.snapshot().state
-        XCTAssertNil(afterLead.agents[next.id]?.run)
-        XCTAssertNil(afterLead.agents[c.id]?.run)
-        // C is now oldest, but is still waiting on B.
+        XCTAssertNil(afterHelper.agents[second.id]?.run)
+        XCTAssertNil(afterHelper.agents[next.id]?.run)
         try await provider.complete(worker.id)
+        try await eventually { await provider.turns.last?.agent == second.id }
+        let afterWorker = await engine.snapshot().state
+        XCTAssertNil(afterWorker.agents[next.id]?.run)
+        try await provider.complete(lead.id)
         try await eventually { await provider.turns.last?.agent == next.id }
-        try await provider.complete(b.id)
-        try await eventually { await provider.turns.last?.agent == c.id }
     }
 
     func testLoweringLimitsKeepsRunningTurnsAndRaisingStartsOnlyThatPool() async throws {
         let (engine, provider) = try await setup()
         var settings = ProjectSettings()
-        settings.maxWorkers = 2
+        settings.maxCoordinators = 2
         settings.maxSubagents = 2
         try await engine.configure(settings)
         try await engine.control(Agent.mainID, .pause)
@@ -57,11 +53,11 @@ extension DispatcherTests {
             helpers.append(try await engine.delegate(.init(name: "Helper \(i)", prompt: "Check", role: .subagent)))
         }
         try await eventually { await provider.turns.count == 4 }
-        settings.maxWorkers = 1
+        settings.maxCoordinators = 1
         settings.maxSubagents = 1
         try await engine.configure(settings)
         let reduced = await engine.snapshot()
-        XCTAssertEqual(reduced.state.liveWorkers, 2)
+        XCTAssertEqual(reduced.state.liveCoordinators, 2)
         XCTAssertEqual(reduced.liveSubagents, 2)
         try await provider.complete(leads[0].id)
         try await provider.complete(helpers[0].id)
@@ -73,7 +69,7 @@ extension DispatcherTests {
         try await engine.configure(settings)
         try await eventually { await provider.turns.last?.agent == helpers[2].id }
         let raised = await engine.snapshot()
-        XCTAssertEqual(raised.state.liveWorkers, 1)
+        XCTAssertEqual(raised.state.liveCoordinators, 1)
         XCTAssertEqual(raised.liveSubagents, 2)
         try await provider.complete(leads[1].id)
         try await eventually { await provider.turns.last?.agent == leads[2].id }
@@ -119,7 +115,7 @@ extension DispatcherTests {
         settings.maxSubagents = 3
         try await engine.configure(settings)
         for invalid in [0, 65] {
-            for key in [\ProjectSettings.maxWorkers, \.maxSubagents] {
+            for key in [\ProjectSettings.maxWorkers, \.maxCoordinators, \.maxSubagents] {
                 var proposal = settings
                 proposal[keyPath: key] = invalid
                 do {
@@ -132,7 +128,7 @@ extension DispatcherTests {
         try await eventually { await provider.turns.count == 1 }
         let prompts = await provider.receivedPrompts
         let prompt = try XCTUnwrap(prompts.values.first)
-        XCTAssertTrue(prompt.contains("64 for workers and coordinators combined"))
+        XCTAssertTrue(prompt.contains("64 for workers, 4 for coordinators"))
         XCTAssertTrue(prompt.contains("3 for one-shot subagents"))
         XCTAssertTrue(prompt.contains("conductor has its own slot"))
     }

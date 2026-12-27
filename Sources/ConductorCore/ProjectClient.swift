@@ -26,12 +26,13 @@ public final class ProjectClient: Sendable {
 
     public static func open(_ location: ProjectLocation, initialPrompts: PromptLibrary = .defaults,
                             initialMaxWorkers: Int = ProjectSettings.defaultMaxWorkers,
+                            initialMaxCoordinators: Int = ProjectSettings.defaultMaxCoordinators,
                             initialMaxSubagents: Int = ProjectSettings.defaultMaxSubagents) async throws -> ProjectClient {
         guard location == ProjectLocation(root: location.root) else {
             throw ConductorError("The project host requires the default storage location.")
         }
         let request = ProjectOpen(root: location.root, initialPrompts: initialPrompts,
-                                  initialMaxWorkers: initialMaxWorkers, initialMaxSubagents: initialMaxSubagents)
+                                  initialMaxWorkers: initialMaxWorkers, initialMaxCoordinators: initialMaxCoordinators, initialMaxSubagents: initialMaxSubagents)
         return try await attach(location, request: request, transport: .daemon)
     }
 

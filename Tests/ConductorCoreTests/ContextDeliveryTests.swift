@@ -31,7 +31,7 @@ extension DispatcherTests {
         settings.maxWorkers = 9
         try await engine.configure(settings)
         let capacity = try await steer("Limit")
-        XCTAssertTrue(capacity.contains("9 for workers and coordinators"))
+        XCTAssertTrue(capacity.contains("9 for workers, 4 for coordinators"))
         XCTAssertFalse(capacity.contains("first note") || capacity.contains("Shared files") || capacity.contains("test ["))
         settings.maxSubagents = 7
         try await engine.configure(settings)

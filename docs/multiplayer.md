@@ -17,7 +17,7 @@ Hosting shares committed Git history, tickets, board history (including addresse
 3. On the first connection to a remote project, review the full local and host values for changes to standing instructions, project memory, prompt names and text, and prompt and role ordering. **Absent** marks an addition or deletion, and **Empty** marks a blank value. The client waits for your decision before accepting work.
 4. Choose **Keep Local** to use your current settings, **Apply** to replace the shared settings shown in the review, or **Cancel** to end the join. Keep Local and Apply are saved for this remote project across reconnects and app restarts. Future connections reuse the decision. Later host edits require a separate local edit to take effect on the client.
 
-Applying a settings offer leaves your Codex account, model choices, worker and subagent limits, permissions, approvals, local paths, shared files, schedules, and transcript history unchanged. Detaching keeps any settings you applied.
+Applying a settings offer leaves your Codex account, model choices, worker, coordinator and subagent limits, permissions, approvals, local paths, shared files, schedules, and transcript history unchanged. Detaching keeps any settings you applied.
 
 The machine directory shows each Mac’s worker slot usage and limit. The local **Overview** also shows subagent usage, including active side chat replies. Side chats and their slot reservations stay on the local Mac.
 

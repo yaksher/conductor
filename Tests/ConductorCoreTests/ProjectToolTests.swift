@@ -73,6 +73,8 @@ extension DispatcherTests {
         XCTAssertEqual(page["maxWorkers"].int, settings.maxWorkers)
         XCTAssertEqual(page["maxSubagents"].int, settings.maxSubagents)
         XCTAssertEqual(page["liveWorkers"].int, 0)
+        XCTAssertEqual(page["liveCoordinators"].int, 0)
+        XCTAssertEqual(page["maxCoordinators"].int, settings.maxCoordinators)
         XCTAssertEqual(page["liveSubagents"].int, 1)
         XCTAssertFalse(page.compact.contains(disabled.id))
         XCTAssertEqual(page["sandbox"], "read-only")

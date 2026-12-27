@@ -14,9 +14,9 @@ The app's `Studio` keeps a `ProjectWindow` with a `ProjectClient` for each open 
 | Assignment ID | A delegated goal that can span multiple turns and nested assignments |
 | Run and turn IDs | One local dispatch and the exact provider turn it starts |
 
-The dispatcher reserves capacity before opening a thread. Workers and coordinators share `maxWorkers`. One-shot helpers from both workers and the conductor share `maxSubagents`. The conductor keeps an independent slot for steering. The dispatcher scans runnable messages oldest first, skipping a full pool so other work can start. Lowering either limit affects future starts. Project and manual thread pauses prevent new starts, including scheduled work.
+The dispatcher reserves capacity before opening a thread. Workers use `maxWorkers` and coordinators use `maxCoordinators` independently. One-shot helpers from both workers and the conductor share `maxSubagents`. The conductor keeps an independent slot for steering. The dispatcher scans runnable messages oldest first, skipping a full pool so other work can start. Lowering any limit affects future starts. Project and manual thread pauses prevent new starts, including scheduled work.
 
-Each limit accepts 1 through 64 and defaults to four. Global preferences seed only the first open of a project. Older journals retain `maxWorkers` and decode a missing `maxSubagents` as four.
+Each limit accepts 1 through 64 and defaults to four. Global preferences seed only the first open of a project. Older journals retain `maxWorkers` and default each missing coordinator or subagent limit to four.
 
 [CapacityAlert.swift](../Sources/ConductorCore/CapacityAlert.swift) schedules a dedicated Luna review on the solo project or host after 30 seconds of idle time and every five minutes from each check's start. It requires an empty main queue, an unpaused project and conductor, an enabled `gpt-6-luna` model and at least one ticket outside Done and Cancelled. Worker and helper slot usage does not block it. Project updates refresh the overview without resetting the timer. New work for Conductor, disconnects, pauses and closing the backlog cancel the check.
 

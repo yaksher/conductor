@@ -15,7 +15,7 @@ final class DaemonRuntimeTests: XCTestCase {
         let location = ProjectLocation(root: fixture.location.root)
         let provider = TestProvider()
         let calls = DaemonTestCounter()
-        let registry = HostRegistry { [storage = fixture.location] _, _, workers, _ in
+        let registry = HostRegistry { [storage = fixture.location] _, _, workers, _, _ in
             await calls.increment()
             try await Task.sleep(for: .milliseconds(50))
             return try ProjectEngine(location: storage, initialMaxWorkers: workers, provider: { provider })
@@ -50,7 +50,7 @@ final class DaemonRuntimeTests: XCTestCase {
         let fixture = try ProjectFixture()
         defer { withExtendedLifetime(fixture) {} }
         let calls = DaemonTestCounter()
-        let registry = HostRegistry { [storage = fixture.location] _, _, _, _ in
+        let registry = HostRegistry { [storage = fixture.location] _, _, _, _, _ in
             await calls.increment()
             guard await calls.count > 1 else { throw ConductorError("First open failed") }
             return try ProjectEngine(location: storage, provider: { TestProvider() })

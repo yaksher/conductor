@@ -26,6 +26,9 @@ final class DraftTests: XCTestCase {
             } catch is ConductorError {}
         }
         draft.workerLimitText = "12"
+        draft.coordinatorLimitText = "0"
+        XCTAssertFalse(draft.hasValidLimits)
+        draft.coordinatorLimitText = "7"
         draft.subagentLimitText = "65"
         XCTAssertFalse(draft.hasValidLimits)
         do {
@@ -35,6 +38,7 @@ final class DraftTests: XCTestCase {
         draft.subagentLimitText = "64"
         let saved = try await draft.save { proposal, baseline in
             XCTAssertEqual(proposal.maxWorkers, 12)
+            XCTAssertEqual(proposal.maxCoordinators, 7)
             XCTAssertEqual(proposal.maxSubagents, 64)
             XCTAssertEqual(baseline.maxSubagents, 4)
             XCTAssertEqual(baseline.maxWorkers, ProjectSettings.defaultMaxWorkers)

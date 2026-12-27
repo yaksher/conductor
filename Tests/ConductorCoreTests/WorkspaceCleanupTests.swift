@@ -47,7 +47,7 @@ extension DispatcherTests {
         func kept(line: UInt = #line) async {
             await engine.cleanCompletedWorkspaces()
             let state = await engine.snapshot().state
-            XCTAssertEqual(state.workspaces, [tree], line: line)
+            XCTAssertTrue(state.workspaces.contains(tree), line: line)
             XCTAssertTrue(FileManager.default.fileExists(atPath: tree.git.path.path), line: line)
         }
         try await engine.saveTickets([Ticket(title: "First", status: .done, assignee: worker.id)])
@@ -64,7 +64,7 @@ extension DispatcherTests {
         await engine.setProjectPaused(true)
         await kept()
         await engine.setProjectPaused(false)
-        _ = try await engine.delegate(.init(name: "Busy", prompt: "Plan", role: .coordinator))
+        let busy = try await engine.delegate(.init(name: "Busy", prompt: "Implement"))
         try await engine.submit("Wait for capacity", to: other.id)
         await kept()
         let queued = await engine.snapshot().state.agents[other.id]?.queue.first
@@ -77,8 +77,8 @@ extension DispatcherTests {
         try await eventually { await engine.snapshot().state.agents[helper.id]?.retired == true }
         await engine.cleanCompletedWorkspaces()
         let clean = await engine.snapshot()
-        XCTAssertTrue(clean.state.workspaces.isEmpty)
-        XCTAssertEqual(clean.state.liveWorkers, 1) // An unrelated coordinator still runs.
+        XCTAssertEqual(clean.state.workspaces.map(\.id), [try XCTUnwrap(busy.workspaceID)])
+        XCTAssertEqual(clean.state.liveWorkers, 1)
         XCTAssertEqual(clean.liveSubagents, 0)
     }
 

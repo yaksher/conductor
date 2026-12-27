@@ -5,6 +5,9 @@ extension Ticket {
 /// Advisory only. A dependency-ready ticket can still be a parent, have an
 /// owner, or be reserved in a queue even if its assignee changed on disk.
 struct SchedulingOverview: Hashable {
+    var busyCoordinators = 0
+    var queuedCoordinators = 0
+    var spareCoordinators = 0
     var busyWorkers: Int
     var queuedWorkers = 0
     var spareWorkers: Int
@@ -20,6 +23,7 @@ struct SchedulingOverview: Hashable {
     project_agents, paging as needed. Verify dependencies, ownership, queues and overlapping work with the owning \
     coordinators. Use coordinators for independent workstreams. Batch independent, already authorized, unassigned \
     leaves within your scope with project_batch and project_dispatch, even while other workers are busy. \
+    spareAfterQueue counts worker slots. spareCoordinatorsAfterQueue counts coordinator slots. \
     Tickets and spare slots grant no authorization. Respect approvals, model eligibility and concurrency limits. \
     Leave slots unused when necessary. Never duplicate work, poll or override a manual pause or stop.
     """
@@ -29,6 +33,8 @@ struct SchedulingOverview: Hashable {
             ["count": .int(ids.count), "ids": .array(ids.prefix(limit).map(JSONValue.string))]
         }
         return [
+            "busyCoordinators": .int(busyCoordinators), "queuedCoordinators": .int(queuedCoordinators),
+            "spareCoordinatorsAfterQueue": .int(spareCoordinators),
             "busyWorkers": .int(busyWorkers), "queuedWorkers": .int(queuedWorkers),
             "spareAfterQueue": .int(spareWorkers), "remoteReservations": .int(remoteReservations),
             "reservedTickets": .int(reservedTickets), "waitingOnDependencies": .int(waitingOnDependencies),
@@ -40,7 +46,7 @@ struct SchedulingOverview: Hashable {
 extension ProjectEngine {
     func schedulingOverview() -> SchedulingOverview {
         let live = state.liveWorkers
-        var result = SchedulingOverview(busyWorkers: live, spareWorkers: 0,
+        var result = SchedulingOverview(busyCoordinators: state.liveCoordinators, busyWorkers: live, spareWorkers: 0,
                                         remoteReservations: state.remoteJobs?.count ?? 0)
         var reserved = Set(state.remoteJobs?.values.compactMap(\.ticket) ?? [])
         var held = Set<String>()
@@ -55,10 +61,12 @@ extension ProjectEngine {
             // threads, including those still opening, already own their slot.
             if !unavailable, agent.run == nil, agent.role == .worker || agent.role == .coordinator,
                agent.queue.contains(where: { runnable($0, for: agent) }) {
-                result.queuedWorkers += 1
+                if agent.role == .coordinator { result.queuedCoordinators += 1 }
+                else { result.queuedWorkers += 1 }
             }
         }
         result.spareWorkers = max(0, state.settings.maxWorkers - live - result.queuedWorkers)
+        result.spareCoordinators = max(0, state.settings.maxCoordinators - result.busyCoordinators - result.queuedCoordinators)
         let parents = Set(tickets.compactMap(\.parentID))
         // Keep the canonical creation/ID order. Only truncate after scanning
         // the entire backlog, independently of the agent and ticket pages.

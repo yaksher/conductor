@@ -3,7 +3,7 @@ import Foundation
 /// One authoritative writer per canonical project root. A second attach can
 /// arrive while Git validation or journal recovery is still in flight.
 actor HostRegistry {
-    typealias Factory = @Sendable (ProjectLocation, PromptLibrary, Int, Int) async throws -> ProjectEngine
+    typealias Factory = @Sendable (ProjectLocation, PromptLibrary, Int, Int, Int) async throws -> ProjectEngine
 
     private struct Opening {
         let id = UUID()
@@ -15,8 +15,8 @@ actor HostRegistry {
     private var opening = [String: Opening]()
     private var stopping = false
 
-    init(factory: @escaping Factory = { location, prompts, workers, subagents in
-        try ProjectEngine(location: location, initialPrompts: prompts, initialMaxWorkers: workers,
+    init(factory: @escaping Factory = { location, prompts, workers, coordinators, subagents in
+        try ProjectEngine(location: location, initialPrompts: prompts, initialMaxWorkers: workers, initialMaxCoordinators: coordinators,
                           initialMaxSubagents: subagents, sideChatReply: { try await HostSideChat.shared.reply($0) },
                           provider: { HostProviderRouter() })
     }) {
@@ -25,6 +25,7 @@ actor HostRegistry {
 
     func open(_ location: ProjectLocation, initialPrompts: PromptLibrary = .defaults,
               initialMaxWorkers: Int = ProjectSettings.defaultMaxWorkers,
+              initialMaxCoordinators: Int = ProjectSettings.defaultMaxCoordinators,
               initialMaxSubagents: Int = ProjectSettings.defaultMaxSubagents) async throws -> ProjectEngine {
         guard !stopping else { throw ConductorError("The project host is closing.") }
         let canonical = ProjectLocation(root: location.root)
@@ -38,7 +39,7 @@ actor HostRegistry {
             pending = existing
         } else {
             pending = Opening(task: Task.detached(priority: .userInitiated) { [factory] in
-                try await factory(canonical, initialPrompts, initialMaxWorkers, initialMaxSubagents)
+                try await factory(canonical, initialPrompts, initialMaxWorkers, initialMaxCoordinators, initialMaxSubagents)
             })
             opening[key] = pending
         }

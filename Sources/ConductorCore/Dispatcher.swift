@@ -67,12 +67,16 @@ extension ProjectEngine {
         }
         if changedPauses && !checkpoint() { return }
         var workers = state.settings.maxWorkers - state.liveWorkers
+        var coordinators = state.settings.maxCoordinators - state.liveCoordinators
         var subagents = availableSubagentSlots
         for (id, message) in candidates.sorted(by: { $0.message.createdAt < $1.message.createdAt }) {
             guard let role = state.agents[id]?.role else { continue }
             switch role {
             case .conductor: break
-            case .coordinator, .worker:
+            case .coordinator:
+                guard coordinators > 0 else { continue }
+                coordinators -= 1
+            case .worker:
                 guard workers > 0 else { continue }
                 workers -= 1
             case .subagent:

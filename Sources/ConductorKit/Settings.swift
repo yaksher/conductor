@@ -11,6 +11,11 @@ final class SettingsDraft {
             if let value = WorkerLimitField.value(workerLimitText) { settings.maxWorkers = value }
         }
     }
+    var coordinatorLimitText: String {
+        didSet {
+            if let value = WorkerLimitField.value(coordinatorLimitText) { settings.maxCoordinators = value }
+        }
+    }
     var subagentLimitText: String {
         didSet {
             if let value = WorkerLimitField.value(subagentLimitText) { settings.maxSubagents = value }
@@ -19,7 +24,8 @@ final class SettingsDraft {
     var useForNewProjects = false
     private(set) var saving = false
     var hasValidLimits: Bool {
-        WorkerLimitField.value(workerLimitText) != nil && WorkerLimitField.value(subagentLimitText) != nil
+        WorkerLimitField.value(workerLimitText) != nil && WorkerLimitField.value(coordinatorLimitText) != nil &&
+            WorkerLimitField.value(subagentLimitText) != nil
     }
     var isProtected: Bool { saving || useForNewProjects || settings != initial || !hasValidLimits }
 
@@ -27,6 +33,7 @@ final class SettingsDraft {
         initial = settings
         self.settings = settings
         workerLimitText = String(settings.maxWorkers)
+        coordinatorLimitText = String(settings.maxCoordinators)
         subagentLimitText = String(settings.maxSubagents)
     }
 
@@ -200,9 +207,11 @@ struct SettingsSheet: View {
                 .font(.callout).foregroundStyle(Color.mutedInk)
         }
         Labeled("Concurrent turns") {
-            SlotLimitFields(workers: Bindable(draft).workerLimitText, subagents: Bindable(draft).subagentLimitText,
-                            workerFallback: settings.maxWorkers, subagentFallback: settings.maxSubagents)
-            Text("Each active side chat reply uses one subagent slot. The conductor has its own slot. Lowering either limit lets running turns finish.")
+            SlotLimitFields(workers: Bindable(draft).workerLimitText, coordinators: Bindable(draft).coordinatorLimitText,
+                            subagents: Bindable(draft).subagentLimitText,
+                            workerFallback: settings.maxWorkers,
+                            coordinatorFallback: settings.maxCoordinators, subagentFallback: settings.maxSubagents)
+            Text("Each active side chat reply uses one subagent slot. The conductor has its own slot. Lowering a limit lets running turns finish.")
                 .font(.callout).foregroundStyle(Color.mutedInk)
         }
         Line()

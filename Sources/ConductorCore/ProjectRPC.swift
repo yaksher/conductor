@@ -6,6 +6,7 @@ struct ProjectOpen: Codable, Sendable {
     let root: URL
     var initialPrompts: PromptLibrary?
     var initialMaxWorkers: Int?
+    var initialMaxCoordinators: Int?
     var initialMaxSubagents: Int?
 }
 
