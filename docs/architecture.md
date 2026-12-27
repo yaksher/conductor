@@ -8,7 +8,7 @@ A `Studio` keeps one `ProjectWindow` and one `ProjectEngine` actor per open chec
 | --- | --- |
 | Agent ID and hierarchical path | Persistent project identity, stable across models and provider sessions |
 | Workspace ID | One managed Git worktree that multiple workers can share |
-| Codex thread ID | Provider context, resumed for long-lived agents and released after a one-shot helper finishes |
+| Codex thread ID | Resumable for workers and coordinators, in memory for the main conductor and one-shot helpers |
 | Assignment ID | A delegated goal that can span multiple turns and nested assignments |
 | Run and turn IDs | One local dispatch and the exact provider turn it starts |
 
@@ -28,6 +28,14 @@ The [Codex app-server protocol](https://learn.chatgpt.com/docs/app-server) suppl
 The project’s default worker policy is workspace write with network access disabled and on-request approvals. Supervisors and conductor helpers start read-only. Auto-review, granular policies, never-ask and full access are project choices. Changes apply on subsequent turns. Review any proposed session-wide or persistent rule before accepting it.
 
 Worktrees isolate ordinary edits. They are not security boundaries between processes running as the same macOS user. The dispatcher’s role checks control access through the project tools. A shell with sufficient filesystem access can read local data, including the project journal. Avoid untrusted projects and do not put credentials in prompts, tickets, messages or generated demos.
+
+## Main chat continuity
+
+The main conductor uses `thread/start` with `ephemeral: true` and its current dynamic tools. Conductor checks the returned `thread.ephemeral` flag before sending any turn. The live thread supports follow-ups, steering and approvals. It receives no Codex chat title. Older saved main thread IDs are discarded locally, leaving existing Codex chats untouched.
+
+After a restart, disconnect or thread closure, the next turn includes a short text reference from the local journal. [PrivateSession.swift](../Sources/ConductorCore/PrivateSession.swift) selects up to 12 recent main chat excerpts within 16 KiB. It uses confirmed user inputs and assistant replies. Older projects lack input delivery records, so their earlier user requests remain available only in local history. Command output, attachments and provider state are excluded. **New Codex Session…** starts a clean context and keeps the local transcript.
+
+Ephemeral mode keeps new main chats out of durable Codex thread history. Model inputs, including restored excerpts, still go to Codex and use the signed-in account. The project journal remains on disk.
 
 ## Git and local storage
 

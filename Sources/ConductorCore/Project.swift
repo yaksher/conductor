@@ -257,6 +257,8 @@ public struct Agent: Identifiable, Hashable, Codable, Sendable {
     public var model = ModelSelection()
     public var threadID: String?
     public internal(set) var toolsetVersion: Int?
+    var contextStartSequence: Int64?
+    var confirmedUserInputs: [String]?
     public var actualModel: String?
     public var createdAt = Date()
     public var lastActivity = Date()

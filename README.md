@@ -20,6 +20,8 @@ A native Mac workspace for running a team of local Codex threads. Talk to the co
 
 **Ticket edits make local Git commits automatically** under `.conductor/tasks/` on the primary checkout’s current branch. Each ticket has its own JSON file. Keep secrets out of tickets, assignments, shared notes, board messages and prompts. Model calls use your ChatGPT account allowance. Local execution still sends model inputs and tool results to Codex.
 
+The main chat stays in Conductor. It uses an ephemeral Codex thread and restores [recent chat excerpts](docs/architecture.md#main-chat-continuity) after a restart or reconnect. Earlier Codex chats remain untouched. Workers and coordinators keep their resumable Codex threads.
+
 ## Working with the team
 
 | Role | How it works |

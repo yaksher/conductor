@@ -104,9 +104,9 @@ public actor ProjectEngine {
                 agent.run = nil
                 recovered.agents[agent.id] = agent
             }
-            if agent.role == .subagent {
-                // An ephemeral provider thread cannot be resumed in a new server.
-                agent.threadID = nil
+            if agent.role.usesEphemeralSession {
+                // Includes projects saved with a durable conductor by older builds.
+                agent.clearEphemeralSession()
                 recovered.agents[agent.id] = agent
             } else if let thread = agent.threadID, !agent.retired, agent.role != .coordinator { threadMap[thread] = agent.id }
         }
@@ -229,6 +229,9 @@ public actor ProjectEngine {
         account = nil
         approvals.removeAll()
         responsesInFlight.removeAll()
+        for agent in state.agents.values where agent.role.usesEphemeralSession {
+            forgetEphemeralSession(agent.id)
+        }
         for id in state.agents.keys where state.agents[id]?.run != nil {
             failRun(id, error: "Codex disconnected. Inspect the thread before resuming.")
         }
@@ -273,9 +276,12 @@ public actor ProjectEngine {
         next.agents[id] = agent
         do {
             let row = try journal.transaction {
+                let row = try journal.put(TranscriptItem(agentID: id, kind: .notice, text: "New Codex context on next message",
+                                                         detail: "Previous Codex thread ID · \(thread)"))
+                next.agents[id]?.contextStartSequence = row.sequence
+                next.agents[id]?.confirmedUserInputs = nil
                 try journal.save(next)
-                return try journal.put(TranscriptItem(agentID: id, kind: .notice, text: "New Codex context on next message",
-                                                       detail: "Previous Codex thread ID · \(thread)"))
+                return row
             }
             state = next
             threadMap.removeValue(forKey: thread)

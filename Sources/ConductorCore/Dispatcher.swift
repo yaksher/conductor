@@ -92,9 +92,12 @@ extension ProjectEngine {
             let config = try configuration(for: agent)
             let session = try await provider.open(config)
             guard self.provider === provider, state.agents[id]?.run?.id == runID else { return }
+            if agent.threadID != session.id {
+                forgetEphemeralSession(id)
+                state.agents[id]?.toolsetVersion = Agent.currentToolset
+            }
             threadMap[session.id] = id
             state.agents[id]?.threadID = session.id
-            if agent.threadID == nil { state.agents[id]?.toolsetVersion = Agent.currentToolset }
             // Opening a thread may wait on Codex. Use settings as of actual
             // dispatch, including any prompt edits made while it was opening.
             guard let current = state.agents[id] else { return }
@@ -102,7 +105,7 @@ extension ProjectEngine {
             state.agents[id]?.actualModel = latest.agent.model.model ?? session.model
             guard checkpoint() else { return }
             guard !isSuspended(id) else { finish(id, .interrupted); return }
-            let prompt = prompt(for: run.message, agent: agent)
+            let prompt = try restoredContext(for: current) + prompt(for: run.message, agent: agent)
             starting.insert(runID)
             defer { starting.remove(runID) }
             let turn = try await provider.start(thread: session.id, message: run.message, prompt: prompt, config: latest)
@@ -144,6 +147,7 @@ extension ProjectEngine {
         }
         guard self.provider === provider, state.agents[id]?.run?.steering?.id == message.id else { return }
         state.agents[id]?.run?.steering = nil
+        if accepted { state.agents[id]?.confirmInput(message) }
         if !accepted {
             // The exact-turn precondition rejected this message. Deliver it as
             // the next turn once, never steer a different turn by accident.
@@ -257,6 +261,7 @@ extension ProjectEngine {
         let answer = turnAnswers.removeValue(forKey: id)
         let reported = lastReports.removeValue(forKey: id)
         if let turn = run.turnID {
+            agent.confirmInput(run.message)
             completedTurns[id] = Array(((completedTurns[id] ?? []) + [turn]).suffix(16))
         }
         approvals.removeAll { $0.agentID == id }

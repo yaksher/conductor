@@ -542,7 +542,8 @@ final class DispatcherTests: XCTestCase {
         let state = await restored.snapshot().state
         XCTAssertTrue(state.conductor.paused)
         XCTAssertEqual(state.conductor.queue.map(\.origin), [.continuation, .user])
-        XCTAssertEqual(state.conductor.threadID, "session-main")
+        XCTAssertNil(state.conductor.threadID)
+        XCTAssertNil(state.conductor.toolsetVersion)
         XCTAssertNil(state.conductor.run)
         let history = try await restored.history("main")
         XCTAssertEqual(history.map(\.text), ["First", "Follow up"])

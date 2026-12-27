@@ -21,8 +21,12 @@ extension ProjectEngine {
         case .limits(let windows):
             if !windows.isEmpty { account?.windows = windows; publish() }
         case .threadClosed(let thread):
-            if let id = threadMap[thread], state.agents[id]?.run != nil {
+            guard let id = threadMap[thread] else { return }
+            forgetEphemeralSession(id)
+            if state.agents[id]?.run != nil {
                 failRun(id, error: "Codex closed this thread while a turn was running.")
+            } else {
+                publish()
             }
         case .started(let thread, let turn):
             guard let id = active(thread, turn), let run = state.agents[id]?.run, run.turnID == nil else { return }

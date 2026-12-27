@@ -127,7 +127,7 @@ final class ProjectJournal {
     }
 
     func save(_ state: ProjectState) throws {
-        try statement("INSERT OR REPLACE INTO project(id, payload) VALUES(1, ?)", [.data(try encoder.encode(state))])
+        try statement("INSERT OR REPLACE INTO project(id, payload) VALUES(1, ?)", [.data(try encoder.encode(state.forStorage))])
     }
 
     /// Stable row IDs let completion events replace in-flight output in place.
