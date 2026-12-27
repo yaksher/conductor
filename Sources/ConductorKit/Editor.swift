@@ -23,7 +23,7 @@ struct ComposerEditor: NSViewRepresentable {
         }
 
         override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
-            attachmentTypes + super.readablePasteboardTypes
+            attachmentTypes + [.tabularText] + super.readablePasteboardTypes
         }
 
         override var acceptableDragTypes: [NSPasteboard.PasteboardType] {
@@ -45,10 +45,22 @@ struct ComposerEditor: NSViewRepresentable {
         }
 
         override func readSelection(from board: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+            if !plainTextOnly, let table = MarkdownTableClipboard.read(board) {
+                insertTable(table)
+                return true
+            }
             // AppKit may select a legacy type such as NSStringPboardType even
             // when a screenshot offers modern representations on the board.
             if !plainTextOnly, pasteAttachment?(board) == true { return true }
             return super.readSelection(from: board, type: type)
+        }
+
+        func insertTable(_ table: String) {
+            let range = selectedRange()
+            let text = string as NSString
+            let before = range.location > 0 && text.character(at: range.location - 1) != 10
+            let after = NSMaxRange(range) < text.length && text.character(at: NSMaxRange(range)) != 10
+            insertText((before ? "\n\n" : "") + table + (after ? "\n\n" : ""), replacementRange: range)
         }
 
         override func dragOperation(for sender: NSDraggingInfo, type: NSPasteboard.PasteboardType) -> NSDragOperation {
