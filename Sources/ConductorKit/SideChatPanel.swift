@@ -112,9 +112,7 @@ struct SideChatPanel: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(chat.context.isEmpty ? "Ask a separate question" : "Ask about this message")
                                 .font(.headline)
-                            Text(chat.context.isEmpty
-                                 ? "Codex receives only this side chat. It can’t see the project or other conversations."
-                                 : "Codex receives the context above and this side chat. Attachments and other messages stay out.")
+                            Text("Codex can read messages in \(chat.parentName) and text files in its checkout, including uncommitted edits. It can’t run commands or change files.")
                                 .foregroundStyle(Color.mutedInk)
                         }
                     }
@@ -173,8 +171,7 @@ struct SideChatPanel: View {
                                height: $editorHeight, accessibilityLabel: "Side chat message", maximumHeight: 106) { _ in send() }
                     .frame(height: editorHeight)
                 HStack {
-                    Text(verbatim: chat.model.model ?? "Codex").lineLimit(1).truncationMode(.middle)
-                        .font(.callout).foregroundStyle(Color.mutedInk)
+                    modelMenu.disabled(chat.isRunning)
                     Spacer()
                     if chat.isRunning {
                         Button { project.run { await project.engine.cancelSideChat(chat.id) } } label: {
@@ -194,10 +191,54 @@ struct SideChatPanel: View {
             }
             .padding(11).background(Color.raised, in: RoundedRectangle(cornerRadius: 15))
             .overlay(RoundedRectangle(cornerRadius: 15).strokeBorder(Color.strongStroke))
-            Text("Session only · No tools or board posts").font(.caption).foregroundStyle(Color.mutedInk)
+            Text("Read-only · \(chat.parentName) and its checkout")
+                .lineLimit(1).truncationMode(.middle).font(.caption).foregroundStyle(Color.mutedInk)
+                .help("This side chat can read messages and checkout files for \(chat.parentName).")
                 .frame(maxWidth: .infinity)
         }
         .padding(14)
+    }
+
+    private func choose(_ selection: ModelSelection?) {
+        project.run { try await project.engine.selectSideChatModel(chat.id, selection: selection) }
+    }
+
+    private var modelMenu: some View {
+        let models = project.snapshot.models
+        let selected = models.first { $0.id == chat.model.model }
+        return Menu {
+            Button { choose(nil) } label: {
+                if chat.usesProjectDefault { Label("Use project default", systemImage: "checkmark") }
+                else { Text("Use project default") }
+            }
+            Divider()
+            ForEach(models) { model in
+                Button {
+                    let effort = chat.model.effort.flatMap { model.supports($0) ? $0 : nil }
+                    choose(.init(model: model.id, effort: effort ?? model.validDefaultEffort))
+                } label: {
+                    if !chat.usesProjectDefault, selected?.id == model.id { Label(model.name, systemImage: "checkmark") }
+                    else { Text(model.name) }
+                }
+            }
+            if let selected, !selected.efforts.isEmpty {
+                Menu("Reasoning effort") {
+                    ForEach(selected.efforts, id: \.self) { effort in
+                        Button { choose(.init(model: selected.id, effort: effort)) } label: {
+                            if effort == chat.model.effort { Label(effort.capitalized, systemImage: "checkmark") }
+                            else { Text(effort.capitalized) }
+                        }
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(selected?.name ?? chat.model.model ?? "Choose model").lineLimit(1).truncationMode(.middle)
+                if let effort = chat.model.effort { Text(effort.capitalized).lineLimit(1).foregroundStyle(Color.mutedInk) }
+                Symbol("chevron.down", size: 9)
+            }.font(.callout)
+        }.discreetMenu().accessibilityLabel("Side chat model and reasoning effort")
+            .help(selected?.name ?? chat.model.model ?? "Choose model")
     }
 
     private func send() {

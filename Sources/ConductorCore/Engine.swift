@@ -175,7 +175,7 @@ public actor ProjectEngine {
         var result = ProjectSnapshot(state: state, tickets: tickets, connection: connection, account: account,
                                      models: catalog.enabled, allModels: catalog.all, approvals: approvals)
         result.reservedSubagentCount = reservedSubagentSlots.count
-        result.sideChats = sideChats
+        result.sideChats = sideChatSnapshot()
         result.multiplayer = multiplayer.status
         return result
     }

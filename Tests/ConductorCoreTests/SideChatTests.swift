@@ -36,6 +36,182 @@ final class SideChatTests: XCTestCase {
         return (engine, main, replies)
     }
 
+    func testModelOverrideIsPerChatAndSurvivesFollowups() async throws {
+        let (engine, provider, replies) = try await setup()
+        let first = try await engine.openSideChat(title: "First")
+        let second = try await engine.openSideChat(title: "Second")
+        let choices = try await provider.models()
+        await provider.setModels(choices + [.init(id: "other", name: "Other", efforts: ["low"], isDefault: false)])
+        try await engine.refreshAccount()
+        let pick = ModelSelection(model: "other", effort: "low")
+        try await engine.selectSideChatModel(first, selection: pick)
+        do {
+            try await engine.selectSideChatModel(first, selection: .init(model: "other", effort: "high"))
+            XCTFail("Invalid effort accepted")
+        } catch {}
+        for (index, id) in [first, second, first].enumerated() {
+            try await engine.sendSideChat(id, text: "Q")
+            try await eventually { await engine.snapshot().liveSubagents == 0 }
+            let inputs = await replies.inputs
+            XCTAssertEqual(inputs.count, index + 1)
+            XCTAssertEqual(inputs.last?.model, id == first ? pick : .init(model: "test", effort: "high"))
+        }
+        try await engine.selectSideChatModel(first, selection: nil)
+        let snapshot = await engine.snapshot()
+        XCTAssertEqual(snapshot.sideChats.first?.model, snapshot.state.settings.defaultSubagent)
+    }
+
+    func testDisabledOverrideRequiresNewChoiceAndDefaultTracksProject() async throws {
+        let (engine, provider, replies) = try await setup()
+        let choices = try await provider.models()
+        let other = ModelOption(id: "other", name: "Other", efforts: ["low"], defaultEffort: "low")
+        await provider.setModels(choices + [other])
+        try await engine.refreshAccount()
+        let id = try await engine.openSideChat(title: "Explicit")
+        _ = try await engine.openSideChat(title: "Default")
+        let explicit = ModelSelection(model: "test", effort: "high")
+        try await engine.selectSideChatModel(id, selection: explicit)
+        try await engine.sendSideChat(id, text: "fail")
+        try await eventually { await engine.snapshot().sideChats.first?.error != nil }
+
+        var settings = await engine.snapshot().state.settings
+        settings.modelOverrides["test"] = false
+        settings.defaultSubagent = .init(model: other.id, effort: "low")
+        try await engine.configure(settings)
+        try await engine.retrySideChat(id)
+        let blocked = await engine.snapshot()
+        XCTAssertEqual(blocked.liveSubagents, 0)
+        XCTAssertNotNil(blocked.sideChats.first?.error)
+        XCTAssertEqual(blocked.sideChats.map(\.model), [explicit, settings.defaultSubagent])
+        XCTAssertEqual(blocked.sideChats.map(\.usesProjectDefault), [false, true])
+        do {
+            try await engine.selectSideChatModel(id, selection: explicit)
+            XCTFail("Disabled choice accepted")
+        } catch is ConductorError {}
+        try await engine.selectSideChatModel(id, selection: nil)
+        try await engine.retrySideChat(id)
+        try await eventually { await engine.snapshot().sideChats.first?.messages.count == 2 }
+        let inputs = await replies.inputs
+        XCTAssertEqual(inputs.map(\.model), [explicit, settings.defaultSubagent])
+        XCTAssertEqual(inputs.last?.messages.map(\.text), ["fail"])
+    }
+
+    func testReplyAccessExpiresEvenWhenSameChatRetries() async throws {
+        let (engine, _, replies) = try await setup()
+        let id = try await engine.openSideChat(title: "Scoped")
+        try await engine.sendSideChat(id, text: "hold open")
+        try await eventually { await replies.inputs.count == 1 }
+        let first = await replies.inputs.first
+        let old = try XCTUnwrap(first?.access)
+        await engine.cancelSideChat(id)
+        try await eventually { await engine.snapshot().liveSubagents == 0 }
+        try await engine.retrySideChat(id)
+        try await eventually { await replies.inputs.count == 2 }
+        let last = await replies.inputs.last
+        let current = try XCTUnwrap(last?.access)
+        do {
+            _ = try await old.read("read_checkout", ["path": "fixture.txt"])
+            XCTFail("Access from the cancelled reply remained valid")
+        } catch SideChatFailure.isolation {}
+        let text = try await current.read("read_checkout", ["path": "fixture.txt"])
+        XCTAssertTrue(text.contains("temporary fixture"))
+        await engine.cancelSideChat(id)
+    }
+
+    func testCheckoutRejectsReplacementsLinksAndBinaryDataAndPagesUTF8() throws {
+        let fixture = try ProjectFixture()
+        defer { withExtendedLifetime(fixture) {} }
+        let fm = FileManager.default
+        let root = fixture.folder.appendingPathComponent("checkout", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: false)
+        let checkout = try XCTUnwrap(SideAccess.Checkout(root))
+        func page(_ path: String, _ offset: Int = 0) throws -> JSONValue {
+            let text = try SideAccess.read(root: checkout, path: path, offset: offset)
+            return try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
+        }
+        let prefix = String(repeating: "x", count: 16383)
+        try Data((prefix + "🌳end").utf8).write(to: root.appendingPathComponent("long.txt"))
+        let first = try page("long.txt")
+        XCTAssertEqual(first["text"].string, prefix)
+        let next = try XCTUnwrap(first["next"].int)
+        XCTAssertEqual(try page("long.txt", next)["text"].string, "🌳end")
+        try Data([0xff, 0xfe]).write(to: root.appendingPathComponent("binary"))
+        try fm.linkItem(at: fixture.location.root.appendingPathComponent("fixture.txt"),
+                        to: root.appendingPathComponent("hardlink"))
+        XCTAssertThrowsError(try page("binary"))
+        XCTAssertThrowsError(try page("hardlink"))
+        let original = fixture.folder.appendingPathComponent("previous")
+        try fm.moveItem(at: root, to: original)
+        try fm.createSymbolicLink(at: root, withDestinationURL: fixture.location.root)
+        XCTAssertNil(SideAccess.Checkout(root))
+        XCTAssertThrowsError(try page("fixture.txt"))
+        try fm.removeItem(at: root)
+        try fm.createDirectory(at: root, withIntermediateDirectories: false)
+        XCTAssertThrowsError(try SideAccess.read(root: checkout, path: ".", offset: 0))
+    }
+
+    func testSideChatReadsOnlyAttachedWorkerAndItsLiveFiles() async throws {
+        let (engine, provider, replies) = try await setup()
+        let worker = try await engine.delegate(Assignment(name: "Attached", prompt: "Worker-only question"))
+        try await eventually { await provider.turns.count == 1 }
+        try await engine.submit("Main-only question")
+        let id = try await engine.openSideChat(title: "Worker", parentID: worker.id)
+        try await engine.sendSideChat(id, text: "hold open")
+        try await eventually { await replies.inputs.count == 1 }
+        let snapshot = await engine.snapshot()
+        let root = try XCTUnwrap(snapshot.state.workspace(for: worker)?.git.path)
+        try "edited worker file".write(to: root.appendingPathComponent("fixture.txt"), atomically: true, encoding: .utf8)
+        let fm = FileManager.default
+        try fm.createSymbolicLink(atPath: root.appendingPathComponent("link").path, withDestinationPath: "/tmp")
+        let input = await replies.inputs.first
+        let access = try XCTUnwrap(input?.access)
+        XCTAssertNil(snapshot.sideChats.first?.access)
+        let history = try await access.read("read_chat", [:])
+        XCTAssertTrue(history.contains("Worker-only question"))
+        XCTAssertFalse(history.contains("Main-only question"))
+        let main = try await engine.history(Agent.mainID)
+        let sequence = try XCTUnwrap(main.last?.sequence)
+        for (tool, arguments): (String, JSONValue) in [
+            ("read_chat", ["sequence": .int(Int(sequence))]), ("read_chat", ["agentID": "main"]),
+            ("read_chat", ["before": 0]), ("read_checkout", ["path": ".", "offset": "0"]),
+            ("read_checkout", ["path": ".", "workspace": "root"]), ("project_agents", [:])
+        ] {
+            do {
+                _ = try await access.read(tool, arguments)
+                XCTFail("Invalid read accepted")
+            } catch SideChatFailure.isolation {}
+        }
+        for index in 0..<12 {
+            let text = index == 0 ? String(repeating: "a", count: 2048) + "tail" : "row \(index)"
+            await engine.record(.init(agentID: worker.id, kind: .assistant, text: text, detail: "excluded details"))
+        }
+        let recent = try await access.read("read_chat", [:])
+        XCTAssertFalse(recent.contains("excluded details"))
+        let rows = try JSONDecoder().decode(JSONValue.self, from: Data(recent.utf8))
+        let oldest = try XCTUnwrap(rows.array?.first)
+        XCTAssertEqual(oldest["more"], true)
+        let tail = try await access.read("read_chat", ["sequence": oldest["sequence"], "offset": 2048])
+        XCTAssertEqual(tail, "tail")
+        let earlier = try await access.read("read_chat", ["before": oldest["sequence"]])
+        XCTAssertTrue(earlier.contains("Worker-only question"))
+        let listing = try await access.read("read_checkout", ["path": "."])
+        XCTAssertTrue(listing.contains("fixture.txt"))
+        XCTAssertFalse(listing.contains(".git"))
+        let text = try await access.read("read_checkout", ["path": "fixture.txt"])
+        XCTAssertTrue(text.contains("edited worker file"))
+        for path in ["../", "/etc/passwd", ".git", "link", "link/file", "foo/../fixture.txt"] {
+            do {
+                _ = try await access.read("read_checkout", ["path": .string(path)])
+                XCTFail("Accepted \(path)")
+            } catch {}
+        }
+        await engine.closeSideChat(id)
+        do {
+            _ = try await access.read("read_chat", [:])
+            XCTFail("Closed chat still has access")
+        } catch {}
+    }
+
     func testSeparateHistoriesAndExplicitContextWithoutProjectActivity() async throws {
         let (engine, provider, replies) = try await setup()
         let a = try await engine.openSideChat(title: "first")

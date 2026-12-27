@@ -1,7 +1,7 @@
 import Foundation
 
 /// Session-only UI state. Deliberately absent from ProjectState, agent messages
-/// and the project journal. Each reply gets just this chat's explicit input.
+/// and the project journal. The parent is fixed when the chat opens.
 public struct SideChat: Identifiable, Equatable, Sendable {
     public static let maxContextBytes = 32 * 1024
     public static let maxMessageBytes = 16 * 1024
@@ -18,6 +18,13 @@ public struct SideChat: Identifiable, Equatable, Sendable {
     public let approvalID: UUID?
     public internal(set) var messages = [Message]()
     public internal(set) var model: ModelSelection
+    public internal(set) var parentID = Agent.mainID
+    public internal(set) var parentName = "Conductor"
+    var workspaceID: String?
+    var checkout: SideAccess.Checkout?
+    var override: ModelSelection?
+    public var usesProjectDefault: Bool { override == nil }
+    var access: SideAccess?
     public internal(set) var isRunning = false
     public internal(set) var error: String?
 }
@@ -38,19 +45,27 @@ extension Approval {
 }
 
 extension ProjectEngine {
-    public func openSideChat(title: String, context: String = "") throws -> UUID {
-        let id = try createChat(title: title, context: context, approvalID: nil)
+    public func openSideChat(title: String, context: String = "", parentID: String = Agent.mainID) throws -> UUID {
+        let id = try createChat(title: title, context: context, parentID: parentID, approvalID: nil)
         publish()
         return id
     }
 
-    private func createChat(title: String, context: String, approvalID: UUID?) throws -> UUID {
+    private func createChat(title: String, context: String, parentID: String, approvalID: UUID?) throws -> UUID {
         guard !closing else { throw CancellationError() }
         guard context.utf8.count <= SideChat.maxContextBytes else {
             throw ConductorError("This context exceeds the 32 KiB side chat limit.")
         }
-        let chat = SideChat(title: title.trimmed.isEmpty ? "Side chat" : title, context: context,
+        guard let parent = state.agents[parentID], mayRun(parent), !parent.retired else {
+            throw ConductorError("The attached conversation is unavailable.")
+        }
+        var chat = SideChat(title: title.trimmed.isEmpty ? "Side chat" : title, context: context,
                             approvalID: approvalID, model: try sideChatModel())
+        chat.parentID = parentID
+        chat.parentName = parent.name
+        chat.workspaceID = parent.workspaceID
+        guard let root = sideRoot(chat) else { throw ConductorError("The attached checkout is unavailable.") }
+        chat.checkout = root
         sideChats.append(chat)
         return chat.id
     }
@@ -59,12 +74,20 @@ extension ProjectEngine {
         guard approvals.contains(approval), !responsesInFlight.contains(approval.id),
               let context = approval.request.commandContext else { throw CancellationError() }
         if let chat = sideChats.first(where: { $0.approvalID == approval.lifetimeID }) { return chat.id }
-        let id = try createChat(title: "Command review", context: context, approvalID: approval.lifetimeID)
+        let id = try createChat(title: "Command review", context: context, parentID: approval.agentID, approvalID: approval.lifetimeID)
         try sendSideChat(id, text: """
             What is this command for? Explain the steps, important flags, side effects and risks in plain language. \
             Distinguish the stated reason from what the command actually does, and flag anything uncertain.
             """)
         return id
+    }
+
+    public func selectSideChatModel(_ id: UUID, selection: ModelSelection?) throws {
+        let index = try availableChat(id)
+        if let selection { try catalog.validate(selection) }
+        sideChats[index].model = try selection.map { try catalog.resolved($0) } ?? sideChatModel()
+        sideChats[index].override = selection
+        publish()
     }
 
     public func sendSideChat(_ id: UUID, text: String) throws {
@@ -102,9 +125,19 @@ extension ProjectEngine {
             sideChats[index].error = "Resume the project, then retry."
             return
         }
-        do { sideChats[index].model = try sideChatModel() }
-        catch {
-            sideChats[index].error = "Choose an available subagent model in project settings, then retry."
+        guard sideRoot(sideChats[index]) != nil else {
+            sideChats[index].error = "The attached chat or its worktree is unavailable."
+            return
+        }
+        do {
+            if let choice = sideChats[index].override {
+                try catalog.validate(choice)
+                sideChats[index].model = try catalog.resolved(choice)
+            } else {
+                sideChats[index].model = try sideChatModel()
+            }
+        } catch {
+            sideChats[index].error = "Select an enabled side chat model, then retry."
             return
         }
         let token = UUID()
@@ -114,7 +147,9 @@ extension ProjectEngine {
         }
         sideChats[index].isRunning = true
         sideChats[index].error = nil
-        let chat = sideChats[index]
+        var input = sideChats[index]
+        input.access = SideAccess(engine: self, id: input.id, token: token)
+        let chat = input
         sideChatTasks[chat.id] = Task { [weak self, sideChatReply] in
             let result: Result<String, Error>
             do {
@@ -157,6 +192,17 @@ extension ProjectEngine {
                 sideChats.removeAll { $0.id == chat.id }
             }
         }
+    }
+
+    // The picker for an idle chat shows the next reply's model. Keep an
+    // in-flight selection fixed, even if the project default changes.
+    func sideChatSnapshot() -> [SideChat] {
+        guard !sideChats.isEmpty, let selection = try? sideChatModel() else { return sideChats }
+        var chats = sideChats
+        for i in chats.indices where !chats[i].isRunning && chats[i].usesProjectDefault && chats[i].model != selection {
+            chats[i].model = selection
+        }
+        return chats
     }
 
     private func sideChatModel() throws -> ModelSelection {

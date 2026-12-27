@@ -30,7 +30,8 @@ final class SideChatProviderTests: XCTestCase {
                               'mcp_servers': {'inherited': {}}}})
         elif method == 'thread/start':
             assert p['model'] == 'test' and p['modelProvider'] == 'openai'
-            assert p['cwd'] != '/untrusted' and p['ephemeral'] and p['dynamicTools'] == p['environments'] == []
+            assert p['cwd'] != '/untrusted' and p['ephemeral'] and p['environments'] == []
+            assert [t['name'] for t in p['dynamicTools']] == (['read_checkout','read_chat'] if mode == 'attached' else [])
             assert p['config']['mcp_servers']['inherited']['enabled'] == False
             assert 'untrusted data' in p['developerInstructions'] and 'LEAK' not in line
             assert p['sandbox'] == 'read-only' and p['approvalPolicy'] == 'never'
@@ -53,6 +54,16 @@ final class SideChatProviderTests: XCTestCase {
             body = json.loads(p['input'][0]['text'])
             assert body == {'messages':[{'role':'user','text':'question'}],'context':'/untrusted'}
             reply({'turn': {'id': 'answer'}})
+            if mode == 'attached':
+                for tool, args in [('read_checkout',{'path':'fixture.txt'}),('read_chat',{})]:
+                    params = {'threadId':'chat','turnId':'answer','tool':tool,'arguments':args}
+                    event('item/started',dict(params,item={'type':'dynamicToolCall','tool':tool}))
+                    emit({'id':42, 'method':'item/tool/call','params':params})
+                    result = json.loads(next(sys.stdin))['result']
+                    assert result['success']
+                    if tool == 'read_checkout':
+                        assert 'temporary fixture' in result['contentItems'][0]['text']
+                    event('item/completed',dict(params,item={'type':'dynamicToolCall','tool':tool}))
             if mode == 'stall':
                 continue
             if mode in ['tool','approval']:
@@ -78,6 +89,25 @@ final class SideChatProviderTests: XCTestCase {
                             messages: [.init(isUser: true, text: "question")],
                             model: .init(model: "test", effort: "low"))
         return try await CodexProvider.sideChatReply(chat, transport: transport, timeout: timeout)
+    }
+
+    func testAttachedRPCReadsProjectAndChat() async throws {
+        let fixture = try ProjectFixture()
+        defer { withExtendedLifetime(fixture) {} }
+        let provider = TestProvider()
+        let engine = try ProjectEngine(location: fixture.location, sideChatReply: { chat in
+            let transport = CodexTransport(executable: URL(fileURLWithPath: "/usr/bin/python3"),
+                arguments: ["-I", "-u", "-c", Self.script, "attached"] + SideChatRPC.disabled)
+            return try await CodexProvider.sideChatReply(chat, transport: transport, timeout: .seconds(5))
+        }, provider: { provider })
+        await engine.connect()
+        let id = try await engine.openSideChat(title: "LEAK", context: "/untrusted")
+        try await engine.selectSideChatModel(id, selection: .init(model: "test", effort: "low"))
+        try await engine.sendSideChat(id, text: "question")
+        try await eventually { await engine.snapshot().liveSubagents == 0 }
+        let result = await engine.snapshot().sideChats.first
+        XCTAssertEqual(result?.messages.last?.text, "answer", result?.error ?? "")
+        await engine.shutdown()
     }
 
     func testOnlyFinalMatchingAnswerIsUsed() async throws {

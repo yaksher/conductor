@@ -69,9 +69,10 @@ extension ProjectWindow {
 
     func newSideChat(from row: TranscriptItem? = nil) {
         let title = row.map { $0.kind == .user ? "Your message in \(agent.name)" : "Message in \(agent.name)" } ?? "New side chat"
+        let parentID = row?.agentID ?? agent.id
         let context = row?.sideChatContext ?? ""
         run {
-            let id = try await self.engine.openSideChat(title: title, context: context)
+            let id = try await self.engine.openSideChat(title: title, context: context, parentID: parentID)
             self.showSideChat(id)
         }
     }
