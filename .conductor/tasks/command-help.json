@@ -3,12 +3,12 @@
   "dependencies" : [
 
   ],
-  "details" : "User-triggered, inline advisory explanation. Human remains responsible for the decision.",
+  "details" : "Multiple independent local multi-turn conversations while main work continues. Accessible from threads, messages and command approvals.",
   "id" : "command-help",
   "labels" : [
     "P1"
   ],
   "status" : "inProgress",
-  "title" : "Ask a subagent to explain a pending command",
-  "updatedAt" : "2026-12-27T01:05:40.903Z"
+  "title" : "General side chats including command explanations",
+  "updatedAt" : "2026-12-27T01:09:23.362Z"
 }

@@ -4,13 +4,13 @@
   "dependencies" : [
 
   ],
-  "details" : "Explain command purpose, effects and risks using displayed context. No execution, approval or project mutation. Keep decision controls available, handle stale requests and errors. Test.",
+  "details" : "Local ephemeral multi-turn subagent chat, no tools, no steering or approval actions. Explicit context and slot lifecycle tests. Command explanations support follow-ups.",
   "id" : "command-explain",
   "labels" : [
     "P1"
   ],
   "parentID" : "command-help",
   "status" : "inProgress",
-  "title" : "Connect approval card to isolated local explanation subagent",
-  "updatedAt" : "2026-12-27T01:07:07.813Z"
+  "title" : "Build reusable side chat service and command review entry point",
+  "updatedAt" : "2026-12-27T01:09:23.362Z"
 }

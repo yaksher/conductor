@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T01:09:23.361Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Start blank or from a specific message, preview context, switch independent chats, ask follow-ups, cancel, retry and close. Retain session history across view changes. Document privacy and scope.",
+  "id" : "side-chat-ui",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "command-help",
+  "status" : "todo",
+  "title" : "Add side chat panel and conversation entry points",
+  "updatedAt" : "2026-12-27T01:09:23.362Z"
+}
