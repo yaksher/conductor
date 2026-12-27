@@ -118,10 +118,18 @@ struct MessageRow: View {
         }
     }
 
+    // Avoid filesystem checks for ordinary prose and in-flight responses.
+    private var shellReview: ((String) -> Void)? {
+        guard !row.streaming, row.agentID == project.selectedID,
+              row.text.contains("```") || row.text.contains("~~~") else { return nil }
+        return project.onRunShell
+    }
+
     private var markdown: some View {
         TranscriptMarkdown(text: row.text, streaming: row.streaming, compact: row.kind == .user,
                            onLocalLink: { project.follow($0, from: row) },
-                           onRevealLocalLink: { project.follow($0, from: row, revealOnly: true) })
+                           onRevealLocalLink: { project.follow($0, from: row, revealOnly: true) },
+                           onRunShell: shellReview)
     }
 
     private var attachments: some View {

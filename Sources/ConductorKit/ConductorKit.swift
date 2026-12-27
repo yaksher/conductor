@@ -228,6 +228,7 @@ enum Sheet: Identifiable {
     case search
     case schedule(ProjectSchedule?)
     case preview(URL, root: URL)
+    case localCommand(LocalCommand)
     case diff(workspace: String?)
     case message(to: String?)
     case multiplayer
@@ -242,6 +243,7 @@ enum Sheet: Identifiable {
         case .search: "search"
         case .schedule: "schedule"
         case .preview(let file, _): file.path
+        case .localCommand(let command): command.id.uuidString
         case .diff: "changes"
         case .message: "message"
         case .multiplayer: "multiplayer"

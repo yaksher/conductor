@@ -48,7 +48,7 @@ public struct TranscriptMarkdown: View {
 
     static func canReviewShell(language: String, source: String) -> Bool {
         ["bash", "sh", "zsh", "shell"].contains(language.lowercased()) &&
-            !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            LocalCommand.reviewable(source)
     }
 
     @ViewBuilder private func block(_ item: MarkdownDocument.Block) -> some View {
