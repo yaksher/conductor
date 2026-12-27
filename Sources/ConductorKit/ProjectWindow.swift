@@ -139,6 +139,7 @@ final class ProjectWindow {
     var hasPendingSends: Bool { pendingSends > 0 }
     private(set) var branch = ""
     private(set) var page: Destination = .conversation(Agent.mainID)
+    var splitChannelID: String?
     var lastConversation = Agent.mainID
     // A modal editor belongs to the project so menu shortcuts or a window
     // rebuild cannot silently replace the user's working copy.
@@ -163,7 +164,7 @@ final class ProjectWindow {
     let sideChats = SideChatSessions()
     let humanChat: HumanChatSessions
     var inspectorVisible = true {
-        didSet { if inspectorVisible { sideChats.visible = false } }
+        didSet { if inspectorVisible { sideChats.visible = false; splitChannelID = nil } }
     }
     var board = [BoardPost]()
     var boardHasEarlier = false
@@ -318,6 +319,10 @@ final class ProjectWindow {
     private func update(_ next: ProjectSnapshot, resync: Bool = false) {
         sideChats.reconcile(snapshot.sideChats, with: next.sideChats)
         let changedScope = snapshot.multiplayer.isRemote != next.multiplayer.isRemote
+        if snapshot.humanChat?.scope != next.humanChat?.scope {
+            splitChannelID = nil
+            if case .humanChat = page { page = .overview }
+        }
         snapshot = next
         humanChat.update(next, resync: resync)
         if resync {
@@ -374,6 +379,12 @@ final class ProjectWindow {
 
     func select(_ destination: Destination, jump target: ConversationTarget?) {
         if case .conversation(let id) = destination, !canOpenConversation(id) { return }
+        switch destination {
+        case .humanChat(let id):
+            if splitChannelID == id { splitChannelID = nil }
+        case .conversation: break
+        case .overview, .tickets, .board: splitChannelID = nil
+        }
         page = destination
         switch destination {
         case .conversation(let id):
@@ -393,6 +404,7 @@ final class ProjectWindow {
                 try await client.markRead(id)
             }
             input.focus()
+        case .humanChat: break
         case .board: loadBoard()
         case .overview, .tickets:
             if !remoteMode { run { try await self.client.refreshTickets() } }

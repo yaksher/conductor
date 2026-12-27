@@ -50,11 +50,14 @@ final class Studio {
     var error: String?
     var sidebarVisible = true
     var sidebarFitsWithChat = true
-    var showingSidebar: Bool { sidebarVisible && (sidebarFitsWithChat || current?.activeSideChat == nil) }
+    var showingSidebar: Bool { sidebarVisible && (sidebarFitsWithChat || (current?.activeSideChat == nil && current?.splitChannelID == nil)) }
 
     func toggleSidebar() {
         sidebarVisible = !showingSidebar
-        if sidebarVisible && !sidebarFitsWithChat { current?.sideChats.visible = false }
+        if sidebarVisible && !sidebarFitsWithChat {
+            current?.sideChats.visible = false
+            current?.splitChannelID = nil
+        }
     }
 
     var current: ProjectWindow? { selected.flatMap { projects[$0] } }
@@ -217,7 +220,7 @@ final class Studio {
 }
 
 enum Destination: Hashable {
-    case conversation(String), overview, tickets, board
+    case conversation(String), humanChat(String), overview, tickets, board
 }
 
 enum Sheet: Identifiable {
