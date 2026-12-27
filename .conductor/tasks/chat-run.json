@@ -1,9 +1,9 @@
 {
   "createdAt" : "2026-12-27T04:34:46.696Z",
   "dependencies" : [
-
+    "chat-render"
   ],
-  "details" : "P0. Explicit user confirmation, full command visible, local project or chosen worktree, cancellable bounded output. Never auto execute.",
+  "details" : "P0. Wire TranscriptMarkdown onRunShell after onRevealLocalLink, preserving displayed source. Hidden for streaming, empty, non-shell or unavailable contexts. Show full command and local project or selected worktree path for explicit confirmation. Never auto-execute. Support cancellation, bounded output and regression tests.",
   "id" : "chat-run",
   "labels" : [
 
@@ -11,5 +11,5 @@
   "parentID" : "chat",
   "status" : "todo",
   "title" : "Local command review and execution",
-  "updatedAt" : "2026-12-27T04:34:46.697Z"
+  "updatedAt" : "2026-12-27T05:01:23.674Z"
 }
