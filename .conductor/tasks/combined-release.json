@@ -1,0 +1,14 @@
+{
+  "createdAt" : "2026-12-27T05:38:51.330Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Combine accepted source changes over main 3998e3b + ticket updates: phone renewal 1f4d927, chat b0e1615..eea691d, scrolling a34a694 fb5411d, scheduling f17345c and routing b2f10d6. Resolve overlaps preserving all features. Run full offline tests, verify signed release and report clean commit range and app path. No installation or live changes.",
+  "id" : "combined-release",
+  "labels" : [
+    "P0"
+  ],
+  "status" : "todo",
+  "title" : "Verify one staged app with all requested features",
+  "updatedAt" : "2026-12-27T05:38:51.331Z"
+}
