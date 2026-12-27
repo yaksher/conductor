@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T01:11:53.891Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Correct scope for multiple rules and quoted arguments, accessible long labels, no change to non-prefix decisions or confirmation.",
+  "id" : "prefix-card",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "prefix-review",
+  "status" : "todo",
+  "title" : "Show exact quoted prefix with its approval option and test",
+  "updatedAt" : "2026-12-27T01:11:53.892Z"
+}

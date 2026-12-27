@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T01:11:53.891Z",
+  "dependencies" : [
+    "prefix-card"
+  ],
+  "details" : "Debug and release tests and candidate build, check narrow layout.",
+  "id" : "prefix-check",
+  "labels" : [
+    "P2"
+  ],
+  "parentID" : "prefix-review",
+  "status" : "todo",
+  "title" : "Verify approval UI and candidate build",
+  "updatedAt" : "2026-12-27T01:11:53.892Z"
+}

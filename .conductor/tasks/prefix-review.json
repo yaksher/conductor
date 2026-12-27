@@ -1,0 +1,14 @@
+{
+  "createdAt" : "2026-12-27T01:11:53.891Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Make each proposed command prefix visible and distinguishable at first review and confirmation. Preserve response semantics.",
+  "id" : "prefix-review",
+  "labels" : [
+    "P1"
+  ],
+  "status" : "inProgress",
+  "title" : "Display the exact allowed command prefix before selection",
+  "updatedAt" : "2026-12-27T01:11:53.892Z"
+}
