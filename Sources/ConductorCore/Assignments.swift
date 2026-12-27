@@ -216,9 +216,7 @@ extension ProjectEngine {
         guard assignment.role != .subagent || assignment.ticketID == nil else {
             throw ConductorError("Assign tickets to workers or coordinators. Give a subagent its task in the prompt.")
         }
-        let model = assignment.model == ModelSelection() ?
-            state.settings.selection(for: assignment.role, catalog: catalog) : assignment.model
-        try catalog.validate(model)
+        let model = try state.settings.launchSelection(assignment.model, for: assignment.role, catalog: catalog)
         let id = incoming?.agent ?? ((session == nil ? "" : multiplayer.status.machineID + "-") + uniqueID(assignment.role.rawValue))
         let base = incoming == nil ? nil : multiplayer.status.base
         var workspace: Workspace?
@@ -268,10 +266,7 @@ extension ProjectEngine {
                   mayRun(worker), state.agents[id] == nil else { throw ConductorError("The active session changed.") }
             // Settings or account availability may change while Git creates the worktree.
             if newTree {
-                if assignment.model == .init() {
-                    worker.model = state.settings.selection(for: assignment.role, catalog: catalog)
-                }
-                try catalog.validate(worker.model)
+                worker.model = try state.settings.launchSelection(assignment.model, for: assignment.role, catalog: catalog)
             }
             if let originatingRun {
                 guard let current = state.agents[parent.id], current.run?.id == originatingRun,

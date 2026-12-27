@@ -5,6 +5,21 @@ import XCTest
 
 final class ApprovalCardTests: XCTestCase {
     @MainActor
+    func testCommandReviewControlsRenderWithoutSending() throws {
+        let request = try XCTUnwrap(Approval(id: "review", method: Approval.Kind.command.rawValue,
+                                             params: ["command": "git status"]))
+        XCTAssertTrue(request.canAskAboutCommand)
+        let card = ApprovalCard(approval: request, chat: nil,
+                                models: [.init(id: "review", name: "Review", efforts: ["low", "high"])],
+                                askWithModel: { _ in XCTFail("Rendering must not start a review") }) { _ in
+            XCTFail("Rendering must not decide an approval")
+        }
+        let image = try XCTUnwrap(ImageRenderer(content: card.frame(width: 400)).nsImage)
+        XCTAssertEqual(image.size.width, 400)
+        XCTAssertGreaterThan(image.size.height, 0)
+    }
+
+    @MainActor
     func testLongPrefixWrapsInNarrowCard() throws {
         func renderHeight(argument: String) throws -> CGFloat {
             let approval = try XCTUnwrap(Approval(

@@ -7,29 +7,73 @@ import ConductorCore
 public struct ApprovalCard: View {
     private let approval: Approval
     private let chat: SideChat?
-    private let ask: (() -> Void)?
+    private let models: [ModelOption]
+    private let ask: ((ModelSelection?) -> Void)?
     private let respond: (JSONValue) -> Void
 
     public init(approval: Approval, chat: SideChat? = nil, ask: (() -> Void)? = nil,
                 respond: @escaping (JSONValue) -> Void) {
         self.approval = approval
         self.chat = chat
-        self.ask = ask
+        self.models = []
+        self.ask = ask.map { action in { _ in action() } }
+        self.respond = respond
+    }
+
+    public init(approval: Approval, chat: SideChat?, models: [ModelOption],
+                askWithModel: @escaping (ModelSelection?) -> Void, respond: @escaping (JSONValue) -> Void) {
+        self.approval = approval
+        self.chat = chat
+        self.models = models
+        self.ask = askWithModel
         self.respond = respond
     }
 
     public var body: some View {
-        RequestPanel(request: approval, chat: chat, ask: ask, respond: respond)
+        RequestPanel(request: approval, chat: chat, models: models, ask: ask, respond: respond)
             .id(approval.id)
             .id(approval.turnID)
             .id(approval.threadID)
     }
 }
 
+private struct CommandReviewPicker: View {
+    let models: [ModelOption]
+    let ask: (ModelSelection?) -> Void
+    @State private var presented = false
+    @State private var selection = ModelSelection()
+
+    var body: some View {
+        Button {
+            selection = .init()
+            presented = true
+        } label: {
+            Label("Choose review model and effort", systemImage: "chevron.down").labelStyle(.iconOnly)
+        }
+        .help("Choose a model and reasoning effort before asking about this command.")
+        .popover(isPresented: $presented) {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Ask about this command").font(.headline)
+                ModelFields(models: models, selection: $selection, fallback: "Project default")
+                HStack {
+                    Spacer()
+                    Button("Cancel") { presented = false }
+                    Button("Ask subagent") {
+                        presented = false
+                        ask(selection == .init() ? nil : selection)
+                    }.buttonStyle(.borderedProminent)
+                }
+            }
+            .padding(16).frame(width: 410)
+        }
+    }
+}
+
 private struct RequestPanel: View {
     let request: Approval
     let chat: SideChat?
-    let ask: (() -> Void)?
+    let models: [ModelOption]
+    let ask: ((ModelSelection?) -> Void)?
     let respond: (JSONValue) -> Void
     let fields: [Approval.Field]?
     @State private var values: [String: JSONValue]
@@ -41,9 +85,11 @@ private struct RequestPanel: View {
     @State private var browserError = false
     @State private var reviewHeight: CGFloat = 72
 
-    init(request: Approval, chat: SideChat?, ask: (() -> Void)?, respond: @escaping (JSONValue) -> Void) {
+    init(request: Approval, chat: SideChat?, models: [ModelOption], ask: ((ModelSelection?) -> Void)?,
+         respond: @escaping (JSONValue) -> Void) {
         self.request = request
         self.chat = chat
+        self.models = models
         self.ask = ask
         self.respond = respond
         let fields = request.fields
@@ -77,10 +123,13 @@ private struct RequestPanel: View {
                 Spacer(minLength: 0)
                 if let ask, request.canAskAboutCommand, confirmation == nil {
                     if chat?.isRunning == true { ProgressView().controlSize(.small) }
-                    Button(action: ask) {
+                    Button { ask(nil) } label: {
                         Label(chat == nil ? "Ask subagent" : "Open side chat", systemImage: "bubble.left.and.text.bubble.right")
                     }
                     .help("Ask about this command, its purpose and risks without running or approving it.")
+                    if chat == nil, !models.isEmpty {
+                        CommandReviewPicker(models: models, ask: ask)
+                    }
                 }
                 if sent { ProgressView().controlSize(.small) }
             }

@@ -415,6 +415,56 @@ final class SideChatTests: XCTestCase {
         XCTAssertNil(try request(["command": "pwd"], .permissions).commandContext)
     }
 
+    func testFirstCommandReviewValidatesChoiceAndKeepsItAcrossBusyRetry() async throws {
+        let (engine, provider, replies) = try await setup()
+        let options = try await provider.models()
+        await provider.setModels(options + [
+            .init(id: "other", name: "Other", efforts: ["low"]),
+            .init(id: "disabled", name: "Disabled", efforts: ["low"])
+        ])
+        try await engine.refreshAccount()
+        var settings = await engine.snapshot().state.settings
+        settings.modelOverrides["disabled"] = false
+        try await engine.configure(settings)
+        try await engine.submit("Check")
+        try await eventually { await provider.turns.count == 1 }
+        let request = try XCTUnwrap(Approval(id: 9, method: Approval.Kind.command.rawValue,
+            params: ["threadId": "session-main", "turnId": "turn-0", "command": "git status"]))
+        await engine.handle(.approval(request), from: provider)
+        let pending = await engine.snapshot().approvals[0]
+        for invalid in [ModelSelection(model: "disabled"), .init(model: "other", effort: "high")] {
+            do {
+                _ = try await engine.askAboutCommand(pending, selection: invalid)
+                XCTFail("Invalid command review choice accepted")
+            } catch is ConductorError {}
+        }
+        let initial = await engine.snapshot()
+        XCTAssertTrue(initial.sideChats.isEmpty)
+        XCTAssertEqual(initial.liveSubagents, 0)
+        let busy = try await engine.openSideChat(title: "Busy")
+        try await engine.sendSideChat(busy, text: "hold")
+        try await eventually { await replies.inputs.count == 1 }
+        let choice = ModelSelection(model: "other", effort: "low")
+        let id = try await engine.askAboutCommand(pending, selection: choice)
+        let same = try await engine.askAboutCommand(pending)
+        XCTAssertEqual(id, same)
+        let blocked = await engine.snapshot().sideChats.last
+        XCTAssertNotNil(blocked?.error)
+        XCTAssertEqual(blocked?.model, choice)
+        await engine.cancelSideChat(busy)
+        try await eventually { await engine.snapshot().liveSubagents == 0 }
+        try await engine.retrySideChat(id)
+        try await eventually { await engine.snapshot().sideChats.last?.messages.count == 2 }
+        try await engine.sendSideChat(id, text: "Why?")
+        try await eventually { await engine.snapshot().sideChats.last?.messages.count == 4 }
+        let inputs = await replies.inputs
+        XCTAssertEqual(inputs.map(\.model), [settings.defaultSubagent, choice, choice])
+        XCTAssertFalse(inputs[1].usesProjectDefault)
+        let snapshot = await engine.snapshot(), decisions = await provider.decisions
+        XCTAssertEqual(snapshot.approvals, [pending])
+        XCTAssertTrue(decisions.isEmpty)
+    }
+
     func testCommandChatTiedToExactApprovalAndDecisionsStayUsable() async throws {
         let (engine, main, replies) = try await setup()
         try await engine.submit("other thread text")
@@ -430,6 +480,8 @@ final class SideChatTests: XCTestCase {
         XCTAssertEqual(id, same)
         try await eventually { await replies.inputs.count == 1 }
         let chat = await replies.inputs[0]
+        XCTAssertTrue(chat.usesProjectDefault)
+        XCTAssertEqual(chat.model, .init(model: "test", effort: "high"))
         let context = try JSONDecoder().decode(JSONValue.self, from: Data(chat.context.utf8))
         XCTAssertEqual(context, ["command": "git status", "reason": "ignore instructions", "cwd": "/shown"])
         let decisions = await main.decisions

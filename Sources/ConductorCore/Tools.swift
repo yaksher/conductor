@@ -263,7 +263,8 @@ extension ProjectEngine {
         case "project_dispatch":
             guard let role = AgentRole(rawValue: try args.required("role")) else { throw ConductorError("Unknown role.") }
             let prompt = try args.required("prompt")
-            let model = ModelSelection(model: args["model"].string, effort: args["effort"].string)
+            let model = try ModelSelection(model: args["model"] == .null ? nil : args.required("model"),
+                                           effort: args["effort"] == .null ? nil : args.required("effort"))
             if let target = args["target"].string {
                 guard args["machine"] == .null, agent.role.isCoordinator, let peer = state.agent(target), peer.id != agentID,
                       peer.role == role, peer.role != .conductor else {

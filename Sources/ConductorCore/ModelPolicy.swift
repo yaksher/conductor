@@ -39,6 +39,19 @@ extension ProjectSettings {
         selection(for: role, catalog: ModelCatalog(models, settings: self))
     }
 
+    /// An effort-only helper request targets the project's chosen helper model.
+    /// Naming a model alone uses that model's own default effort.
+    func launchSelection(_ request: ModelSelection, for role: AgentRole, catalog: ModelCatalog) throws -> ModelSelection {
+        var choice = request
+        if request == .init() {
+            choice = selection(for: role, catalog: catalog)
+        } else if role == .subagent, request.model == nil {
+            choice.model = selection(for: role, catalog: catalog).model
+        }
+        try catalog.validate(choice)
+        return choice
+    }
+
     func selection(for role: AgentRole, catalog: ModelCatalog) -> ModelSelection {
         if role == .conductor { return .init() }
         let worker = catalog.reconciled(defaultWorker)

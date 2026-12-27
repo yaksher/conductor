@@ -29,9 +29,9 @@ struct ThreadView: View {
                 if let request = project.pending.first {
                     OverflowScrollView {
                         let chat = project.snapshot.sideChats.first { $0.approvalID == request.lifetimeID }
-                        ApprovalCard(approval: request.request, chat: chat, ask: {
+                        ApprovalCard(approval: request.request, chat: chat, models: project.snapshot.models, askWithModel: { choice in
                             project.run {
-                                let id = try await project.engine.askAboutCommand(request)
+                                let id = try await project.engine.askAboutCommand(request, selection: choice)
                                 project.showSideChat(id)
                             }
                         }) { answer in

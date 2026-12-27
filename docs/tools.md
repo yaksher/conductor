@@ -66,6 +66,10 @@ For independent calls, use `parallel`. Up to four operations can be in flight wi
 }
 ```
 
+## One-shot helpers
+
+Both the conductor and workers can pass `model` and `effort` on each `project_dispatch` call with `role: "subagent"`. Check `project_settings` for enabled IDs and supported efforts. Omit both fields to use the project's subagent default. Supplying only `effort` keeps the default subagent model. Supplying only `model` uses that model's default effort. A disabled model or unsupported effort rejects the request before creating the helper.
+
 Dispatch returns when the new or reused thread has accepted its assignment. Workers and coordinators share one concurrency limit. One-shot subagents have a separate limit, so a worker can launch a helper even when all worker slots are busy. The child’s answer comes back to the assigning agent asynchronously. End a turn while waiting to free capacity. Avoid loops that repeatedly check status.
 
 Codex runs its built-in tools. For shell work, prefer independent background jobs or parallel calls when supported. Use a short script when batching is insufficient. Inspect the results before relying on them. A batch cannot run arbitrary shell commands or respond to an approval request.

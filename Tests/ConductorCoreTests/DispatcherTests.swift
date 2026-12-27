@@ -375,6 +375,73 @@ final class DispatcherTests: XCTestCase {
     }
 
 
+    func testSubagentModelChoicesReachProviderFromManualConductorAndWorkerLaunches() async throws {
+        let (engine, provider) = try await setup()
+        let options = try await provider.models()
+        await provider.setModels(options + [
+            .init(id: "review", name: "Review", efforts: ["low", "high"], defaultEffort: "low"),
+            .init(id: "other", name: "Other", efforts: ["low", "high"], defaultEffort: "low"),
+            .init(id: "disabled", name: "Disabled", efforts: ["low"])
+        ])
+        try await engine.refreshAccount()
+        var settings = ProjectSettings()
+        settings.maxSubagents = 10
+        settings.defaultWorker = .init(model: "test", effort: "low")
+        settings.defaultSubagent = .init(model: "review", effort: "high")
+        settings.modelOverrides["disabled"] = false
+        try await engine.configure(settings)
+        let explicit = ModelSelection(model: "other", effort: "high")
+        for (index, choice) in [explicit, ModelSelection()].enumerated() {
+            _ = try await engine.delegate(.init(name: "Manual", prompt: "Read", role: .subagent, model: choice))
+            try await eventually { await provider.turns.count == index + 1 }
+            let started = await provider.startedModels.last
+            XCTAssertEqual(started, index == 0 ? explicit : settings.defaultSubagent)
+        }
+        do {
+            _ = try await engine.delegate(.init(name: "Stale picker", prompt: "Read", role: .subagent,
+                                                model: .init(model: "disabled")))
+            XCTFail("A stale disabled choice was launched")
+        } catch is ConductorError {}
+
+        try await engine.submit("Review")
+        try await eventually { await engine.snapshot().state.conductor.run?.turnID != nil }
+        let worker = try await engine.delegate(.init(name: "Worker", prompt: "Review"))
+        try await eventually { await engine.snapshot().state.agents[worker.id]?.run?.turnID != nil }
+        let parents = await provider.turns.filter { $0.agent == Agent.mainID || $0.agent == worker.id }
+        XCTAssertEqual(parents.count, 2)
+        let cases: [([String: JSONValue], ModelSelection?)] = [
+            (["model": "other", "effort": "high"], explicit),
+            (["effort": "low"], .init(model: "review", effort: "low")),
+            (["model": "other"], .init(model: "other", effort: "low")),
+            ([:], settings.defaultSubagent),
+            (["model": "disabled"], nil),
+            (["model": "review", "effort": "unknown"], nil),
+            (["model": 17], nil)
+        ]
+        for parent in parents {
+            for (index, example) in cases.enumerated() {
+                let (overrides, expected) = example
+                let id = JSONValue.string("\(parent.agent)-\(index)")
+                let args = overrides.merging(["name": "Child", "role": "subagent", "prompt": "Read"]) { value, _ in value }
+                let count = await provider.turns.count
+                await provider.emit(.tool(.init(id: id, threadID: parent.thread, turnID: parent.turn,
+                                                name: "project_dispatch", arguments: .object(args))))
+                try await eventually { await provider.toolOutputs[id] != nil }
+                let output = await provider.toolOutputs[id] ?? ""
+                XCTAssertEqual(output.hasPrefix("ERROR"), expected == nil, output)
+                if let expected {
+                    try await eventually { await provider.turns.count == count + 1 }
+                    let opened = await provider.openedModels.last, started = await provider.startedModels.last
+                    XCTAssertEqual(opened, expected)
+                    XCTAssertEqual(started, expected)
+                } else {
+                    let snapshot = await engine.snapshot()
+                    XCTAssertEqual(snapshot.state.agents.count, count)
+                }
+            }
+        }
+    }
+
     func testWorkerSubagentReturnsToParentAndCannotAddressUser() async throws {
         let (engine, provider) = try await setup()
         let lead = try await engine.delegate(.init(name: "Planning", prompt: "", role: .coordinator))

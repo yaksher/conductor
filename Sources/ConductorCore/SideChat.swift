@@ -51,7 +51,8 @@ extension ProjectEngine {
         return id
     }
 
-    private func createChat(title: String, context: String, parentID: String, approvalID: UUID?) throws -> UUID {
+    private func createChat(title: String, context: String, parentID: String, approvalID: UUID?,
+                            selection: ModelSelection? = nil) throws -> UUID {
         guard !closing else { throw CancellationError() }
         guard context.utf8.count <= SideChat.maxContextBytes else {
             throw ConductorError("This context exceeds the 32 KiB side chat limit.")
@@ -60,7 +61,8 @@ extension ProjectEngine {
             throw ConductorError("The attached conversation is unavailable.")
         }
         var chat = SideChat(title: title.trimmed.isEmpty ? "Side chat" : title, context: context,
-                            approvalID: approvalID, model: try sideChatModel())
+                            approvalID: approvalID, model: try sideChatModel(selection))
+        chat.override = selection == .init() ? nil : selection
         chat.parentID = parentID
         chat.parentName = parent.name
         chat.workspaceID = parent.workspaceID
@@ -70,11 +72,12 @@ extension ProjectEngine {
         return chat.id
     }
 
-    public func askAboutCommand(_ approval: PendingApproval) throws -> UUID {
+    public func askAboutCommand(_ approval: PendingApproval, selection: ModelSelection? = nil) throws -> UUID {
         guard approvals.contains(approval), !responsesInFlight.contains(approval.id),
               let context = approval.request.commandContext else { throw CancellationError() }
         if let chat = sideChats.first(where: { $0.approvalID == approval.lifetimeID }) { return chat.id }
-        let id = try createChat(title: "Command review", context: context, parentID: approval.agentID, approvalID: approval.lifetimeID)
+        let id = try createChat(title: "Command review", context: context, parentID: approval.agentID,
+                                approvalID: approval.lifetimeID, selection: selection)
         try sendSideChat(id, text: """
             What is this command for? Explain the steps, important flags, side effects and risks in plain language. \
             Distinguish the stated reason from what the command actually does, and flag anything uncertain.
@@ -84,9 +87,8 @@ extension ProjectEngine {
 
     public func selectSideChatModel(_ id: UUID, selection: ModelSelection?) throws {
         let index = try availableChat(id)
-        if let selection { try catalog.validate(selection) }
-        sideChats[index].model = try selection.map { try catalog.resolved($0) } ?? sideChatModel()
-        sideChats[index].override = selection
+        sideChats[index].model = try sideChatModel(selection)
+        sideChats[index].override = selection == .init() ? nil : selection
         publish()
     }
 
@@ -130,12 +132,7 @@ extension ProjectEngine {
             return
         }
         do {
-            if let choice = sideChats[index].override {
-                try catalog.validate(choice)
-                sideChats[index].model = try catalog.resolved(choice)
-            } else {
-                sideChats[index].model = try sideChatModel()
-            }
+            sideChats[index].model = try sideChatModel(sideChats[index].override)
         } catch {
             sideChats[index].error = "Select an enabled side chat model, then retry."
             return
@@ -205,7 +202,7 @@ extension ProjectEngine {
         return chats
     }
 
-    private func sideChatModel() throws -> ModelSelection {
-        try catalog.resolved(state.settings.selection(for: .subagent, catalog: catalog))
+    private func sideChatModel(_ request: ModelSelection? = nil) throws -> ModelSelection {
+        try catalog.resolved(state.settings.launchSelection(request ?? .init(), for: .subagent, catalog: catalog))
     }
 }

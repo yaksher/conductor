@@ -176,11 +176,8 @@ private struct DispatchSheet: View {
                     project.toast("Dispatched " + worker.name)
                     return
                 }
-                let option = project.snapshot.models.first { $0.id == model.model }
-                let effort = model.effort.flatMap { option?.supports($0) == true ? $0 : nil }
                 let assignment = Assignment(name: title, prompt: prompt, role: role, parentID: parentID,
-                                            workspaceID: treeID, ticketID: ticketID,
-                                            model: .init(model: option?.id, effort: effort))
+                                            workspaceID: treeID, ticketID: ticketID, model: model)
                 let worker = try await project.engine.delegate(assignment)
                 if role == .subagent && parentID == Agent.mainID {
                     project.show(parentID)
