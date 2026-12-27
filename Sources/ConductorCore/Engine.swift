@@ -16,6 +16,7 @@ public struct ProjectSnapshot: Codable, Sendable {
     public var models: [ModelOption]
     public var allModels: [ModelOption]
     public var multiplayer = MultiplayerStatus()
+    public var humanChat: HumanChatStatus?
     public var approvals: [PendingApproval]
     public var sideChats: [SideChat] = []
     // Helpers with their own connection have no durable agent or run.
@@ -101,6 +102,7 @@ public actor ProjectEngine {
     var storageFailure: String?
     var closing = false
     var multiplayer = MultiplayerRuntime()
+    var humanChatRevision: Int64 = 0
 
     public static func open(_ location: ProjectLocation, initialPrompts: PromptLibrary = .defaults,
                             initialMaxWorkers: Int = ProjectSettings.defaultMaxWorkers,
@@ -187,6 +189,7 @@ public actor ProjectEngine {
         result.reservedSubagentCount = reservedSubagentSlots.count
         result.sideChats = sideChatSnapshot()
         result.multiplayer = multiplayer.status
+        result.humanChat = humanChatStatus
         return result
     }
 
