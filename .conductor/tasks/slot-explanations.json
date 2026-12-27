@@ -1,0 +1,16 @@
+{
+  "createdAt" : "2026-12-27T01:08:36.464Z",
+  "dependencies" : [
+    "slot-check",
+    "command-check"
+  ],
+  "details" : "After approval to combine branches, connect reservation and release adapter. Test at worker and helper saturation, busy/retry UI, cancellation and exact release on errors and completion.",
+  "id" : "slot-explanations",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "slot-pools",
+  "status" : "todo",
+  "title" : "Connect command explanations to one-off slot accounting during approved integration",
+  "updatedAt" : "2026-12-27T01:08:36.465Z"
+}
