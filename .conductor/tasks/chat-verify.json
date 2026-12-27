@@ -1,7 +1,14 @@
 {
   "createdAt" : "2026-12-27T04:34:46.696Z",
   "dependencies" : [
-
+    "chat-core",
+    "chat-client",
+    "chat-wire",
+    "chat-editor",
+    "chat-render",
+    "chat-run",
+    "chat-panels",
+    "chat-thread"
   ],
   "details" : "P1. Verify multiplayer, privacy, UI, builds, tests, docs and staged app.",
   "id" : "chat-verify",
@@ -11,5 +18,5 @@
   "parentID" : "chat",
   "status" : "todo",
   "title" : "Release and cross-client checks",
-  "updatedAt" : "2026-12-27T04:34:46.697Z"
+  "updatedAt" : "2026-12-27T04:41:03.949Z"
 }
