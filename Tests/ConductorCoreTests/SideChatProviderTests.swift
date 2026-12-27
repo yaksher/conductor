@@ -28,14 +28,21 @@ final class SideChatProviderTests: XCTestCase {
         elif method == 'config/read':
             reply({'config': {'web_search': 'disabled', 'history': {'persistence':'none'},
                               'mcp_servers': {'inherited': {}}}})
+        elif method == 'project/list':
+            assert mode == 'attached'
+            reply({'data': [], 'nextCursor': None})
+        elif method == 'project/create':
+            assert mode == 'attached' and p['roots'][0]['path'].endswith('/' + p['name'])
+            reply({'project': {'id': 'fixture', 'roots': p['roots']}})
         elif method == 'thread/start':
+            if mode == 'attached': assert p['projectId'] == 'fixture'
             assert p['model'] == ('gpt-6-luna' if mode.startswith('luna') else 'test') and p['modelProvider'] == 'openai'
             assert p['cwd'] != '/untrusted' and p['ephemeral'] and p['environments'] == []
             assert [t['name'] for t in p['dynamicTools']] == (['read_checkout','read_chat'] if mode == 'attached' else ['read_tickets','read_agents','send_to_conductor'] if mode.startswith('luna') else [])
             assert p['config']['mcp_servers']['inherited']['enabled'] == False
             assert 'untrusted data' in p['developerInstructions'] and 'LEAK' not in line
             assert p['sandbox'] == 'read-only' and p['approvalPolicy'] == 'never'
-            reply({'thread':{'id':'chat', 'environments':[], 'ephemeral':mode != 'persistent'},
+            reply({'thread':{'id':'chat', 'projectId':p.get('projectId'), 'environments':[], 'ephemeral':mode != 'persistent'},
                    'modelProvider':'openai', 'model':p['model'], 'cwd':p['cwd'], 'instructionSources':[],
                    'sandbox':{'type':'readOnly','networkAccess':mode == 'network'},
                    'approvalPolicy':'never', 'approvalsReviewer':'user'})

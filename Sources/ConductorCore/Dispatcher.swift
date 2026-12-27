@@ -431,8 +431,8 @@ extension ProjectEngine {
             } else if checkpoint() { pump() }
             return
         }
-        let lead = reportLead(for: id)
-        let recipient = lead ?? parent
+        let leads = reportLeads(for: id)
+        let recipient = leads.first ?? parent
         let delivering = result != nil && recipient != id && recipient.flatMap { state.agents[$0] }?.retired == false
         if agent.role == .worker {
             let reason: String = switch outcome {
@@ -442,12 +442,12 @@ extension ProjectEngine {
                 "Interrupted. Respect pauses and do not restart automatically."
             }
             stageWorkerStop(MessageAuthor(agent), ticket: ticketID, reason: reason,
-                            lead: lead, alreadySentTo: delivering ? recipient : nil)
+                            leads: leads, alreadySentTo: delivering ? recipient : nil)
         }
         if delivering, let result, let recipient, let parent {
             let label = ticketID.map { "Ticket \($0)\n" } ?? ""
             do {
-                let duplicate = recipient == Agent.mainID && reported == result.trimmed
+                let duplicate = leads.count <= 1 && recipient == Agent.mainID && reported == result.trimmed
                 // Preserve the completion signal without sending the entire
                 // user report again in the result and the report context.
                 let summary = duplicate ? "Finished with the same result I sent to the user." : result.limited(24_576)
@@ -458,7 +458,7 @@ extension ProjectEngine {
                 case .failure: "Needs attention."
                 case .interrupted: "Stopped. Do not restart automatically."
                 }
-                try deliverResult(message, to: recipient, parent: parent, status: label + status,
+                try deliverResult(message, to: recipient, leads: leads, parent: parent, status: label + status,
                                   fullResult: agent.role == .subagent ? result : nil, showInChat: !duplicate)
                 // The child completion and its parent's queue are saved together.
                 return

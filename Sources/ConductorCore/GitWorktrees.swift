@@ -609,3 +609,17 @@ struct GitCommand {
         return GitOutput(status: process.terminationStatus, data: data)
     }
 }
+
+extension GitWorktrees {
+    /// Read names only. The caller runs this off the UI thread.
+    package static func mentionPaths(in root: URL) throws -> [String] {
+        let git = try GitCommand(root: root)
+        let data = try git.run(["ls-files", "--cached", "--others", "--exclude-standard", "-z", "--"],
+                               limit: 16 * 1024 * 1024, stopOnOverflow: true).data
+        return data.split(separator: 0).compactMap {
+            guard let path = String(bytes: $0, encoding: .utf8), !path.hasPrefix(".conductor/tasks/"),
+                  path.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+            return path
+        }
+    }
+}

@@ -34,11 +34,16 @@ struct Composer: View {
                 ProgressView("Attaching image…").controlSize(.small)
             }
             if !draft.files.isEmpty { attachments }
-            ComposerEditor(draft: draft, placeholder: placeholder, pasteAttachment: paste, height: $height) { steer in
+            MentionList(picker: draft.mentions)
+            ComposerEditor(draft: draft, placeholder: placeholder, pasteAttachment: paste, height: $height,
+                           resources: (project, agent.id)) { steer in
                 if canSend { project.submit(steer: steer) }
             }.frame(height: height).padding(.horizontal, 3)
             HStack(spacing: 5) {
                 Menu {
+                    if !project.remoteMode {
+                        Button { draft.beginMention() } label: { Label("Mention Resource (@)", systemImage: "at") }
+                    }
                     Button { draft.attach(in: project) } label: { Label("Attach File or Folder…", systemImage: "paperclip") }
                     Button { project.chooseDemo() } label: { Label("Preview HTML…", systemImage: "rectangle.on.rectangle") }
                     Divider()
@@ -57,6 +62,9 @@ struct Composer: View {
                 .discreetMenu().help("Attach files and more").accessibilityLabel("Attach and tools")
                 ModelMenu(project: project)
                 EffortMenu(project: project)
+                if let model = project.model, model.supportsFast == true {
+                    FastModeButton(selection: project.agent.model, change: project.modelChanged)
+                }
                 Spacer(minLength: 4)
                 Button { showPermissions.toggle() } label: {
                     let settings = project.state.settings.permissions
@@ -212,7 +220,7 @@ struct ModelMenu: View {
                 Button {
                     let current = project.agent.model.effort
                     let effort = current.flatMap { model.supports($0) ? $0 : nil } ?? model.validDefaultEffort
-                    project.modelChanged(.init(model: model.id, effort: effort))
+                    project.modelChanged(.init(model: model.id, effort: effort, fastMode: model.supportsFast == true ? project.agent.model.fastMode : nil))
                 } label: {
                     if project.model?.id == model.id { Label(model.name, systemImage: "checkmark") }
                     else { Text(model.name) }
@@ -239,7 +247,7 @@ struct EffortMenu: View {
             Menu {
                 ForEach(model.efforts, id: \.self) { effort in
                     Button {
-                        project.modelChanged(.init(model: model.id, effort: effort))
+                        project.modelChanged(.init(model: model.id, effort: effort, fastMode: model.supportsFast == true ? project.agent.model.fastMode : nil))
                     } label: {
                         if selected == effort { Label(effort.readableEffort, systemImage: "checkmark") }
                         else { Text(effort.readableEffort) }
@@ -330,5 +338,28 @@ private struct PermissionPopover: View {
                 project.sheet = .settings(.permissions)
             }.buttonStyle(.borderless)
         }.padding(16).frame(width: 286)
+    }
+}
+
+struct FastModeButton: View {
+    let selection: ModelSelection
+    let change: (ModelSelection) -> Void
+
+    var body: some View {
+        let active = selection.fastMode == true
+        Button {
+            var next = selection
+            next.fastMode = !active
+            change(next)
+        } label: {
+            Symbol(active ? "bolt.fill" : "bolt", size: 14)
+                .foregroundStyle(active ? Color.brand : Color.mutedInk)
+                .frame(width: 25, height: 25)
+                .background(active ? Color.tintPanel : .clear, in: Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Fast mode")
+        .accessibilityValue(active ? "On" : "Off")
+        .help(active ? "Disable Fast mode for future turns" : "Enable Fast mode for future turns. May use more credits.")
     }
 }

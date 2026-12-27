@@ -10,10 +10,12 @@ struct ComposerEditor: NSViewRepresentable {
     @Binding var height: CGFloat
     var accessibilityLabel = "Message"
     var maximumHeight: CGFloat = 200
+    var resources: (project: ProjectWindow, agentID: String)? = nil
     let submit: (Bool) -> Void
 
     class Editor: NSTextView {
         var submit: ((Bool) -> Void)?
+        weak var picker: MentionPicker?
         var hint = "" { didSet { if oldValue != hint { needsDisplay = true } } }
         var onResize: (() -> Void)?
         var pasteAttachment: ((NSPasteboard) -> Bool)?
@@ -80,6 +82,8 @@ struct ComposerEditor: NSViewRepresentable {
         }
 
         override func keyDown(with event: NSEvent) {
+            if !hasMarkedText(), event.modifierFlags.intersection([.shift, .option, .control, .command]).isEmpty,
+               picker?.handle(event.keyCode) == true { return }
             guard (event.keyCode == 36 || event.keyCode == 76), !hasMarkedText() else {
                 super.keyDown(with: event)
                 return
@@ -122,8 +126,22 @@ struct ComposerEditor: NSViewRepresentable {
                 lastDraft = view.string
                 parent.draft.text = lastDraft
                 ComposerMarkdown.refresh(view)
+                if let scope = parent.resources {
+                    parent.draft.mentions.update(view, project: scope.project, agentID: scope.agentID)
+                }
             }
             resize()
+        }
+
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard let view, let picker = view.picker, picker.query != nil else { return }
+            if view.string == lastDraft && !picker.isCurrent(in: view) {
+                picker.dismiss()
+            }
+        }
+
+        func textDidEndEditing(_ notification: Notification) {
+            view?.picker?.dismiss()
         }
 
         func resize() {
@@ -146,6 +164,10 @@ struct ComposerEditor: NSViewRepresentable {
                 }
             }
         }
+    }
+
+    static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
+        coordinator.view?.picker?.dismiss()
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -192,12 +214,20 @@ struct ComposerEditor: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let editor = scroll.documentView as? Editor else { return }
         let coordinator = context.coordinator
+        if coordinator.parent.draft !== draft {
+            coordinator.parent.draft.mentionEditor = nil
+            coordinator.parent.draft.mentions.dismiss()
+            editor.undoManager?.removeAllActions(withTarget: editor)
+        }
+        if resources != nil { draft.mentionEditor = editor }
+        editor.picker = resources == nil ? nil : draft.mentions
         coordinator.parent = self
         editor.hint = placeholder
         editor.setAccessibilityPlaceholderValue(placeholder)
         editor.pasteAttachment = pasteAttachment
         editor.submit = submit
         if coordinator.lastDraft != draft.text, !editor.hasMarkedText() {
+            draft.mentions.dismiss()
             coordinator.lastDraft = draft.text
             editor.string = draft.text
             ComposerMarkdown.refresh(editor)

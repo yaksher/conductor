@@ -41,10 +41,10 @@ extension ProjectEngine {
             section("moreModels", remaining.isEmpty ? nil : remaining.joined(separator: ", "),
                     cleared: "No additional models.", preview: "\(remaining.count) additional models.\(hint)")
             if !isClient {
-                var routing = "Automatic worker results may go to a designated coordinator. " +
+                var routing = "Automatic worker results may go to one or more designated coordinators and Conductor. " +
                     "Explicit messages to Conductor or the user still go directly when available."
                 if agent.role == .conductor && !agent.hasOlderTools {
-                    routing += " Use project_settings reportRouting to inspect or choose a reporting lead " +
+                    routing += " Use project_settings reportRouting to inspect or choose reporting recipients " +
                         "for a worktree or thread. Thread routes take precedence."
                 }
                 section("reportRouting", routing)
@@ -154,7 +154,8 @@ extension ProjectEngine {
         }
         let page = options.dropFirst(offset).prefix(Self.modelPageSize).map { option -> JSONValue in
             ["id": .string(option.id), "efforts": .array(option.efforts.map(JSONValue.string)),
-             "defaultEffort": option.defaultEffort.map(JSONValue.string) ?? .null]
+             "defaultEffort": option.defaultEffort.map(JSONValue.string) ?? .null,
+             "supportsFast": .bool(option.supportsFast == true)]
         }
         return JSONValue.object([
             "workerStopRecipient": .string(settings.workerStopRecipient ?? Agent.mainID),

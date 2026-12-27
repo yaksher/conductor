@@ -3,6 +3,7 @@ import Foundation
 private struct SideReplyRequest: Codable, Sendable {
     let token: UUID
     let chat: SideChat
+    let projectRoot: URL?
 }
 
 private enum SideReply: Codable, Sendable {
@@ -34,7 +35,7 @@ struct SideChatEndpoint: Sendable {
     }
 }
 
-/// Never send a checkout or a transcript selector to the helper. The grant
+/// Only send the project root for grouping, never a worker checkout or a transcript selector to the helper. The grant
 /// references the original engine-side read closure for one running reply.
 actor HostSideChat {
     static let shared = HostSideChat()
@@ -50,7 +51,7 @@ actor HostSideChat {
         // Await the terminal reply even during cancellation. The engine must
         // not reuse this subagent slot before the dedicated server has exited.
         let pending = Task {
-            try await management.call("side.reply", SideReplyRequest(token: token, chat: chat), as: SideReply.self)
+            try await management.call("side.reply", SideReplyRequest(token: token, chat: chat, projectRoot: chat.projectRoot), as: SideReply.self)
         }
         return try await withTaskCancellationHandler {
             switch try await pending.value {
@@ -107,6 +108,7 @@ actor ManagementSideChats {
                 _ = try await host.call("side.read", SideRead(token: token), as: DaemonEmpty.self)
                 try Task.checkCancellation()
                 var chat = request.chat
+                chat.projectRoot = request.projectRoot
                 chat.access = SideAccess { tool, arguments in
                     try await host.call("side.read", SideRead(token: token, tool: tool, arguments: arguments))
                 }

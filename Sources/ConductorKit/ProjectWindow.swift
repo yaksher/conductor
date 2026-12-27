@@ -8,6 +8,15 @@ import UniformTypeIdentifiers
 /// the project snapshot. Typing should not invalidate the agent or ticket lists.
 @MainActor @Observable
 final class Draft {
+    let mentions = MentionPicker()
+    @ObservationIgnored weak var mentionEditor: NSTextView?
+    func beginMention() {
+        guard let editor = mentionEditor, !editor.hasMarkedText() else { return }
+        editor.window?.makeFirstResponder(editor)
+        let selection = editor.selectedRange()
+        let before = (editor.string as NSString).substring(to: selection.location)
+        editor.insertText(before.isEmpty || before.last?.isWhitespace == true ? "@" : " @", replacementRange: selection)
+    }
     var text = "" {
         didSet {
             let hasContent = text.unicodeScalars.contains { !$0.properties.isWhitespace }

@@ -151,8 +151,11 @@ extension ProjectEngine {
             }
             for peer in validated where peer.status == "Needs attention" && multiplayer.status.agent(peer.id)?.status != peer.status {
                 if let job = state.remoteJobs?[peer.id] {
-                    record(TranscriptItem(agentID: reportLead(for: job.agent) ?? job.parent, kind: .problem,
+                    let targets = reportLeads(for: job.agent)
+                    for target in targets.isEmpty ? [job.parent] : targets {
+                        record(TranscriptItem(agentID: target, kind: .problem,
                                           text: "Remote worker " + peer.name + " needs attention on " + machine + "."))
+                    }
                 }
             }
             multiplayer.status.peers.removeAll { $0.id == machine }

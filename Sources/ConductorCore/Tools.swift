@@ -25,7 +25,7 @@ enum ProjectTools {
         if role == .conductor {
             settingsFields["workerStopRecipient"] = text
             settingsFields["reportRouting"] = schema([
-                "action": choices(["list", "set", "clear"]), "thread": text, "workspace": text, "coordinator": text
+                "action": choices(["list", "set", "clear"]), "thread": text, "workspace": text, "coordinator": text, "coordinators": strings
             ], ["action"])
         }
         var tools = [
@@ -57,7 +57,7 @@ enum ProjectTools {
                 """ + (role == .conductor ? """
                  Set workerStopRecipient to a coordinator path or ID, or main to reset. Use reportRouting alone to \
                 list, set or clear persistent result and stop overrides. For set or clear give one thread (worker \
-                or coordinator path or ID) or local workspace ID. For set add a local coordinator path or ID. \
+                or coordinator path or ID) or local workspace ID. For set add coordinator or a coordinators array of local paths or IDs (may include main). \
                 Thread overrides take precedence.
                 """ : ""),
                schema: schema(settingsFields)),
@@ -67,6 +67,17 @@ enum ProjectTools {
                 """, schema: schema(["action": choices(role == .subagent ? ["read"] : ["read", "append"]),
                                      "text": text], ["action"]))
         ]
+        if !remote && role == .conductor {
+            tools.append(ToolDefinition(name: "project_schedules", description: """
+                Manage user-authorized scheduled prompts on this Mac. List first to avoid duplicates. Create with title, prompt, \
+                optional target thread path or ID (default main), and nextRun (ISO 8601 with timezone) or intervalMinutes \
+                (first run one interval from now). Update by id. Set intervalMinutes to zero for a one-time run. \
+                Disable with enabled false or delete by id. Deleting does not cancel an already queued or running turn.
+                """, schema: schema(["action": choices(["list", "create", "update", "delete"]), "id": text,
+                                     "title": text, "prompt": text, "target": text, "nextRun": text,
+                                     "intervalMinutes": ["type": "integer", "minimum": 0, "maximum": 525600],
+                                     "enabled": ["type": "boolean"]], ["action"])))
+        }
         if !remote && role != .conductor {
             tools.append(ToolDefinition(name: "project_message_conductor", description: """
                 Send internal context to the main conductor without posting on the public board. Steers an active \
@@ -85,7 +96,7 @@ enum ProjectTools {
                 (role == .conductor ? ["worker", "coordinator", "subagent"] : ["worker", "coordinator"])
             var fields: [String: JSONValue] = [
                 "role": choices(roles), "name": text, "prompt": text, "ticket": text, "workspace": text,
-                "target": text, "model": text, "effort": text
+                "target": text, "model": text, "effort": text, "fastMode": ["type": "boolean"]
             ]
             if role.isCoordinator { fields["machine"] = text }
             let direct = role == .conductor ? """
@@ -94,7 +105,7 @@ enum ProjectTools {
                 Its full answer is internal in Full Stream, attributed to the model. No branch is created.
 
                 """ : ""
-            tools.append(ToolDefinition(name: "project_dispatch", description: direct + (role == .worker ? """
+            tools.append(ToolDefinition(name: "project_dispatch", description: direct + "Use fastMode only if requested for a supported local model. " + (role == .worker ? """
                 Spawn a one-shot subagent in this worktree. Include name and a finite prompt. Optionally select \
                 model and effort. A result is delivered to you automatically. Do not wait in a polling loop.
                 """ : """
@@ -112,11 +123,11 @@ enum ProjectTools {
                 Use sync to exchange committed history with one machine or all connected clients. Does not merge.
                 """, schema: schema(["action": choices(["status", "sync"]), "machine": text], ["action"])))
             tools.append(ToolDefinition(name: "project_control", description: """
-                Pause, resume, or stop a worker, set its model/effort for future turns, or inspect its worktree diff. \
+                Pause, resume, or stop a worker, set its model/effort or requested fastMode for future turns, or inspect its worktree diff. \
                 You cannot operate on the primary conductor or yourself. Use project_board dm to steer.
                 """, schema: schema([
                     "action": choices(["pause", "resume", "stop", "configure", "changes"]),
-                    "target": text, "model": text, "effort": text
+                    "target": text, "model": text, "effort": text, "fastMode": ["type": "boolean"]
                 ], ["action", "target"])))
         }
         tools.append(batchDefinition(allowed: tools.map(\.name)))
@@ -156,7 +167,7 @@ extension ProjectEngine {
             "This is a read-only, one-shot task from Conductor. Your answer goes to Conductor as an internal result, attributed to your model.\n" : ""
         var contact = agent.role == .conductor ?
             "Final answers to user requests go to For You. Agent-triggered turns are internal. Use project_message_user when you need to address the user during an internal turn, including final outcomes.\n" :
-            "Send internal updates with project_message_conductor. Your normal result goes automatically to the assigning agent or the coordinator designated by Conductor.\n"
+            "Send internal updates with project_message_conductor. Your normal result goes automatically to the assigning agent or the recipients designated by Conductor.\n"
         if isClient {
             contact = "Direct messaging tools are unavailable on joined clients. Your result returns to the host automatically. Never copy private updates to the board.\n"
         } else if agent.canMessageUser {
@@ -195,7 +206,7 @@ extension ProjectEngine {
         return ThreadConfiguration(agent: resolved, directory: cwd, instructions: instructions, permissions: state.settings.permissions,
                                    tools: ProjectTools.definitions(for: agent),
                                    environment: mailbox.environment(location: location, agentID: agent.id),
-                                   systemPrompt: state.settings.systemPrompt(for: agent.role))
+                                   systemPrompt: state.settings.systemPrompt(for: agent.role), projectRoot: location.root)
     }
 }
 
@@ -253,6 +264,7 @@ extension ProjectEngine {
             guard agent.canMessageUser else { throw ConductorError("This agent cannot address the user directly.") }
             try messageUser(args.required("text"), from: agent, turn: call.turnID)
             return "Delivered to the user with your name and model. The conductor has access to the message."
+        case "project_schedules": return try scheduleTool(args, agent: agent)
         case "project_tasks":
             if isClient { return try await request(.tasks(agent: agentID, args: args), from: "host") }
             return try taskTool(args, agent: agent)
@@ -300,13 +312,14 @@ extension ProjectEngine {
             guard let role = AgentRole(rawValue: try args.required("role")) else { throw ConductorError("Unknown role.") }
             let prompt = try args.required("prompt")
             let model = try ModelSelection(model: args["model"] == .null ? nil : args.required("model"),
-                                           effort: args["effort"] == .null ? nil : args.required("effort"))
+                                           effort: args["effort"] == .null ? nil : args.required("effort"),
+                                           fastMode: args["fastMode"].bool)
             if let target = args["target"].string {
                 guard args["machine"] == .null, agent.role.isCoordinator, let peer = state.agent(target), peer.id != agentID,
                       peer.role == role, peer.role != .conductor else {
                     throw ConductorError("Select a different active worker or coordinator.")
                 }
-                if model != .init() { try selectModel(model, for: peer.id) }
+                if model != .init() { try selectModel(model.applyingSpeedOverride(to: peer.model), for: peer.id) }
                 try assign(ticketID: args.required("ticket"), to: peer.id, prompt: prompt, from: agentID)
                 return "Queued on \(peer.path)."
             }
@@ -334,7 +347,10 @@ extension ProjectEngine {
             case "pause": try control(peer.id, .pause)
             case "resume": try control(peer.id, .resume)
             case "stop": try control(peer.id, .stop)
-            case "configure": try selectModel(.init(model: args["model"].string, effort: args["effort"].string), for: peer.id)
+            case "configure":
+                let choice = ModelSelection(model: args["model"].string, effort: args["effort"].string,
+                                            fastMode: args["fastMode"].bool)
+                try selectModel(choice.applyingSpeedOverride(to: peer.model), for: peer.id)
             case "changes":
                 let inspection = try await inspect(workspaceID: peer.workspaceID)
                 return (inspection.summary + "\n" + inspection.diff).limited(64 * 1024)
@@ -431,5 +447,62 @@ extension ProjectEngine {
                                  "agents": .array(peers.dropFirst(offset).prefix(64).map {
                                     multiplayer.status.agent($0.id)?.json ?? agentRecord($0)
                                  })]).compact
+    }
+}
+
+extension ProjectEngine {
+    func scheduleTool(_ args: JSONValue, agent: Agent, now: Date = Date()) throws -> String {
+        try writable()
+        guard !isClient, agent.id == Agent.mainID, agent.role == .conductor, agent.multiplayerSession == nil else {
+            throw ConductorError("Only the local Conductor can manage schedules.")
+        }
+        let formatter = ISO8601DateFormatter()
+        func row(_ item: ProjectSchedule) -> JSONValue {
+            ["id": .string(item.id), "title": .string(item.title), "prompt": .string(item.prompt),
+             "target": .string(item.agentID), "enabled": .bool(item.enabled),
+             "nextRun": .string(formatter.string(from: item.nextRun)),
+             "intervalMinutes": item.intervalMinutes.map(JSONValue.int) ?? .null]
+        }
+        let action = try args.required("action")
+        if action == "list" { return JSONValue.array(state.schedules.map(row)).compact }
+        var item: ProjectSchedule
+        if action == "create", args.object?["id"] == nil {
+            item = ProjectSchedule(title: try args.required("title"), prompt: try args.required("prompt"), nextRun: now)
+        } else {
+            guard ["update", "delete"].contains(action), let id = args["id"].string,
+                  let saved = state.schedules.first(where: { $0.id == id }) else {
+                throw ConductorError("Choose an existing schedule ID to update or delete.")
+            }
+            if action == "delete" { removeSchedule(id); return "Deleted schedule \(id)." }
+            item = saved
+        }
+        if args.object?["title"] != nil { item.title = try args.required("title") }
+        if args.object?["prompt"] != nil { item.prompt = try args.required("prompt") }
+        if args.object?["target"] != nil {
+            guard let target = state.agent(try args.required("target")), !target.retired, target.role != .subagent,
+                  target.multiplayerSession == nil, mayRun(target) else { throw ConductorError("Choose a local project thread.") }
+            item.agentID = target.id
+        }
+        if args.object?["enabled"] != nil {
+            guard let flag = args["enabled"].bool else { throw ConductorError("Use true or false for enabled.") }
+            item.enabled = flag
+        }
+        if args.object?["intervalMinutes"] != nil {
+            guard let minutes = args["intervalMinutes"].int, (0...525600).contains(minutes) else {
+                throw ConductorError("Use whole minutes between 1 and 525600, or zero for a one-time task.")
+            }
+            item.intervalMinutes = minutes == 0 ? nil : minutes
+        }
+        if args.object?["nextRun"] != nil {
+            guard let date = formatter.date(from: try args.required("nextRun")), date > now else {
+                throw ConductorError("Specify a future ISO 8601 timestamp with time zone.")
+            }
+            item.nextRun = date
+        } else if action == "create" {
+            guard let minutes = item.intervalMinutes else { throw ConductorError("Specify nextRun or a repeat interval.") }
+            item.nextRun = now.addingTimeInterval(Double(minutes) * 60)
+        }
+        try schedule(item)
+        return row(item).compact
     }
 }

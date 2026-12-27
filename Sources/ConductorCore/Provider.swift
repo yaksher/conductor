@@ -32,6 +32,7 @@ struct ThreadConfiguration: Codable, Sendable {
     var tools: [ToolDefinition]
     var environment: [String: String]
     var systemPrompt: String? = nil
+    var projectRoot: URL? = nil
 }
 
 struct ThreadSession: Codable, Sendable, Equatable {
@@ -196,6 +197,13 @@ actor CodexProvider: InferenceProvider {
         return CodexEventDecoder.dailyTokens(response)
     }
 
+    static func supportsFast(_ value: JSONValue) -> Bool {
+        if let tiers = value["serviceTiers"].array, !tiers.isEmpty {
+            return tiers.contains { $0["id"].string == "priority" }
+        }
+        return value["additionalSpeedTiers"].array?.contains(.string("fast")) == true
+    }
+
     func models() async throws -> [ModelOption] {
         var params: JSONValue = ["modelProvider": "openai", "includeHidden": false]
         var options: [ModelOption] = []
@@ -207,7 +215,8 @@ actor CodexProvider: InferenceProvider {
                 let efforts = value["supportedReasoningEfforts"].array?.compactMap { $0["reasoningEffort"].string }
                 options.append(ModelOption(id: id, name: value["displayName"].string ?? id,
                                            efforts: efforts ?? [], defaultEffort: value["defaultReasoningEffort"].string,
-                                           isDefault: value["isDefault"].bool ?? false))
+                                           isDefault: value["isDefault"].bool ?? false,
+                                           supportsFast: Self.supportsFast(value)))
             }
             guard let cursor = result["nextCursor"].string, !cursor.isEmpty, params["cursor"] != .string(cursor) else { break }
             params["cursor"] = .string(cursor)
@@ -265,10 +274,18 @@ actor CodexProvider: InferenceProvider {
             return existing.session
         }
         try await requireChatGPT()
-        let response = try await transport.call("thread/start", params: Self.openParams(config), timeout: 120)
+        var params = Self.openParams(config)
+        if let root = config.projectRoot {
+            params["projectId"] = .string(try await CodexProject.resolve(root, transport: transport))
+        }
+        let response = try await transport.call("thread/start", params: params, timeout: 120)
         guard response["modelProvider"] == "openai", let id = response["thread"]["id"].string,
               !id.isEmpty, loaded[id] == nil else {
             throw ConductorError("Codex did not open the expected OpenAI thread. No message was sent.")
+        }
+        if config.projectRoot != nil, response["thread"]["projectId"] != params["projectId"] {
+            _ = try? await transport.call("thread/unsubscribe", params: ["threadId": .string(id)], timeout: 5)
+            throw ConductorError("Codex did not confirm the selected project. No message was sent.")
         }
         if response["thread"]["ephemeral"] != true {
             _ = try? await transport.call("thread/unsubscribe", params: ["threadId": .string(id)], timeout: 5)
@@ -311,6 +328,7 @@ actor CodexProvider: InferenceProvider {
             "sandboxPolicy": sandbox
         ]
         if let model = config.agent.model.model { params["model"] = .string(model) }
+        config.agent.model.applySpeed(to: &params)
         if let effort = config.agent.model.effort { params["effort"] = .string(effort) }
         return params
     }
@@ -378,5 +396,12 @@ actor CodexProvider: InferenceProvider {
         installedPrompts.removeAll()
         sink.finish()
         await transport.stop()
+    }
+}
+
+extension ModelSelection {
+    // Do not leave a sticky priority override on a reused thread.
+    func applySpeed(to params: inout JSONValue) {
+        if let fastMode { params["serviceTierForTurn"] = .string(fastMode ? "priority" : "default") }
     }
 }

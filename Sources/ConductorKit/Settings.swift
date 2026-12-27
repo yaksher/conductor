@@ -407,7 +407,8 @@ struct SettingsSheet: View {
                 } label: {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(schedule.title).fontWeight(.medium)
-                        Text(schedule.enabled ? schedule.nextRun.formatted() : "Off")
+                        Text((schedule.enabled ? schedule.nextRun.formatted() : "Off") +
+                             (schedule.intervalMinutes.map { " · Every \($0) min" } ?? ""))
                             .font(.callout).foregroundStyle(Color.mutedInk)
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }.buttonStyle(.plain)
@@ -432,19 +433,31 @@ struct ScheduleSheet: View {
     let project: ProjectWindow
     var existing: ProjectSchedule?
     @State private var value: ProjectSchedule
+    @State private var customMinutes: String
+    @State private var custom: Bool
+    private var validInterval: Bool {
+        !custom || Int(customMinutes).map { (1...525600).contains($0) } == true
+    }
     @State private var deleting = false
     @Environment(\.dismiss) private var dismiss
 
     init(project: ProjectWindow, existing: ProjectSchedule?) {
         self.project = project
         self.existing = existing
+        let interval = existing?.intervalMinutes
+        _customMinutes = State(initialValue: String(interval ?? 5))
+        _custom = State(initialValue: interval.map { ![60, 1440, 10080].contains($0) } ?? false)
         self._value = State(initialValue: existing ?? .init(title: "", prompt: "", nextRun: Date().addingTimeInterval(3600)))
     }
 
     var body: some View {
         SheetForm(title: existing == nil ? "New schedule" : "Edit schedule", submit: "Save schedule",
-                  allowed: !value.title.clean.isEmpty && !value.prompt.clean.isEmpty,
-                  action: { try await project.client.schedule(value) }) {
+                  allowed: validInterval && !value.title.clean.isEmpty && !value.prompt.clean.isEmpty,
+                  action: {
+                      var schedule = value
+                      if custom { schedule.intervalMinutes = Int(customMinutes) }
+                      try await project.client.schedule(schedule)
+                  }) {
             Labeled("Name") { TextField("Schedule name", text: $value.title).textFieldStyle(.roundedBorder) }
             Labeled("Prompt") { MultilineEditor(text: $value.prompt, height: 88) }
             Picker("Thread", selection: $value.agentID) {
@@ -453,11 +466,23 @@ struct ScheduleSheet: View {
                 }
             }
             DatePicker("Next run", selection: $value.nextRun)
-            Picker("Repeat", selection: $value.intervalMinutes) {
+            Picker("Repeat", selection: Binding<Int?>(
+                get: { custom ? 0 : value.intervalMinutes },
+                set: { custom = $0 == 0; if !custom { value.intervalMinutes = $0 } }
+            )) {
                 Text("Once").tag(Int?.none)
+                Text("Every few minutes…").tag(Optional(0))
                 Text("Hourly").tag(Optional(60))
                 Text("Daily").tag(Optional(1440))
                 Text("Weekly").tag(Optional(10080))
+            }
+            if custom {
+                HStack {
+                    Text("Every")
+                    TextField("Minutes", text: $customMinutes).frame(width: 76)
+                    Text(customMinutes == "1" ? "minute" : "minutes")
+                }
+                if !validInterval { Text("Enter 1 to 525600 whole minutes.").foregroundStyle(Color.trouble) }
             }
             Text("Runs use your ChatGPT plan. Keep this project open and your Mac awake.")
                 .font(.callout).foregroundStyle(Color.mutedInk)

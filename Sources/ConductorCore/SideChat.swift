@@ -21,6 +21,7 @@ public struct SideChat: Codable, Identifiable, Equatable, Sendable {
     public internal(set) var parentID = Agent.mainID
     public internal(set) var parentName = "Conductor"
     var forUserOnly = true
+    var projectRoot: URL?
     var workspaceID: String?
     var checkout: SideAccess.Checkout?
     var override: ModelSelection?
@@ -157,6 +158,7 @@ extension ProjectEngine {
         sideChats[index].isRunning = true
         sideChats[index].error = nil
         var input = sideChats[index]
+        input.projectRoot = location.root
         input.access = SideAccess(engine: self, id: input.id, token: token)
         let chat = input
         sideChatTasks[chat.id] = Task { [weak self, sideChatReply] in

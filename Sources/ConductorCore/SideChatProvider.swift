@@ -86,7 +86,7 @@ struct SideChatRPC: Sendable {
             guard chat.model.model == CapacityMonitor.model, chat.access != nil else { throw SideChatFailure.isolation }
         }
         let tools = review ? CapacityMonitor.tools : (chat.access == nil ? [] : SideAccess.tools)
-        let thread = try await isolatedThread(model: chat.model, tools: tools,
+        let thread = try await isolatedThread(model: chat.model, root: chat.projectRoot, tools: tools,
                                               instructions: review ? CapacityMonitor.instructions : Self.instructions)
         try Task.checkCancellation()
         var turn: JSONValue = [
@@ -94,6 +94,7 @@ struct SideChatRPC: Sendable {
             "sandboxPolicy": ["type": "readOnly", "networkAccess": false],
             "input": [["type": "text", "text": .string(Self.prompt(chat)), "text_elements": []]]
         ]
+        chat.model.applySpeed(to: &turn)
         if let effort = chat.model.effort { turn["effort"] = .string(effort) }
         let response = try await transport.call("turn/start", params: turn)
         let turnID = response["turn"]["id"]
@@ -101,7 +102,7 @@ struct SideChatRPC: Sendable {
         return try await answer(thread: thread, turn: turnID, access: chat.access, tools: tools, review: review)
     }
 
-    private func isolatedThread(model: ModelSelection, tools: [JSONValue], instructions: String) async throws -> JSONValue {
+    private func isolatedThread(model: ModelSelection, root: URL?, tools: [JSONValue], instructions: String) async throws -> JSONValue {
         let cwd = JSONValue.string(directory.path)
         let config = try await transport.call("config/read", params: ["cwd": cwd])["config"]
         guard config["web_search"] == "disabled", config["history"]["persistence"] == "none",
@@ -114,10 +115,12 @@ struct SideChatRPC: Sendable {
             "baseInstructions": .string(instructions), "developerInstructions": .string(instructions),
             "config": ["mcp_servers": .object(servers.mapValues { _ in ["enabled": false] })]
         ]
+        if let root { params["projectId"] = .string(try await CodexProject.resolve(root, transport: transport)) }
         if let name = model.model { params["model"] = .string(name) }
         let response = try await transport.call("thread/start", params: params)
         let thread = response["thread"]["id"]
-        guard thread.string?.isEmpty == false, response["modelProvider"] == "openai",
+        guard root == nil || params["projectId"] == response["thread"]["projectId"],
+              thread.string?.isEmpty == false, response["modelProvider"] == "openai",
               response["cwd"] == cwd, response["thread"]["ephemeral"] == true,
               response["thread"]["environments"] == [], response["instructionSources"] == [],
               response["approvalPolicy"] == "never", response["approvalsReviewer"] == "user",

@@ -18,7 +18,11 @@ A native Mac workspace for running a team of local Codex threads. Talk to the co
 
 **Ticket edits make local Git commits automatically** under `.conductor/tasks/` on the primary checkout’s current branch. Each ticket has its own JSON file. Keep secrets out of tickets, assignments, shared notes, board messages and prompts. Model calls use your ChatGPT account allowance. Local execution still sends model inputs and tool results to Codex.
 
-Conductor uses ephemeral Codex sessions for every role. It keeps local transcripts and restores [recent excerpts](docs/architecture.md#main-chat-continuity) when a new session is needed. Previously saved Codex chats remain untouched.
+Type **@** in a local agent chat or side chat to find files, folders, tickets and threads. Use arrows and Return or Tab to insert a reference, or Escape to dismiss. Paths are relative to that thread’s checkout. Select the lightning button on supported models to request Fast mode for future turns. Fast mode may use more credits.
+
+In Project Settings, choose **Schedules → Add schedule → Repeat → Every few minutes** to enter a whole-minute interval. You can also ask Conductor to create, list, update or delete scheduled prompts. Missed runs are combined when the project resumes.
+
+Conductor reuses the Codex project whose roots include the primary folder, creating one named after the folder if needed. Worker checkouts stay separate. Project membership is visible while threads are live. Conductor uses ephemeral Codex sessions for every role. It keeps local transcripts and restores [recent excerpts](docs/architecture.md#main-chat-continuity) when a new session is needed. Previously saved Codex chats remain untouched.
 
 ## Models
 

@@ -134,14 +134,14 @@ extension ProjectEngine {
             let author = MessageAuthor(peer.agent, machine: machine)
             message.author = author
             message.parentAssignmentID = job.parentAssignment
-            let lead = reportLead(for: job.agent)
-            let recipient = lead ?? job.parent
+            let leads = reportLeads(for: job.agent)
+            let recipient = leads.first ?? job.parent
             state.remoteJobs?[job.agent] = nil
             stageWorkerStop(author, ticket: job.ticket,
                             reason: (result.success ? "Completed. " : "Needs attention. ") + result.summary,
-                            lead: lead, alreadySentTo: recipient)
+                            leads: leads, alreadySentTo: recipient)
             do {
-                try deliverResult(message, to: recipient, parent: job.parent,
+                try deliverResult(message, to: recipient, leads: leads, parent: job.parent,
                                   status: label + (result.success ? "Completed." : "Needs attention."))
             }
             catch { state.remoteJobs?[job.agent] = job; throw error }
@@ -158,8 +158,8 @@ extension ProjectEngine {
             ticket.status = .blocked
             try saveTasks([ticket])
         }
-        let lead = reportLead(for: job.agent)
-        let recipient = lead ?? job.parent
+        let leads = reportLeads(for: job.agent)
+        let recipient = leads.first ?? job.parent
         state.remoteJobs?[job.agent] = nil
         var message = DispatchMessage("Remote assignment " + (job.ticket ?? job.agent) + " stopped. " + reason,
                                       origin: .result, from: job.agent, steer: true)
@@ -170,8 +170,8 @@ extension ProjectEngine {
             id: job.agent, name: job.agent, path: "/main/\(job.machine)/\(job.agent)", role: job.role)
         let author = MessageAuthor(peer, machine: job.machine)
         message.author = author
-        stageWorkerStop(author, ticket: job.ticket, reason: reason, lead: lead, alreadySentTo: recipient)
-        do { try deliverResult(message, to: recipient, parent: job.parent, status: message.text) }
+        stageWorkerStop(author, ticket: job.ticket, reason: reason, leads: leads, alreadySentTo: recipient)
+        do { try deliverResult(message, to: recipient, leads: leads, parent: job.parent, status: message.text) }
         catch { state.remoteJobs?[job.agent] = job; throw error }
     }
 

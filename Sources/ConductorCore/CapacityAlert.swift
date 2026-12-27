@@ -94,6 +94,7 @@ extension ProjectEngine {
         ]
         var chat = SideChat(title: "Luna", context: overview.compact, approvalID: nil,
                             model: .init(model: CapacityMonitor.model))
+        chat.projectRoot = location.root
         chat.idleReview = true
         chat.access = SideAccess { [weak self] name, args in
             guard let self else { throw SideChatFailure.isolation }

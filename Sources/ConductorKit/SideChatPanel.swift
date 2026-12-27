@@ -167,11 +167,16 @@ struct SideChatPanel: View {
                 Text("Shorten your message to 16 KiB or less.").font(.callout).foregroundStyle(Color.trouble)
             }
             VStack(spacing: 6) {
+                MentionList(picker: draft.mentions)
                 ComposerEditor(draft: draft, placeholder: chat.messages.isEmpty ? "Ask a question…" : "Ask a follow-up…",
-                               height: $editorHeight, accessibilityLabel: "Side chat message", maximumHeight: 106) { _ in send() }
+                               height: $editorHeight, accessibilityLabel: "Side chat message", maximumHeight: 106,
+                               resources: (project, chat.parentID)) { _ in send() }
                     .frame(height: editorHeight)
                 HStack {
                     modelMenu.disabled(chat.isRunning)
+                    if project.snapshot.models.contains(where: { $0.id == chat.model.model && $0.supportsFast == true }) {
+                        FastModeButton(selection: chat.model) { choose($0) }.disabled(chat.isRunning)
+                    }
                     Spacer()
                     if chat.isRunning {
                         Button { project.run { try await project.client.cancelSideChat(chat.id) } } label: {
@@ -215,7 +220,7 @@ struct SideChatPanel: View {
             ForEach(models) { model in
                 Button {
                     let effort = chat.model.effort.flatMap { model.supports($0) ? $0 : nil }
-                    choose(.init(model: model.id, effort: effort ?? model.validDefaultEffort))
+                    choose(.init(model: model.id, effort: effort ?? model.validDefaultEffort, fastMode: model.supportsFast == true ? chat.model.fastMode : nil))
                 } label: {
                     if !chat.usesProjectDefault, selected?.id == model.id { Label(model.name, systemImage: "checkmark") }
                     else { Text(model.name) }
@@ -224,7 +229,7 @@ struct SideChatPanel: View {
             if let selected, !selected.efforts.isEmpty {
                 Menu("Reasoning effort") {
                     ForEach(selected.efforts, id: \.self) { effort in
-                        Button { choose(.init(model: selected.id, effort: effort)) } label: {
+                        Button { choose(.init(model: selected.id, effort: effort, fastMode: chat.model.fastMode)) } label: {
                             if effort == chat.model.effort { Label(effort.capitalized, systemImage: "checkmark") }
                             else { Text(effort.capitalized) }
                         }

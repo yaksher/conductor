@@ -43,7 +43,9 @@ extension ProjectSettings {
     /// Naming a model alone uses that model's own default effort.
     func launchSelection(_ request: ModelSelection, for role: AgentRole, catalog: ModelCatalog) throws -> ModelSelection {
         var choice = request
-        if request == .init() {
+        if request.model == nil, request.effort == nil, request.fastMode != nil {
+            choice = request.applyingSpeedOverride(to: selection(for: role, catalog: catalog))
+        } else if request == .init() {
             choice = selection(for: role, catalog: catalog)
         } else if role == .subagent, request.model == nil {
             choice.model = selection(for: role, catalog: catalog).model
@@ -135,6 +137,9 @@ struct ModelCatalog {
         guard let option = option(for: selection) else {
             throw ConductorError("Choose an enabled account model. Available models: \(enabled.map(\.id).joined(separator: ", ")).")
         }
+        if selection.fastMode == true && option.supportsFast != true {
+            throw ConductorError("Fast mode is unavailable for this model.")
+        }
         if let effort = selection.effort, !option.supports(effort) {
             throw ConductorError("Choose a supported reasoning effort for \(option.name).")
         }
@@ -144,10 +149,10 @@ struct ModelCatalog {
         if let id = selection.model, overrides[id] == false { return .init() }
         guard !all.isEmpty else { return selection }
         guard let option = option(for: selection) else { return .init() }
-        if let effort = selection.effort, !option.supports(effort) {
-            return .init(model: selection.model)
-        }
-        return selection
+        var result = selection
+        if let effort = selection.effort, !option.supports(effort) { result.effort = nil }
+        if option.supportsFast != true { result.fastMode = nil }
+        return result
     }
 
     /// Always send an enabled model explicitly, including on a resumed thread
@@ -157,7 +162,7 @@ struct ModelCatalog {
         guard let option = option(for: safe) else {
             throw ConductorError("No enabled models are available. Check your account and Project Settings.")
         }
-        return .init(model: option.id, effort: safe.effort ?? option.validDefaultEffort)
+        return .init(model: option.id, effort: safe.effort ?? option.validDefaultEffort, fastMode: safe.fastMode)
     }
 }
 
@@ -171,5 +176,14 @@ extension ProjectState {
             let selection = catalog.reconciled(agent.model)
             if selection != agent.model { agents[agent.id]?.model = selection }
         }
+    }
+}
+
+extension ModelSelection {
+    func applyingSpeedOverride(to existing: Self) -> Self {
+        guard model == nil, effort == nil, let fastMode else { return self }
+        var result = existing
+        result.fastMode = fastMode
+        return result
     }
 }

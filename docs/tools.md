@@ -34,10 +34,11 @@ Only Conductor can use `reportRouting`. Send it as the sole argument to `project
 | --- | --- |
 | Route reports from a managed worktree, including future workers | `{"reportRouting":{"action":"set","workspace":"wt-example","coordinator":"/main/lead"}}` |
 | Override one worker or coordinator thread | `{"reportRouting":{"action":"set","thread":"worker-example","coordinator":"coordinator-example"}}` |
+| Send results and stops to two leads and Conductor | `{"reportRouting":{"action":"set","thread":"worker-example","coordinators":["/main/build","/main/review","main"]}}` |
 | List all rules | `{"reportRouting":{"action":"list"}}` |
 | Remove one override | `{"reportRouting":{"action":"clear","thread":"worker-example"}}` or `{"reportRouting":{"action":"clear","workspace":"wt-example"}}` |
 
-Use a path or project agent ID for a thread or coordinator. Each call returns `threads` and `workspaces` maps keyed by stable IDs with the local coordinator ID as the value. Rules survive a new Codex session and a project restart. A new rule applies to reports created from then on, including work already underway. Messages already queued stay where they are.
+Use a path or project agent ID for a thread or coordinator. Each call returns `threads` and `workspaces` maps keyed by stable IDs with a single recipient ID or an array of IDs as the value. The `coordinators` array works with either scope. Duplicate recipients receive one copy. Each set replaces the previous destinations for that scope. Rules survive a new Codex session and a project restart. A new rule applies to reports created from then on, including work already underway. Messages already queued stay where they are.
 
 The dispatcher tries the thread rule first, then the worktree rule. A busy coordinator can receive a steer and an automatically paused one can wake. A manually paused, failed or unavailable lead is skipped. Without an eligible override, results return to the assigning agent and worker notifications use the project default. A result also serves as the stop notification for the same recipient. If a different assignment is waiting for that child, its parent receives a short status update with the report destination.
 
@@ -128,3 +129,7 @@ ctl=dist/Conductor.app/Contents/MacOS/conductorctl
 ```
 
 The board and agent list read the local journal. The tickets command reads Git-backed files directly and also works with the app closed.
+
+## Scheduled prompts
+
+Only local Conductor can use `project_schedules`. Use `{"action":"list"}` to check existing tasks. For example, `{"action":"create","title":"Review open tickets","prompt":"Summarize new blockers","target":"main","intervalMinutes":5}` first runs five minutes after creation. Supply an ISO 8601 `nextRun` with time zone to choose a different start or omit the interval for a one-time run. Use `update` with the ID and changed fields, including `enabled` to pause or resume. Use `delete` with the ID to prevent future runs. Already queued turns remain in their thread.

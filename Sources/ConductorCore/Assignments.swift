@@ -154,7 +154,8 @@ extension ProjectEngine {
     }
 
     @discardableResult func enqueue(_ message: DispatchMessage, to id: String, post: BoardPost? = nil,
-                                    fullResult: String? = nil, showInChat: Bool = true) throws -> BoardPost? {
+                                    fullResult: String? = nil, showInChat: Bool = true,
+                                    copies: [(String, DispatchMessage)] = []) throws -> BoardPost? {
         guard let agent = state.agents[id], !agent.retired else { throw ConductorError("Sender or recipient is unavailable.") }
         if let workspace = agent.workspaceID, blockedWorkspaces.contains(workspace) {
             throw ConductorError("This worktree is being removed.")
@@ -182,6 +183,21 @@ extension ProjectEngine {
         item.author = message.author
         item.tags = message.tags
         if message.origin == .result { item.producingModel = sender?.actualModel ?? sender?.model.model }
+        // Queue all routed copies and their transcript rows in one journal transaction.
+        let originals = copies.compactMap { state.agents[$0.0] }
+        let extraItems = copies.map { target, copy -> TranscriptItem in
+            var copy = copy
+            copy.author = message.author
+            state.agents[target]?.queue.append(copy)
+            state.agents[target]?.lastActivity = Date()
+            if target != Agent.mainID { state.agents[target]?.hasUnread = true }
+            var row = TranscriptItem(id: copy.id, agentID: target, kind: .result, text: copy.text, detail: sender?.path)
+            row.audience = .coordination
+            row.linkedAgent = item.linkedAgent
+            row.author = item.author
+            row.producingModel = item.producingModel
+            return row
+        }
         state.agents[id]?.queue.append(message)
         state.agents[id]?.lastActivity = Date()
         if message.origin != .user, id != Agent.mainID || item.isForUser {
@@ -190,15 +206,16 @@ extension ProjectEngine {
         do {
             let (saved, added) = try journal.transaction {
                 try journal.save(state)
-                return (showInChat ? try journal.put(item) : nil, try post.map { try journal.post($0, session: state.participation?.key) })
+                return (try (showInChat ? [item] + extraItems : extraItems).map { try journal.put($0) }, try post.map { try journal.post($0, session: state.participation?.key) })
             }
-            if let saved { emit(.items([saved])) }
+            if !saved.isEmpty { emit(.items(saved)) }
             if let added { emit(.post(added)) }
             publish()
             pump()
             return added
         } catch {
             state.agents[id] = agent
+            for original in originals { state.agents[original.id] = original }
             failStorage(error)
             throw error
         }
@@ -437,15 +454,15 @@ extension ProjectEngine {
             return
         }
         // A waiting parent must be told when a child is removed before it runs.
-        let lead = reportLead(for: id)
+        let leads = reportLeads(for: id)
         if notifyParent, let assignment,
-           lead != nil || (assignment.parentAssignmentID != nil &&
+           !leads.isEmpty || (assignment.parentAssignmentID != nil &&
                 state.agents[assignment.sender]?.assignment?.id == assignment.parentAssignmentID) {
             var update = DispatchMessage("\(agent.name) did not complete. \(reason). Do not retry without confirmation.",
                                          origin: .result, from: agent.id, steer: true)
             update.parentAssignmentID = assignment.parentAssignmentID
             do {
-                try deliverResult(update, to: lead ?? assignment.sender, parent: assignment.sender, status: update.text)
+                try deliverResult(update, to: leads.first ?? assignment.sender, leads: leads, parent: assignment.sender, status: update.text)
                 return
             }
             catch { issue(error.localizedDescription) }

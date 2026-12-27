@@ -88,7 +88,10 @@ public struct PermissionSettings: Codable, Hashable, Sendable {
 public struct ModelSelection: Hashable, Codable, Sendable {
     public var model: String?
     public var effort: String?
-    public init(model: String? = nil, effort: String? = nil) {
+    /// nil follows the provider default, including for projects saved before Fast mode.
+    public var fastMode: Bool?
+    public init(model: String? = nil, effort: String? = nil, fastMode: Bool? = nil) {
+        self.fastMode = fastMode
         self.model = model
         self.effort = effort
     }
@@ -99,8 +102,11 @@ public struct ModelOption: Codable, Identifiable, Hashable, Sendable {
     public var name: String
     public var efforts: [String]
     public var defaultEffort: String?
+    public var supportsFast: Bool?
     public var isDefault: Bool
-    public init(id: String, name: String, efforts: [String], defaultEffort: String? = nil, isDefault: Bool = false) {
+    public init(id: String, name: String, efforts: [String], defaultEffort: String? = nil, isDefault: Bool = false,
+                supportsFast: Bool? = nil) {
+        self.supportsFast = supportsFast
         self.id = id
         self.name = name
         self.efforts = efforts
