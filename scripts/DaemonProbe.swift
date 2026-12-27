@@ -1,0 +1,133 @@
+import ConductorCore
+import Darwin
+import Foundation
+
+/// A temporary app client. Each phase runs in a different process.
+@main @MainActor struct DaemonProbe {
+    static let home = URL(filePath: ProcessInfo.processInfo.environment["HOME"]!).resolvingSymlinksInPath()
+    static let project = ProjectLocation(root: home.appending(path: "project"))
+    static let pidFile = home.appending(path: "services.json")
+
+    static func require(_ condition: Bool, _ failure: String) throws {
+        if !condition { throw ConductorError(failure) }
+    }
+
+    static func wait(_ failure: String, until condition: () async throws -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(15)
+        repeat {
+            if try await condition() { return }
+            try await Task.sleep(for: .milliseconds(100))
+        } while ContinuousClock.now < deadline
+        throw ConductorError(failure)
+    }
+
+    static func checkWriter(held: Bool) throws {
+        let fd = open(project.storage.appending(path: "writer.lock").path, O_RDWR | O_NOFOLLOW)
+        try require(fd >= 0, "Missing project writer lock")
+        defer { close(fd) }
+        let result = flock(fd, LOCK_EX | LOCK_NB)
+        try require(held ? result == -1 && errno == EWOULDBLOCK : result == 0, "Wrong writer lock state")
+    }
+
+    static func services(menu: Bool) async throws -> [Int32] {
+        var pids: [Int32] = []
+        try await wait("Expected app and menu leases did not converge") {
+            let host = try await DaemonRuntime.status(.host)
+            let management = try await DaemonRuntime.status(.management)
+            pids = [host.pid, management.pid]
+            return host.hasApp && management.hasApp && host.hasMenu == menu && management.hasMenu == menu
+        }
+        try require(Set(pids + [getpid()]).count == 3 && pids.allSatisfy { $0 > 1 }, "Expected two separate helpers")
+        return pids
+    }
+
+    static func receive(_ post: BoardPost, in client: ProjectClient) async throws {
+        for await event in client.events {
+            if case .post(let received) = event, received.id == post.id { return }
+        }
+        throw ConductorError("Client event stream ended before the board post arrived")
+    }
+
+    static func host(_ pids: [Int32]) async throws {
+        let first = try await ProjectClient.open(project)
+        let second = try await ProjectClient.open(project)
+        defer { first.detach(); second.detach() }
+        try await first.hostMultiplayer(name: "Smoke", port: 0, loopbackOnly: true)
+        let post = try await first.post("Before detach")
+        try await receive(post, in: first)
+        try await receive(post, in: second)
+        try checkWriter(held: true)
+        let menu = Process()
+        menu.executableURL = ConductorInstallation.executable("ConductorManagement")
+        menu.arguments = ["--menu"]
+        try menu.run()
+        try require(try await services(menu: true) == pids, "Menu replaced running services")
+        try JSONEncoder().encode(pids).write(to: pidFile)
+    }
+
+    static func verify(reconnecting: Bool, pids: [Int32]) async throws {
+        let previous = try JSONDecoder().decode([Int32].self, from: Data(contentsOf: pidFile))
+        let live = try await DaemonRuntime.openProjects()
+        if reconnecting {
+            try require(pids == previous && live == [project.id], "Lost running project on app exit")
+        } else {
+            try require(live.isEmpty, "Cold start unexpectedly opened a project")
+        }
+        let client = try await ProjectClient.open(project)
+        defer { client.detach() }
+        let state = try await client.snapshot()
+        let posts = try await client.posts()
+        try require(posts.map(\.text) == ["Before detach"], "Missing or duplicated board post")
+        if reconnecting {
+            try require(state.multiplayer.mode == .hosting && state.multiplayer.invite != nil,
+                        "Zero-peer multiplayer session ended on detach")
+            try Data().write(to: home.appending(path: "stop-menu"))
+            try require(try await services(menu: false) == pids, "Menu exit restarted a service")
+            try await Task.sleep(for: .seconds(7))
+            try require(try await services(menu: false) == pids, "App lease lost after menu exit")
+            try require(try await client.snapshot().multiplayer.invite == state.multiplayer.invite,
+                        "Hosting changed when the menu closed")
+        } else {
+            try require(state.multiplayer.mode == .solo, "Cold start restored a stale session")
+        }
+        try checkWriter(held: true)
+    }
+
+    static func exercise(_ phase: String) async throws -> [Int32] {
+        try require(home.lastPathComponent.hasPrefix("conductor-smoke.") &&
+                    project.storage.resolvingSymlinksInPath().path.hasPrefix(home.path + "/"),
+                    "Application Support was not isolated")
+        DaemonRuntime.shared.start()
+        defer { DaemonRuntime.shared.stop() }
+        let pids = try await services(menu: phase == "reconnect")
+        if phase == "host" {
+            try await host(pids)
+        } else {
+            try await verify(reconnecting: phase == "reconnect", pids: pids)
+        }
+        return pids
+    }
+
+    static func checkShutdown(_ pids: [Int32]) async throws {
+        try await wait("Services still running after last client left") {
+            pids.allSatisfy { kill($0, 0) == -1 && errno == ESRCH }
+        }
+        try checkWriter(held: false)
+    }
+
+    static func main() async {
+        let phase = CommandLine.arguments[1]
+        DispatchQueue.global().asyncAfter(deadline: .now() + 45) {
+            FileHandle.standardError.write(Data("Timeout during \(phase)\n".utf8))
+            exit(1)
+        }
+        do {
+            let pids = try await exercise(phase)
+            if phase != "host" { try await checkShutdown(pids) }
+            print("Passed \(phase)")
+        } catch {
+            FileHandle.standardError.write(Data("Failed \(phase): \(error.localizedDescription)\n".utf8))
+            exit(1)
+        }
+    }
+}
