@@ -277,7 +277,9 @@ actor CodexProvider: InferenceProvider {
     private static func input(_ message: DispatchMessage, prompt: String) -> JSONValue {
         var input: [JSONValue] = [["type": "text", "text": .string(prompt), "text_elements": []]]
         for file in message.files where ["png", "jpg", "jpeg", "webp", "gif"].contains(file.pathExtension.lowercased()) {
-            input.append(["type": "localImage", "path": .string(file.path)])
+            guard let artifact = ProjectArtifact(selectedFile: file), artifact.kind == .image,
+                  let local = artifact.availableURL else { continue }
+            input.append(["type": "localImage", "path": .string(local.path)])
         }
         return .array(input)
     }

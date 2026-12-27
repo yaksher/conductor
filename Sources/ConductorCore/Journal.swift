@@ -155,6 +155,12 @@ final class ProjectJournal {
         return result.reversed()
     }
 
+    /// The sequence is global across conversations, so one cursor suffices.
+    func projectHistory(before: Int64, limit: Int) throws -> [TranscriptItem] {
+        try entries("SELECT payload, seq FROM entries WHERE seq < ? ORDER BY seq DESC LIMIT ?",
+                    [.int(before), .int(Int64(limit))])
+    }
+
     func search(_ text: String, agentID: String? = nil, limit: Int = 35) throws -> [TranscriptItem] {
         let tokens = text.prefix(400).split { !$0.isLetter && !$0.isNumber }.prefix(12)
         guard !tokens.isEmpty else { return [] }

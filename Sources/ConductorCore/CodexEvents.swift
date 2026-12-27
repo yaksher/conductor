@@ -117,7 +117,18 @@ struct CodexEventDecoder {
         let kind: TranscriptItem.Kind
         let title: String
         var detail: String?
+        var files: [URL] = []
         switch item["type"].string {
+        case "imageGeneration":
+            // Only the local output path belongs in the journal. The result
+            // may contain a large encoded image, and inputs are private.
+            guard !streaming, item["status"] == "completed",
+                  let path = item["savedPath"].string, path.hasPrefix("/"),
+                  !path.hasPrefix("//"), path.utf8.count <= 4096,
+                  path.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+            kind = .update
+            title = "Generated image"
+            files = [URL(fileURLWithPath: path, isDirectory: false)]
         case "agentMessage":
             kind = item["phase"] == "commentary" ? .update : .assistant
             title = item["text"].string ?? ""
@@ -164,6 +175,7 @@ struct CodexEventDecoder {
         var row = TranscriptItem(id: id, agentID: "", turnID: turn, kind: kind, text: title, detail: detail,
                                  timestamp: item["startedAtMs"].int.map { Date(timeIntervalSince1970: Double($0) / 1000) } ?? Date(),
                                  streaming: streaming)
+        row.files = files
         row.failed = item["status"] == "failed" || item["status"] == "declined" || item["success"] == false
         return row
     }

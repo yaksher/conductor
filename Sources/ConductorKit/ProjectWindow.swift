@@ -26,7 +26,7 @@ final class Draft {
         panel.canChooseDirectories = true
         panel.prompt = "Attach"
         if panel.runModal() == .OK {
-            for url in panel.urls where !files.contains(url) { files.append(url) }
+            addAttachments(panel.urls)
         }
         focus()
     }
@@ -90,6 +90,7 @@ final class Conversation {
 final class ProjectWindow {
     let engine: ProjectEngine
     let location: ProjectLocation
+    let artifacts: ProjectArtifacts
     let conversation = Conversation()
     private(set) var snapshot: ProjectSnapshot
     private(set) var branch = ""
@@ -133,6 +134,7 @@ final class ProjectWindow {
     init(engine: ProjectEngine, initial: ProjectSnapshot) {
         self.engine = engine
         self.location = engine.location
+        self.artifacts = ProjectArtifacts(location: engine.location)
         self.snapshot = initial
         drafts[Agent.mainID] = draft
     }
@@ -159,12 +161,16 @@ final class ProjectWindow {
     func start() {
         guard !initialized else { return }
         initialized = true
+        do { try artifacts.restore() }
+        catch { self.error = error.localizedDescription }
+        loadEarlierArtifacts()
         eventTask = Task { [weak self, engine] in
             for await event in engine.events {
                 guard let self, !Task.isCancelled else { return }
                 switch event {
                 case .snapshot(let snapshot): self.snapshot = snapshot
                 case .items(let items):
+                    self.artifacts.receive(items, state: self.state)
                     if let id = self.selectedID { self.conversation.receive(items, for: id) }
                     if self.selectedID != Agent.mainID,
                        let report = items.last(where: { $0.kind == .report }),
@@ -194,6 +200,10 @@ final class ProjectWindow {
     }
 
     func select(_ destination: Destination, target: TranscriptItem? = nil) {
+        select(destination, messageID: target?.id, endingAt: target?.sequence)
+    }
+
+    func select(_ destination: Destination, messageID: String?, endingAt sequence: Int64?) {
         page = destination
         switch destination {
         case .conversation(let id):
@@ -202,10 +212,10 @@ final class ProjectWindow {
             drafts[id] = input
             draft = input
             if let tree = state.agents[id]?.workspaceID { collapsedTrees.remove(tree) }
-            conversation.reset(to: target?.id)
+            conversation.reset(to: messageID)
             run { [engine, conversation] in
                 guard self.selectedID == id else { return }
-                try await conversation.load(id, engine: engine, endingAt: target?.sequence)
+                try await conversation.load(id, engine: engine, endingAt: sequence)
                 await engine.markRead(id)
             }
             input.focus()
@@ -254,7 +264,7 @@ final class ProjectWindow {
             do { try await self.engine.submit(text, to: id, files: files, steer: steer) }
             catch {
                 input.text = text + input.text
-                input.files.append(contentsOf: files)
+                input.addAttachments(files)
                 throw error
             }
         }

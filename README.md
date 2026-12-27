@@ -35,6 +35,8 @@ Every message between agents carries the sender’s identity, role and path. Add
 
 Agents have [direct project tools and a shell interface](docs/tools.md). They are instructed to batch work, run independent jobs in the background and use a script when a batch is a poor fit. `project_batch` supports ordered and parallel calls.
 
+Open the inspector (⌥⌘I) to [browse files shared in chat](docs/artifacts.md), jump to a source message, or pin a local file, folder or app. A pinned build follows the same path across rebuilds.
+
 ### Prompts
 
 In **Project Settings → Prompts**, select a role and create or select a named prompt. Use the role checkboxes to share it. Move it up or down to change its order for the selected role. Edits to shared text apply to all checked roles. Duplicate a prompt to customize a separate copy.
