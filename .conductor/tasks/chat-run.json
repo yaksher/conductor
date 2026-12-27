@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T04:34:46.696Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Explicit user confirmation, full command visible, local project or chosen worktree, cancellable bounded output. Never auto execute.",
+  "id" : "chat-run",
+  "labels" : [
+
+  ],
+  "parentID" : "chat",
+  "status" : "todo",
+  "title" : "Local command review and execution",
+  "updatedAt" : "2026-12-27T04:34:46.697Z"
+}

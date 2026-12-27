@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T04:34:46.696Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Shared Markdown renderer, copyable table/code, spreadsheet paste and Run affordance for shell only.",
+  "id" : "chat-render",
+  "labels" : [
+
+  ],
+  "parentID" : "chat",
+  "status" : "todo",
+  "title" : "Rich tables, code and clipboard",
+  "updatedAt" : "2026-12-27T04:34:46.697Z"
+}

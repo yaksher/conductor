@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T04:34:46.696Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P1. Verify multiplayer, privacy, UI, builds, tests, docs and staged app.",
+  "id" : "chat-verify",
+  "labels" : [
+
+  ],
+  "parentID" : "chat",
+  "status" : "todo",
+  "title" : "Release and cross-client checks",
+  "updatedAt" : "2026-12-27T04:34:46.697Z"
+}

@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T04:34:46.696Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Inline Discord-like formatting for agent and human drafts, preserve raw text editing, undo, selection, code, lists, tables.",
+  "id" : "chat-editor",
+  "labels" : [
+
+  ],
+  "parentID" : "chat",
+  "status" : "todo",
+  "title" : "Live Markdown composer",
+  "updatedAt" : "2026-12-27T04:34:46.697Z"
+}

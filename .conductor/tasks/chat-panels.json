@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T04:34:46.696Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Collapsible above Conductor, selection, split two distinct chats or human and agent, separate drafts and navigation.",
+  "id" : "chat-panels",
+  "labels" : [
+
+  ],
+  "parentID" : "chat",
+  "status" : "todo",
+  "title" : "Channel sidebar and split layout",
+  "updatedAt" : "2026-12-27T04:34:46.697Z"
+}

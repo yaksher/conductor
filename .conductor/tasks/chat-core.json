@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T04:34:46.696Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Durable channels, DMs limited to participants, sender verification, dedup, host-controlled sharing off by default, board publication exactly once.",
+  "id" : "chat-core",
+  "labels" : [
+
+  ],
+  "parentID" : "chat",
+  "status" : "todo",
+  "title" : "Host chat and board sharing",
+  "updatedAt" : "2026-12-27T04:34:46.697Z"
+}

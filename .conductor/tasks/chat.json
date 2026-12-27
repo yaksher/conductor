@@ -1,0 +1,14 @@
+{
+  "createdAt" : "2026-12-27T04:34:46.696Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Ship integrated Mac app, test and verify.",
+  "id" : "chat",
+  "labels" : [
+
+  ],
+  "status" : "inProgress",
+  "title" : "Multiplayer chat and rich composition",
+  "updatedAt" : "2026-12-27T04:34:46.697Z"
+}

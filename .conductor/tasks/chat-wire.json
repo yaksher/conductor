@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T04:34:46.696Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Authenticated live messages/history, channel updates, reconnect, DM isolation and bounded replay.",
+  "id" : "chat-wire",
+  "labels" : [
+
+  ],
+  "parentID" : "chat",
+  "status" : "todo",
+  "title" : "Peer chat delivery",
+  "updatedAt" : "2026-12-27T04:34:46.697Z"
+}
