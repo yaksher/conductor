@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T05:56:26.851Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Keep active descendants visible and explicit filters working. Cover with tests.",
+  "id" : "hide-closed",
+  "labels" : [
+
+  ],
+  "parentID" : "desktop-responsiveness",
+  "status" : "todo",
+  "title" : "P1 Hide cancelled and done tickets by default",
+  "updatedAt" : "2026-12-27T05:56:26.852Z"
+}

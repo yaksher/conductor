@@ -3,7 +3,8 @@
   "dependencies" : [
     "composer-spaces",
     "quit-menu-recovery",
-    "markdown-syntax"
+    "markdown-syntax",
+    "hide-closed"
   ],
   "details" : "Run combined tests and verify signed release bundle in separate staging location without disturbing running app.",
   "id" : "desktop-fix-build",
@@ -13,5 +14,5 @@
   "parentID" : "desktop-responsiveness",
   "status" : "todo",
   "title" : "P0 Verify and package desktop fixes",
-  "updatedAt" : "2026-12-27T05:53:48.894Z"
+  "updatedAt" : "2026-12-27T05:56:26.851Z"
 }
