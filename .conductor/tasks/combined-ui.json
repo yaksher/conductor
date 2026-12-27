@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-9a81d6f6-734",
   "createdAt" : "2026-12-27T01:13:50.747Z",
   "dependencies" : [
     "combined-base",
@@ -13,5 +14,5 @@
   "parentID" : "combined-build",
   "status" : "todo",
   "title" : "Integrate Markdown and prefix display into candidate",
-  "updatedAt" : "2026-12-27T01:13:50.748Z"
+  "updatedAt" : "2026-12-27T01:15:02.373Z"
 }
