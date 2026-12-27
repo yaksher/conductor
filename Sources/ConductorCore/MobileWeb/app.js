@@ -54,7 +54,7 @@ const encoder = new TextEncoder();
 const bytes = text => encoder.encode(text).length;
 const title = text => text === "todo" ? "To do" : text.charAt(0).toUpperCase() + text.slice(1).replace(/([a-z])([A-Z])/g, "$1 $2");
 const dateTime = time => new Date(time * 1000).toLocaleString([], {dateStyle:"short", timeStyle:"short"});
-let deviceID, snapshot, expiresAt, selected, reviewed, pollTimer, expiryTimer, latestPage;
+let deviceID, durationHours, snapshot, expiresAt, selected, reviewed, pollTimer, expiryTimer, latestPage;
 let tab = "Chats", audience = "forYou", entries = [], before, connected = false, busy = false;
 let generation = 0, failures = 0;
 
@@ -169,11 +169,7 @@ async function connect(pairing = false, scannedCode = "") {
     const response = await (pairing ? post("/pair", {name, code}) : post("/session"));
     if (generation !== current) return;
     deviceID = response.deviceID;
-    expiresAt = response.expiresAt;
-    // Clear a disconnected screen at the end of its pairing, even if no
-    // subsequent poll reaches the Mac. The server enforces its own deadline.
-    expiryTimer = setTimeout(() => showPair("Pairing expired. Get a new code on your Mac."),
-      Math.min(12 * 60 * 60 * 1000, expiresAt * 1000 - Date.now()));
+    setExpiry(response);
     $("code").value = "";
     await refresh();
   } catch (error) {
@@ -214,9 +210,43 @@ async function signOut() {
     refresh();
   }
 }
+function setExpiry(response) {
+  clearTimeout(expiryTimer);
+  expiresAt = response.expiresAt;
+  durationHours = response.durationHours;
+  // Clear the screen even when disconnected. The Mac enforces its own deadline.
+  expiryTimer = setTimeout(() => showPair("Pairing expired. Get a new code on your Mac."),
+    expiresAt * 1000 - Date.now());
+}
+async function renewSession() {
+  if (busy || !expiresAt) return;
+  busy = true;
+  const current = ++generation;
+  clearTimeout(pollTimer);
+  dismiss();
+  updateComposer();
+  try {
+    const response = await post("/renew");
+    if (current !== generation || response.deviceID !== deviceID) return;
+    setExpiry(response);
+    notice("Session renewed until " + dateTime(expiresAt) + ".");
+  } catch (error) {
+    if (current !== generation) return;
+    if (error.status === 401 || error.status === 429) return showPair(error.message);
+    notice("Couldn’t confirm renewal. Check your connection and try again before expiry.");
+  } finally {
+    if (current === generation) {
+      busy = false;
+      updateComposer();
+      refresh();
+    }
+  }
+}
 function connectionInfo() {
+  const duration = durationHours === 12 ? "12 hours" : durationHours === 24 ? "1 day" : durationHours / 24 + " days";
   present("Connection", el("strong", "", snapshot.project), el("p", "", location.host),
     el("p", "", "This pairing expires " + dateTime(expiresAt) + "."),
+    button("Renew session for " + duration, renewSession),
     el("h3", "", "Add to Home Screen"),
     el("p", "", "On iPhone, use Share in Safari. On Android, open Chrome’s menu. Choose Add to Home Screen and pair again if prompted."),
     button("Refresh now", () => { dismiss(); refresh(); }),

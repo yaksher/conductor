@@ -115,9 +115,9 @@ public final class MobileServer {
 
     public func issuePairing() throws -> MobilePairing { try issuePairing(for: nil) }
 
-    func issuePairing(for remote: (any MobileAuthority)?) throws -> MobilePairing {
+    func issuePairing(for remote: (any MobileAuthority)?, duration: MobileSessionDuration = .twelveHours) throws -> MobilePairing {
         guard isRunning, let sessions else { throw ConductorError("Start mobile access before pairing a phone.") }
-        return try sessions.issuePairing(for: remote)
+        return try sessions.issuePairing(for: remote, duration: duration)
     }
 
     public func cancelPairing() { sessions?.cancelPairing() }

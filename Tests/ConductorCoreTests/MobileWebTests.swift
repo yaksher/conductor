@@ -15,6 +15,22 @@ final class MobileWebTests: XCTestCase {
         XCTAssertEqual(ok as? Bool, true)
     }
 
+    @MainActor
+    func testRenewFromConnectionSheet() async throws {
+        let (view, waitFor) = try await pairedPhone()
+        try await view.evaluateJavaScript("""
+            document.querySelector('#connection').click();
+            Array.from(document.querySelectorAll('#detail button')).find(b => b.textContent === 'Renew session for 7 days').click();
+            """)
+        try await waitFor("document.querySelector('#notice').textContent.includes('Session renewed')")
+        let valid = try await view.evaluateJavaScript("""
+            calls.filter(c => c.path === '/pair').length === 1 &&
+            calls.filter(c => c.path === '/renew' && c.device === 'paired').length === 1 &&
+            expiresAt > Date.now()/1000 + 604700
+            """)
+        XCTAssertEqual(valid as? Bool, true)
+    }
+
     func testOnlyBundledPhoneResourcesAreExposed() throws {
         for path in ["/", "/app.css", "/app.js", "/manifest.webmanifest",
                      "/icon-180.png", "/icon-192.png", "/icon-512.png"] {
@@ -47,7 +63,7 @@ final class MobileWebTests: XCTestCase {
           calls.push({path, device:options.headers["X-Mobile-Device"], ...req});
           if (path === "/pair") paired = true;
           if (!paired) return new Response("{}", {status:401});
-          const reply = {id:req.id, deviceID:"paired", ok:true, expiresAt:Date.now()/1000 + 3600};
+          const reply = {id:req.id, deviceID:"paired", ok:true, durationHours:168, expiresAt:Date.now()/1000 + (path === "/renew" ? 604800 : 3600)};
           if (req.images && window.rejectImage) {
             reply.ok = false;
             reply.error = "Upload refused";
