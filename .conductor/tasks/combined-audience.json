@@ -7,7 +7,7 @@
     "private-session",
     "ticket-multi"
   ],
-  "details" : "Reconcile mobile, multiplayer, prompt delivery, tools and private artifacts. Run cross-feature tests.",
+  "details" : "Integrate messaging tools and filters, private sessions, ticket multi-select and counts. Default mobile host main history to For You with Full Stream option; respect remote client restrictions. Filter previews, search and artifact index in For You. Reset deliveredContext on new private session, preserve explicit clean starts. Test merged tools, role gates and counts.",
   "id" : "combined-audience",
   "labels" : [
     "P1"
@@ -15,5 +15,5 @@
   "parentID" : "audiences",
   "status" : "todo",
   "title" : "Integrate message audiences, session visibility, ticket filters and counts",
-  "updatedAt" : "2026-12-27T01:32:01.923Z"
+  "updatedAt" : "2026-12-27T01:33:52.284Z"
 }

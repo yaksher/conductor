@@ -7,7 +7,7 @@
     "mobile-mac",
     "artifact-check"
   ],
-  "details" : "Integrate mobile using candidate PendingApproval.lifetimeID and respond(lifetimeID:), gate with mayRun and bind to engine, multiplayer.generation plus mode/participation. Test pairing, reads/controls, revocation, stale approvals and role/session changes including solo to joined. Verify bundled app UI and local connection.",
+  "details" : "Use mobile service integration notes /private/tmp/phone-core-mp.patch after review. Preserve refreshMobileAccess in publish and invalidate upon shutdown and authority changes incl pending pairing, lifetimeID decision and mayRun guard. Test local pairing, reads, controls, revocation, stale approvals, solo to joined and bundled web UI.",
   "id" : "mobile-check",
   "labels" : [
     "P1"
@@ -15,5 +15,5 @@
   "parentID" : "mobile",
   "status" : "todo",
   "title" : "Integrate and test mobile remote control",
-  "updatedAt" : "2026-12-27T01:28:26.456Z"
+  "updatedAt" : "2026-12-27T01:33:52.284Z"
 }
