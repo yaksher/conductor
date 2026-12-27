@@ -1,0 +1,75 @@
+import AppKit
+
+/// Project Markdown runs onto their original UTF-16 ranges. TextKit still owns
+/// the plain source, including delimiters, selection, and undo operations.
+@MainActor
+enum ComposerMarkdown {
+    static let font = NSFont.systemFont(ofSize: 15)
+    static let plain: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.labelColor]
+
+    static func refresh(_ editor: NSTextView) {
+        guard !editor.hasMarkedText(), let storage = editor.textStorage else { return }
+        defer { editor.typingAttributes = plain }
+        guard storage.length > 0 else { return }
+        let full = NSRange(location: 0, length: storage.length)
+        storage.beginEditing()
+        defer { storage.endEditing() }
+        // Keep large pastes and pathological runs of punctuation out of the
+        // synchronous typing path. Clear any styles inherited from prior edits.
+        guard storage.length <= 16_384,
+              let parsed = try? AttributedString(markdown: editor.string,
+                  options: .init(appliesSourcePositionAttributes: true)),
+              parsed.runs.count <= 1_024 else {
+            storage.setAttributes(plain, range: full)
+            return
+        }
+        let source = editor.string
+        // Unconsumed source (list markers, delimiters, link targets, table
+        // separators) stays visible at a lower contrast than the content.
+        storage.setAttributes([.font: NSFont.monospacedSystemFont(ofSize: font.pointSize - 1, weight: .regular),
+                               .foregroundColor: NSColor.secondaryLabelColor], range: full)
+        for run in parsed.runs {
+            guard let position = run.markdownSourcePosition,
+                  let span = Range<String.Index>(position, in: source), !span.isEmpty else { continue }
+            // Direct NSRange(position, in: source) can truncate runs to one character.
+            let range = NSRange(span, in: source)
+            storage.addAttributes(attributes(for: run), range: range)
+        }
+    }
+
+    private static func attributes(for run: AttributedString.Runs.Run) -> [NSAttributedString.Key: Any] {
+        let inline = run.inlinePresentationIntent ?? []
+        var bold = inline.contains(.stronglyEmphasized)
+        var code = inline.contains(.code)
+        var table = false
+        var size = font.pointSize
+        var result = plain
+        for component in run.presentationIntent?.components ?? [] {
+            switch component.kind {
+            case .codeBlock: code = true
+            case .header(let level):
+                size += CGFloat(max(1, 6 - level))
+                bold = true
+            case .blockQuote: result[.foregroundColor] = NSColor.secondaryLabelColor
+            case .table: table = true
+            case .tableHeaderRow: bold = true
+            default: break
+            }
+        }
+        let weight: NSFont.Weight = bold ? .bold : .regular
+        var face = code || table
+            ? NSFont.monospacedSystemFont(ofSize: size - 1, weight: weight)
+            : NSFont.systemFont(ofSize: size, weight: weight)
+        if inline.contains(.emphasized) {
+            face = NSFontManager.shared.convert(face, toHaveTrait: .italicFontMask)
+        }
+        result[.font] = face
+        if code { result[.backgroundColor] = NSColor.labelColor.withAlphaComponent(0.08) }
+        if inline.contains(.strikethrough) { result[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+        if run.link != nil {
+            result[.foregroundColor] = NSColor.linkColor
+            result[.underlineStyle] = NSUnderlineStyle.single.rawValue
+        }
+        return result
+    }
+}
