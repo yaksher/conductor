@@ -4,13 +4,13 @@
   "dependencies" : [
 
   ],
-  "details" : "On paired phone Tickets screen hide Done initially, with a clear accessible Show completed control and correct empty state and search, leave Cancelled visible. No change to canonical data. Add WebKit checks. Only MobileWeb and relevant test files.",
+  "details" : "hide-done-phone ready at /private/tmp/hide-done-phone.patch. Binary-capable diff apply-checked on isolated ed9c70e without .conductor; only MobileWeb/app.css, app.js, index.html and MobileWebTests.swift. Done is hidden by default, Cancelled stays visible and the native Show completed checkbox persists through navigation and search until pairing resets. Distinct empty states for hidden matches, no matches, all completed and no tickets. 3/3 MobileWebTests passed via Swift --jobs 2 with mocked WebKit requests and no live account. No changes to project data, wire DTOs or shared checkout.",
   "id" : "hide-done-phone",
   "labels" : [
     "P1"
   ],
   "parentID" : "main-release",
-  "status" : "inProgress",
+  "status" : "review",
   "title" : "Hide completed tickets by default on phone",
-  "updatedAt" : "2026-12-27T02:47:22.418Z"
+  "updatedAt" : "2026-12-27T02:49:12.012Z"
 }
