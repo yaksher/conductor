@@ -10,7 +10,7 @@
 
   ],
   "parentID" : "daemon-split",
-  "status" : "todo",
+  "status" : "inProgress",
   "title" : "Convert GUI to service clients",
-  "updatedAt" : "2026-12-27T04:06:52.029Z"
+  "updatedAt" : "2026-12-27T04:06:52.622Z"
 }
