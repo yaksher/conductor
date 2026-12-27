@@ -211,7 +211,11 @@ nav [aria-current] { color: var(--accent); }
 textarea { resize: none; padding: 9px 11px; line-height: 1.4; max-height: 25dvh; }
 #send { padding: 10px 16px; white-space: nowrap; flex: none; }
 #hint { margin-top: 4px; }
-#hint:empty { display: none; }
+#hint:empty, #composer.editing #hint.tip { display: none; }
+#composer.editing { padding-bottom: 6px; }
+@supports (field-sizing: content) {
+  #message { field-sizing: content; min-height: 44px; }
+}
 dialog {
   background: var(--surface);
   color: var(--ink);

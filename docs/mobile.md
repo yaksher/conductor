@@ -46,8 +46,8 @@ Choose **Direct TLS**, enter a URL such as `https://control.example.org:8443`, c
 
 ## Pair the phone
 
-1. Scan the QR code or open the displayed HTTPS address in a current phone browser. Verify the host and certificate. The QR contains only the address. The phone needs JavaScript and cookies.
-2. On the Mac click **Pair a Phone**. Keep the code private. On the phone enter a recognizable device name and the code, then tap **Pair phone**. Case, spaces and dashes don't matter. Each code works once for up to five minutes. Ten incorrect attempts invalidate the code. Switching away from Conductor, dismissing the sheet or choosing **Cancel Code** invalidates it.
+1. Scan the QR code or open the displayed HTTPS address in a current phone browser. Verify the host and certificate. By default the QR contains only the address. The phone needs JavaScript and cookies.
+2. On the Mac click **Pair a Phone**. Keep the code private. Choose **Copy Code** to paste it on the phone, or enable **Include code in QR for automatic pairing** and scan the updated QR. An unpaired phone submits the code automatically as “My phone”. The page removes the query from the address bar, but scanners and proxies may retain the URL. Use the address-only QR if you cannot trust those logs. For manual pairing, on the phone enter a recognizable device name and the code, then tap **Pair phone**. Case, spaces and dashes don't matter. Each code works once for up to five minutes. Ten incorrect attempts invalidate the code. Switching away from Conductor, dismissing the sheet or choosing **Cancel Code** invalidates it.
 3. Check the project name on the phone and the newly paired device on the Mac. **Done** keeps access on. The phone icon in that project's title bar shows the number of paired sessions, including idle phones. Click it to check last activity, expiry or revoke a device. Device names are supplied by the phone.
 4. Optionally use **Add to Home Screen** in Safari's Share menu or Chrome's menu. Pair again if the installed web app opens with a separate cookie store.
 

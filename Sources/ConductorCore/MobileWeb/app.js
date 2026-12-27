@@ -1,5 +1,12 @@
 "use strict";
 
+function takePairingCode() {
+  if (!location.search) return "";
+  const match = /^\?code=([0-9A-HJKMNP-TV-Z]{26})$/.exec(location.search);
+  history.replaceState(null, "", "/");
+  return match ? match[1] : "";
+}
+
 // All server strings, including command lines and agent reports, are text.
 const $ = id => document.getElementById(id);
 function el(tag, className, ...children) {
@@ -146,7 +153,7 @@ function pairError(text) {
   $("pair-error").textContent = text;
   $("pair-error").hidden = !text;
 }
-async function connect(pairing = false) {
+async function connect(pairing = false, scannedCode = "") {
   const current = ++generation;
   const code = $("code").value.replace(/[\s-]/g, "").toUpperCase();
   const name = $("name").value.trim();
@@ -172,7 +179,14 @@ async function connect(pairing = false) {
   } catch (error) {
     if (generation !== current) return;
     $("pair-button").disabled = false;
-    if (error.status === 401 && !pairing) return showPair();
+    if (error.status === 401 && !pairing) {
+      showPair();
+      if (scannedCode) {
+        $("code").value = scannedCode;
+        return connect(true);
+      }
+      return;
+    }
     if (error.status === 429) return showPair(error.message);
     const reason = error instanceof Rejected ? error.message : "Can’t reach your Mac. Check that it’s awake and Mobile Control is on.";
     if (pairing) {
@@ -677,6 +691,7 @@ function updateComposer() {
   $("controls").disabled = busy || !!preparing || !connected;
   input.placeholder = allowed ? "Message " + agent.name : "Read-only chat";
   input.readOnly = !allowed;
+  $("hint").classList.toggle("tip", allowed && !preparing && !tooLong);
   $("hint").textContent = preparing ? "Preparing images…" : tooLong ? "Shorten your message to 8,192 bytes or less."
     : !allowed ? can("resume") ? "Use chat controls to resume this agent." : "Chat unavailable. Check the project on your Mac."
     : steering ? "Steer the current turn or queue a follow-up in chat controls."
@@ -770,6 +785,8 @@ $("message").onpaste = event => {
   if (files.includes(null)) return notice("Couldn’t read this image. Use Attach images instead.");
   addImages(files);
 };
+$("message").onfocus = () => $("composer").classList.add("editing");
+$("message").onblur = () => $("composer").classList.remove("editing");
 $("message").oninput = () => {
   drafts.set(selected, $("message").value);
   updateComposer();
@@ -790,5 +807,5 @@ document.addEventListener("visibilitychange", () => {
 });
 window.addEventListener("pagehide", reset);
 window.addEventListener("pageshow", event => { if (event.persisted) connect(); });
-if (window.isSecureContext && crypto.randomUUID) connect();
+if (window.isSecureContext && crypto.randomUUID) connect(false, takePairingCode());
 else $("connecting").textContent = "Open the HTTPS address shown on your Mac in a current version of Safari or Chrome.";

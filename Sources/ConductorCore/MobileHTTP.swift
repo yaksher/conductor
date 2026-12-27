@@ -68,7 +68,12 @@ struct MobileHTTPRequest {
                 guard boundary.upperBound <= Self.headerLimit else { throw MobileHTTPError.tooLarge }
                 let raw = String(decoding: bytes[..<boundary.lowerBound], as: UTF8.self)
                 let lines = raw.components(separatedBy: "\r\n")
-                let request = lines[0].components(separatedBy: " ")
+                var request = lines[0].components(separatedBy: " ")
+                // Only the landing page accepts a QR query. GET never redeems a code.
+                if request.count == 3, request[0] == "GET",
+                   request[1].wholeMatch(of: #/\/\?code=[0-9A-HJKMNP-TV-Z]{26}/#) != nil {
+                    request[1] = "/"
+                }
                 guard lines.count <= 65, request.count == 3,
                       ["GET", "POST"].contains(request[0]), request[2] == "HTTP/1.1",
                       request[1].hasPrefix("/"), request[1].utf8.count <= 128,

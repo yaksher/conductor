@@ -12,6 +12,14 @@ struct MobileControlSheet: View {
     @State private var direct = false
     @State private var approvals = false
 
+    @State private var includeCode = false
+    @State private var copied = false
+
+    private var qrAddress: String {
+        guard includeCode, let pairing = mobile.pairing else { return mobile.origin }
+        return mobile.origin + "/?code=" + pairing.code.replacingOccurrences(of: "-", with: "")
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
@@ -63,6 +71,10 @@ struct MobileControlSheet: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)) { _ in
             mobile.cancelPairing()
         }
+        .onChange(of: mobile.pairing?.code) {
+            includeCode = false
+            copied = false
+        }
         .onDisappear { mobile.cancelPairing() }
     }
 
@@ -98,7 +110,7 @@ struct MobileControlSheet: View {
 
     @ViewBuilder private var sessions: some View {
         HStack(spacing: 16) {
-            MobileAddressQR(origin: mobile.origin)
+            MobileAddressQR(origin: qrAddress).id(qrAddress).privacySensitive()
             VStack(alignment: .leading, spacing: 5) {
                 Text("Open on your phone").fontWeight(.semibold)
                 Text(verbatim: mobile.origin).textSelection(.enabled).foregroundStyle(Color.brand)
@@ -113,7 +125,21 @@ struct MobileControlSheet: View {
         }.font(.callout)
         VStack(alignment: .leading, spacing: 8) {
             if let pairing = mobile.pairing {
-                Text(verbatim: pairing.code).monospaced().font(.title3.weight(.semibold)).privacySensitive()
+                HStack {
+                    Text(verbatim: pairing.code).monospaced().font(.title3.weight(.semibold))
+                        .privacySensitive().textSelection(.enabled)
+                    Spacer()
+                    Button(copied ? "Copied" : "Copy Code") {
+                        let board = NSPasteboard.general
+                        board.clearContents()
+                        copied = board.setString(pairing.code, forType: .string)
+                    }
+                }
+                Toggle("Include code in QR for automatic pairing", isOn: $includeCode)
+                if includeCode {
+                    Text("Anyone who scans can pair. The URL may appear in proxy logs or scanner history.")
+                        .foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true)
+                }
                 HStack {
                     Text("Single use · Expires in \(pairing.expiresAt, style: .timer)").monospacedDigit()
                     Spacer()
@@ -152,7 +178,6 @@ struct MobileControlSheet: View {
     }
 }
 
-/// The QR contains only the origin. The one-time code never enters a URL or browser history.
 private struct MobileAddressQR: View {
     let origin: String
     @State private var image: CGImage?

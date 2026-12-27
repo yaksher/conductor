@@ -27,7 +27,21 @@ final class MobileServerTests: XCTestCase {
 
     private func parse(_ string: String) throws -> MobileHTTPRequest {
         var reader = MobileHTTPRequest.Reader()
-        return try XCTUnwrap(reader.append(Data(string.utf8)))
+        let request = try reader.append(Data(string.utf8))
+        return try XCTUnwrap(request)
+    }
+
+    func testOnlyPairingLandingPageAllowsQuery() throws {
+        let code = "0123456789ABCDEFGHJKMNPQRS"
+        func get(_ path: String) throws -> MobileHTTPRequest {
+            try parse("GET \(path) HTTP/1.1\r\nHost: mac.example\r\n\r\n")
+        }
+        XCTAssertEqual(try get("/?code=" + code).path, "/")
+        for bad in ["/?code=", "/?code=" + code + "0", "/?code=" + code + "&x=1",
+                    "/app.js?code=" + code, "/?other=" + code, "/?code=" + String(repeating: "I", count: 26)] {
+            XCTAssertThrowsError(try get(bad))
+        }
+        XCTAssertThrowsError(try parse(raw("/?code=" + code)))
     }
 
     func testBoundedSingleRequestFraming() throws {

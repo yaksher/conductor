@@ -4,6 +4,17 @@ import XCTest
 @testable import ConductorCore
 
 final class MobileWebTests: XCTestCase {
+    @MainActor
+    func testAutomaticQRPairing() async throws {
+        let (view, _) = try await pairedPhone(scan: true)
+        let ok = try await view.evaluateJavaScript("""
+            !location.search && calls[0].path === '/session' &&
+            calls.filter(c => c.path === '/pair').length === 1 &&
+            calls[1].code === '0123456789ABCDEFGHJKMNPQRS' && !document.querySelector('#code').value
+            """)
+        XCTAssertEqual(ok as? Bool, true)
+    }
+
     func testOnlyBundledPhoneResourcesAreExposed() throws {
         for path in ["/", "/app.css", "/app.js", "/manifest.webmanifest",
                      "/icon-180.png", "/icon-192.png", "/icon-512.png"] {
@@ -15,7 +26,7 @@ final class MobileWebTests: XCTestCase {
     }
 
     @MainActor
-    private func pairedPhone() async throws -> (WKWebView, (String) async throws -> Void) {
+    private func pairedPhone(scan: Bool = false) async throws -> (WKWebView, (String) async throws -> Void) {
         _ = NSApplication.shared
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
@@ -60,7 +71,8 @@ final class MobileWebTests: XCTestCase {
         config.userContentController.addUserScript(WKUserScript(source: fixture, injectionTime: .atDocumentStart,
                                                                  forMainFrameOnly: true))
         let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), configuration: config)
-        view.loadHTMLString(html, baseURL: URL(string: "https://localhost/"))
+        let query = scan ? "?code=0123456789ABCDEFGHJKMNPQRS" : ""
+        view.loadHTMLString(html, baseURL: URL(string: "https://localhost/" + query))
         func waitFor(_ expression: String) async throws {
             for _ in 0..<100 {
                 if try await view.evaluateJavaScript("Boolean(\(expression))") as? Bool == true { return }
@@ -68,8 +80,10 @@ final class MobileWebTests: XCTestCase {
             }
             throw ConductorError("Timed out waiting for \(expression)")
         }
-        try await waitFor("document.querySelector('#pair')?.hidden === false")
-        try await view.evaluateJavaScript("document.querySelector('#code').value='0123456789ABCDEFGHJKMNPQRS'; document.querySelector('#pair-button').click()")
+        if !scan {
+            try await waitFor("document.querySelector('#pair')?.hidden === false")
+            try await view.evaluateJavaScript("document.querySelector('#code').value='0123456789ABCDEFGHJKMNPQRS'; document.querySelector('#pair-button').click()")
+        }
         try await waitFor("document.querySelector('.row')")
         return (view, waitFor)
     }
@@ -136,12 +150,22 @@ final class MobileWebTests: XCTestCase {
         try await waitFor("document.documentElement.scrollWidth <= 360 && document.querySelector('#screen').scrollWidth <= 360")
         try await view.evaluateJavaScript("""
             const input = document.querySelector('#message');
+            // Offscreen WKWebView does not deliver keyboard focus events.
+            input.dispatchEvent(new FocusEvent('focus'));
+            const hint = document.querySelector('#hint');
+            window.compactComposer = !hint.offsetHeight && getComputedStyle(input.closest('form')).paddingBottom === '6px';
+            input.value = 'é'.repeat(4200);
+            input.dispatchEvent(new Event('input'));
+            window.warningVisible = hint.offsetHeight > 0 && hint.textContent.includes('Shorten');
+            input.dispatchEvent(new FocusEvent('blur'));
             window.rejectReply = true;
             input.value = 'Keep going';
             input.dispatchEvent(new Event('input'));
             document.querySelector('#send').click();
             """)
         try await waitFor("document.querySelector('#notice').textContent.includes('Reply refused') && !document.querySelector('#send').disabled")
+        let compact = try await view.evaluateJavaScript("window.compactComposer && window.warningVisible")
+        XCTAssertEqual(compact as? Bool, true)
         try await waitFor("input.value === 'Keep going' && !document.querySelector('#reply-draft').hidden")
         try await view.evaluateJavaScript("window.rejectReply = false; document.querySelector('#send').click()")
         try await waitFor("calls.filter(r => r.action === 'steer' && r.revision === 'first' && r.replyingTo === 'answer' && r.text === 'Keep going').length === 2 && !input.value && document.querySelector('#reply-draft').hidden")
