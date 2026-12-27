@@ -5,7 +5,7 @@
     "chat-editor-v2",
     "chat-render"
   ],
-  "details" : "P0. Channel creation, DMs, messages, sharing controls, composer, loading, error and unread handling.",
+  "details" : "P0. Channel creation, DMs, messages, sharing controls, composer, loading, error and unread handling. Reload on scope, revision, peer changes and resync. Use first.sequence > 1 for older history because escaped messages can shorten pages. Reuse Color.messageSurface for own messages.",
   "id" : "chat-thread",
   "labels" : [
 
@@ -13,5 +13,5 @@
   "parentID" : "chat",
   "status" : "todo",
   "title" : "Human conversation interface",
-  "updatedAt" : "2026-12-27T04:57:05.117Z"
+  "updatedAt" : "2026-12-27T05:06:46.064Z"
 }
