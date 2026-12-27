@@ -88,7 +88,7 @@ private struct HumanConversationView: View {
     private var transcript: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(spacing: 16) {
+                VStack(spacing: 16) {
                     if session.hasEarlier {
                         Button(session.paging ? "Loading…" : "Load Earlier Messages") {
                             let anchor = session.messages.first?.sequence
@@ -98,15 +98,27 @@ private struct HumanConversationView: View {
                             }
                         }.disabled(session.paging || session.loading)
                     }
-                    ForEach(session.messages, id: \.sequence) { message in
+                    // Size the newest rows and bottom anchor together. A lazy stack can
+                    // otherwise leave the last row unrealized as Markdown tables grow.
+                    let recent = 8
+                    if session.messages.count > recent {
+                        LazyVStack(spacing: 16) {
+                            ForEach(session.messages.dropLast(recent), id: \.sequence) { message in
+                                row(message)
+                            }
+                        }
+                    }
+                    ForEach(session.messages.suffix(recent), id: \.sequence) { message in
                         row(message)
                     }
                     Color.clear.frame(height: 1).id("end")
-                        .onAppear {
-                            following = true
-                            if let last = session.messages.last { session.markRead(last.sequence) }
+                        .onGeometryChange(for: Bool.self) { proxy in
+                            guard let viewport = proxy.bounds(of: .scrollView) else { return false }
+                            return viewport.intersects(CGRect(origin: .zero, size: proxy.size))
+                        } action: { visible in
+                            following = visible
+                            if visible, let last = session.messages.last { session.markRead(last.sequence) }
                         }
-                        .onDisappear { following = false }
                 }.padding(.horizontal, 18).padding(.top, 14)
             }
             .defaultScrollAnchor(.bottom)
