@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-b22d17ee-576",
   "createdAt" : "2026-12-27T01:17:36.005Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "prompt-context",
   "status" : "todo",
   "title" : "Implement change-only context delivery and query tool",
-  "updatedAt" : "2026-12-27T01:17:36.006Z"
+  "updatedAt" : "2026-12-27T01:17:36.435Z"
 }
