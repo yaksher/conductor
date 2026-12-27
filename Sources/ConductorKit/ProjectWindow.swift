@@ -114,7 +114,10 @@ final class ProjectWindow {
         settingsDraft = nil
         presentedSheet = nil
     }
-    var inspectorVisible = false
+    let sideChats = SideChatSessions()
+    var inspectorVisible = false {
+        didSet { if inspectorVisible { sideChats.visible = false } }
+    }
     var board = [BoardPost]()
     var boardHasEarlier = false
     var boardQuery = ""
@@ -154,7 +157,9 @@ final class ProjectWindow {
     var children: [Agent] { state.orderedAgents.filter { $0.parentID == agent.id } }
     var myTickets: [Ticket] { tickets.filter { $0.assignee == lastConversation } }
     var connected: Bool { snapshot.connection == .ready }
-    var unsentDraftCount: Int { drafts.values.lazy.filter(\.canSend).count }
+    var unsentDraftCount: Int {
+        drafts.values.lazy.filter(\.canSend).count + sideChats.drafts.values.lazy.filter(\.canSend).count
+    }
 
     func start() {
         guard !initialized else { return }
@@ -163,7 +168,9 @@ final class ProjectWindow {
             for await event in engine.events {
                 guard let self, !Task.isCancelled else { return }
                 switch event {
-                case .snapshot(let snapshot): self.snapshot = snapshot
+                case .snapshot(let snapshot):
+                    self.sideChats.reconcile(self.snapshot.sideChats, with: snapshot.sideChats)
+                    self.snapshot = snapshot
                 case .items(let items):
                     if let id = self.selectedID { self.conversation.receive(items, for: id) }
                     if self.selectedID != Agent.mainID,

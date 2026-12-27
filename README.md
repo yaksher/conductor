@@ -35,6 +35,14 @@ Every message between agents carries the sender’s identity, role and path. Add
 
 Agents have [direct project tools and a shell interface](docs/tools.md). They are instructed to batch work, run independent jobs in the background and use a script when a batch is a poor fit. `project_batch` supports ordered and parallel calls.
 
+### Side chats
+
+Choose **Project → New Side Chat** (⌥⌘J) for a blank conversation. To ask about a specific message, click the two bubbles beside its Copy button or right-click and choose **Start Side Chat from Message**. Expand **Message context** to review the text before sending. Conductor includes up to 32 KiB of the selected text and marks any truncation. Attachments, tool details and neighboring messages stay out.
+
+Each question sends the displayed context and that side chat’s messages to Codex using your ChatGPT account. Keep secrets out of both. The side chat has no project tools, cannot run commands and never posts to the board or steers another thread. On a command approval, **Ask subagent** immediately sends the command and any supplied reason and working directory for an explanation. You still decide on the approval card. Resolving the request discards its linked chat.
+
+Use **+** for another chat and the chat title to switch. **Stop** interrupts just that reply. **Retry** repeats a stopped or failed request, including when all subagents were busy. **×** hides the panel, and the title-bar bubbles reopen it. Conductor keeps chats and drafts in memory for this project session, even when you switch threads or projects. Use the trash button to discard one chat. Quitting discards them all.
+
 ### Prompts
 
 In **Project Settings → Prompts**, select a role and create or select a named prompt. Use the role checkboxes to share it. Move it up or down to change its order for the selected role. Edits to shared text apply to all checked roles. Duplicate a prompt to customize a separate copy.

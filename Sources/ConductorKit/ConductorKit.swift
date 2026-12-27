@@ -50,7 +50,9 @@ private final class AppLifecycle: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let studio, !studio.projects.isEmpty else { return .terminateNow }
         let projects = studio.projects.values
-        if let summary = quitWarning(active: projects.reduce(0) { $0 + $1.state.activeCount },
+        if let summary = quitWarning(active: projects.reduce(0) {
+                                         $0 + $1.state.activeCount + $1.snapshot.sideChats.filter(\.isRunning).count
+                                     },
                                      drafts: projects.reduce(0) { $0 + $1.unsentDraftCount },
                                      settings: projects.contains { $0.settingsDraft?.isProtected == true }) {
             let warning = NSAlert()
@@ -89,6 +91,14 @@ final class Studio {
     var setup: ProjectSetup?
     var error: String?
     var sidebarVisible = true
+    var sidebarFitsWithChat = true
+    var showingSidebar: Bool { sidebarVisible && (sidebarFitsWithChat || current?.activeSideChat == nil) }
+
+    func toggleSidebar() {
+        sidebarVisible = !showingSidebar
+        if sidebarVisible && !sidebarFitsWithChat { current?.sideChats.visible = false }
+    }
+
     var current: ProjectWindow? { selected.flatMap { projects[$0] } }
     private var restored = false
 
