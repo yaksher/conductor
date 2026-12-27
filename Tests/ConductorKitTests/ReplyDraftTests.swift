@@ -100,7 +100,9 @@ final class ReplyDraftTests: XCTestCase {
         XCTAssertFalse(project.conversation.rows.contains { $0.id == original.id })
         let reply = try XCTUnwrap(project.conversation.rows.last?.reply)
         project.showOriginal(reply)
-        try await waitFor { project.conversation.rows.last?.id == original.id }
+        try await waitFor { project.conversation.rows.first?.id == original.id }
+        XCTAssertTrue(project.conversation.hasLater)
+        XCTAssertEqual(project.conversation.rows.last?.text, "Later 59")
         XCTAssertEqual(project.conversation.historyTarget, original.id)
         project.reply(to: original)
         project.draft.text = "From history"

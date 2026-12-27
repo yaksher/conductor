@@ -38,7 +38,9 @@ public struct TranscriptMarkdown: View {
             }
         }
         .frame(maxWidth: compact ? nil : .infinity, alignment: .leading)
-        .onChange(of: input, initial: true) { _, input in presentation.update(input) }
+        .onAppear { presentation.update(input) }
+        .onChange(of: input) { _, input in presentation.update(input) }
+        .onDisappear { presentation.cancel() }
     }
 
     @ViewBuilder private func block(_ item: MarkdownDocument.Block) -> some View {
@@ -111,18 +113,26 @@ private struct MarkdownInput: Equatable {
 @MainActor private final class MarkdownPresentation: ObservableObject {
     @Published private(set) var blocks: ArraySlice<MarkdownDocument.Block>?
     private var pending: MarkdownInput?
-    private var running = false
+    private var task: Task<Void, Never>?
+
+    // Scrolling a row out of the mounted strip also releases its queued
+    // streaming snapshot and stops materializing offscreen text views.
+    func cancel() {
+        task?.cancel()
+        task = nil
+        pending = nil
+    }
 
     func update(_ input: MarkdownInput) {
         pending = input
-        guard !running else { return }
-        running = true
-        Task {
-            while let request = pending {
+        guard task == nil else { return }
+        task = Task {
+            while !Task.isCancelled, let request = pending {
                 pending = nil
                 let result = await MarkdownRenderer.shared.render(
                     request.source, dark: request.dark, streaming: request.streaming
                 )
+                guard !Task.isCancelled else { return }
                 if pending == nil || request.streaming {
                     // Materialize very long histories over several frames. A
                     // nested LazyVStack cannot report the full message height.
@@ -133,11 +143,11 @@ private struct MarkdownInput: Equatable {
                         blocks = result.blocks.prefix(count)
                         if count == result.blocks.count { break }
                         try? await Task.sleep(for: .milliseconds(12))
-                    } while pending == nil
+                    } while !Task.isCancelled && pending == nil
                 }
                 if request.streaming { try? await Task.sleep(for: .milliseconds(32)) }
             }
-            running = false
+            if !Task.isCancelled { task = nil }
         }
     }
 }

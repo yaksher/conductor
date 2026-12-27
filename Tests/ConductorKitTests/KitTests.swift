@@ -214,7 +214,7 @@ final class KitTests: XCTestCase {
         try await conversation.load("main", client: project.client)
         XCTAssertTrue(conversation.hasEarlier)
         XCTAssertEqual(conversation.rows.map(\.text), (2...61).map { "Visible \($0)" })
-        try await conversation.load("main", client: project.client, more: true)
+        try await conversation.load("main", client: project.client, direction: .earlier)
         XCTAssertFalse(conversation.hasEarlier)
         XCTAssertEqual(conversation.rows.map(\.text), (1...61).map { "Visible \($0)" })
         let results = try await project.searchMessages("Visible")
@@ -226,7 +226,8 @@ final class KitTests: XCTestCase {
         try await waitForPage(project)
         let history = await engine.snapshot()
         XCTAssertTrue(history.state.conductor.hasUnread)
-        XCTAssertEqual(project.conversation.rows.last?.id, results.last?.id)
+        XCTAssertTrue(project.conversation.rows.contains { $0.id == results.last?.id })
+        XCTAssertEqual(project.conversation.rows.last?.text, "Visible 61")
         project.draft.text = "Keep this draft"
         project.setStreamMode(.fullStream)
         XCTAssertEqual(project.conversation.historyTarget, results.last?.id)
