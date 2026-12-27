@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-9a81d6f6-734",
   "createdAt" : "2026-12-27T01:26:36.339Z",
   "dependencies" : [
     "mobile-core",
@@ -15,5 +16,5 @@
   "parentID" : "mobile",
   "status" : "todo",
   "title" : "Integrate and test mobile remote control",
-  "updatedAt" : "2026-12-27T01:33:52.284Z"
+  "updatedAt" : "2026-12-27T01:37:45.970Z"
 }
