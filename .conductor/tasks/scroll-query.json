@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-188eb730-08a",
   "createdAt" : "2026-12-27T04:59:05.695Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "scroll",
   "status" : "todo",
   "title" : "Bidirectional paged transcript API",
-  "updatedAt" : "2026-12-27T04:59:05.696Z"
+  "updatedAt" : "2026-12-27T04:59:05.821Z"
 }
