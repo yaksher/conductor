@@ -78,8 +78,9 @@ struct MessageRow: View {
                             .foregroundStyle(Color.mutedInk).lineLimit(1).truncationMode(.middle)
                     }
                     if !row.text.isEmpty {
-                        Text(verbatim: row.text).font(.system(size: 14)).lineSpacing(3)
-                            .multilineTextAlignment(.leading).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        TranscriptMarkdown(text: row.text, compact: true) { path in
+                            project.follow(path, in: project.directory)
+                        }
                     }
                 }
                 .padding(.horizontal, 15).padding(.vertical, 11)

@@ -260,7 +260,20 @@ private struct RequestPanel: View {
             case .once:
                 Button(option.title) { submit(option.response) }.buttonStyle(.borderedProminent)
             case .session, .rule:
-                Button(option.title + "…") { confirmation = option }
+                if let prefix = option.commandPrefix {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ReviewCode(prefix)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button(option.title + "…") { confirmation = option }
+                            .accessibilityValue(Text(verbatim: reviewText(prefix)))
+                    }
+                    .padding(8)
+                    .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.quaternary) }
+                    .accessibilityElement(children: .contain)
+                    .layoutValue(key: DecisionFullRow.self, value: true)
+                } else {
+                    Button(option.title + "…") { confirmation = option }
+                }
             case .decline, .cancel:
                 Button(option.title) { submit(option.response) }
             }
@@ -275,6 +288,10 @@ private struct RequestPanel: View {
     }
 }
 
+private struct DecisionFullRow: LayoutValueKey {
+    static let defaultValue = false
+}
+
 /// Keep the server's decision order when action labels wrap on narrow windows.
 private struct DecisionFlow: Layout {
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -282,28 +299,36 @@ private struct DecisionFlow: Layout {
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let frames = positions(bounds.width, subviews).origins
-        for (view, point) in zip(subviews, frames) {
-            view.place(at: CGPoint(x: bounds.minX + point.x, y: bounds.minY + point.y), proposal: .unspecified)
+        let placements = positions(bounds.width, subviews).placements
+        for (view, placement) in zip(subviews, placements) {
+            let point = placement.origin
+            view.place(at: CGPoint(x: bounds.minX + point.x, y: bounds.minY + point.y),
+                       anchor: .topLeading, proposal: placement.proposal)
         }
     }
 
-    private func positions(_ width: CGFloat, _ subviews: Subviews) -> (size: CGSize, origins: [CGPoint]) {
+    private typealias Placement = (origin: CGPoint, proposal: ProposedViewSize)
+
+    private func positions(_ width: CGFloat, _ subviews: Subviews) -> (size: CGSize, placements: [Placement]) {
         var x: CGFloat = 0, y: CGFloat = 0, row: CGFloat = 0, usedWidth: CGFloat = 0
-        var origins: [CGPoint] = []
+        var placements: [Placement] = []
+        var previousFilledRow = false
         for view in subviews {
-            let size = view.sizeThatFits(.unspecified)
-            if x > 0, x + size.width > width {
+            let fillsRow = view[DecisionFullRow.self]
+            let proposal = fillsRow && width.isFinite ? ProposedViewSize(width: width, height: nil) : .unspecified
+            let size = view.sizeThatFits(proposal)
+            if x > 0, previousFilledRow || fillsRow || x + size.width > width {
                 y += row + 7
                 row = 0
                 x = 0
             }
-            origins.append(CGPoint(x: x, y: y))
+            placements.append((CGPoint(x: x, y: y), proposal))
             row = max(row, size.height)
             usedWidth = max(usedWidth, x + size.width)
             x += size.width + 8
+            previousFilledRow = fillsRow
         }
-        return (CGSize(width: usedWidth, height: y + row), origins)
+        return (CGSize(width: usedWidth, height: y + row), placements)
     }
 }
 

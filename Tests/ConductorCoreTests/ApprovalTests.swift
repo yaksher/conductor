@@ -85,6 +85,30 @@ final class ApprovalTests: XCTestCase {
         let fallback = request(.command, ["command": "git status", "proposedExecpolicyAmendment": prefix])
         XCTAssertEqual(fallback.options.map(\.effect), [.once, .rule, .decline, .cancel])
         XCTAssertEqual(fallback.options[1].response, ["decision": rule])
+        XCTAssertEqual(fallback.options[1].commandPrefix, "git -C '/a b' 'it'\\''s' ''")
+    }
+
+    func testEachCommandPrefixStaysWithItsOwnDecision() {
+        let first: JSONValue = ["acceptWithExecpolicyAmendment": [
+            "execpolicy_amendment": ["tool", "two words", ""]
+        ]]
+        let second: JSONValue = ["acceptWithExecpolicyAmendment": [
+            "execpolicy_amendment": ["tool", "it's", "line\nbreak"]
+        ]]
+        let host: JSONValue = ["applyNetworkPolicyAmendment": [
+            "network_policy_amendment": ["host": "example.org", "action": "allow"]
+        ]]
+        let offered = request(.command, [
+            "command": "tool --complete-command",
+            "availableDecisions": ["accept", first, host, "acceptForSession", second, "decline"]
+        ])
+        XCTAssertEqual(offered.options.map(\.commandPrefix), [
+            nil, "tool 'two words' ''", nil, nil, "tool 'it'\\''s' 'line\nbreak'", nil
+        ])
+        XCTAssertEqual(offered.options.map(\.response), [
+            ["decision": "accept"], ["decision": first], ["decision": host],
+            ["decision": "acceptForSession"], ["decision": second], ["decision": "decline"]
+        ])
     }
 
     func testNetworkPromptAllowsOnlyKnownHostRuleActions() {

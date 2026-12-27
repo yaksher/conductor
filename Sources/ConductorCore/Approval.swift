@@ -130,6 +130,11 @@ public struct Approval: Identifiable, Hashable, Sendable {
         public let detail: String?
         public var id: JSONValue { response }
 
+        /// The quoted scope of an execution policy amendment, when offered.
+        public var commandPrefix: String? {
+            response["decision"]["acceptWithExecpolicyAmendment"] == .null ? nil : detail
+        }
+
         fileprivate init(_ title: String, _ effect: Effect, _ response: JSONValue, detail: String? = nil) {
             self.title = title
             self.effect = effect

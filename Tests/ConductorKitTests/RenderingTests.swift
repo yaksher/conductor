@@ -1,5 +1,7 @@
 import XCTest
 import AppKit
+import SwiftUI
+@testable import ConductorCore
 @testable import ConductorKit
 
 final class RenderingTests: XCTestCase {
@@ -155,6 +157,87 @@ final class RenderingTests: XCTestCase {
             view.clicked(onLink: try XCTUnwrap(URL(string: "demo/test%20page.html#top")), at: 0)
             XCTAssertEqual(clicked, "demo/test page.html")
         }
+    }
+
+    @MainActor
+    func testUserRowRendersCompactMarkdownAndWrapsWithinItsBubble() async throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let git = try GitCommand(root: root)
+        try git.run(["init", "-q"])
+        try git.run(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                     "commit", "-q", "--allow-empty", "-m", "Fixture"])
+        let engine = try await ProjectEngine.open(ProjectLocation(root: root, storage: root.appendingPathComponent("state")))
+        let workspace = root.appendingPathComponent("checkout", isDirectory: true)
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: false)
+        let demo = workspace.appendingPathComponent("demo page.html")
+        try Data().write(to: demo)
+        var state = await engine.snapshot().state
+        let tree = Workspace(id: "wt", name: "Checkout",
+                             git: GitWorkspace(path: workspace, branch: "test", base: "fixture", clonedFiles: 0))
+        let worker = Agent(id: "worker", name: "Worker", path: "/main/wt/worker", role: .worker, workspaceID: tree.id)
+        state.agents[worker.id] = worker
+        state.workspaces.append(tree)
+        let project = ProjectWindow(engine: engine, initial: ProjectSnapshot(state: state, tickets: []))
+        project.lastConversation = worker.id
+
+        var row = TranscriptItem(agentID: worker.id, kind: .user, text: "**Try** [demo](demo%20page.html#top)")
+        let width: CGFloat = 420
+        let host = NSHostingView(rootView: MessageRow(project: project, row: row).frame(width: width))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 400),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+
+        func renderedText(in view: NSView, matching expected: String) -> TranscriptTextView? {
+            if let text = view as? TranscriptTextView, text.string == expected { return text }
+            return view.subviews.lazy.compactMap { renderedText(in: $0, matching: expected) }.first
+        }
+        func waitForText(_ expected: String) async throws -> TranscriptTextView {
+            let deadline = ContinuousClock.now + .seconds(3)
+            repeat {
+                host.layoutSubtreeIfNeeded()
+                if let text = renderedText(in: host, matching: expected), text.bounds.width > 0 { return text }
+                try await Task.sleep(for: .milliseconds(10))
+            } while ContinuousClock.now < deadline
+            return try XCTUnwrap(renderedText(in: host, matching: expected))
+        }
+
+        let short = try await waitForText("Try demo")
+        XCTAssertTrue(short.isSelectable)
+        XCTAssertFalse(short.isEditable)
+        XCTAssertLessThan(short.bounds.width, width / 2)
+        XCTAssertLessThan(short.bounds.height, 28)
+        XCTAssertEqual(host.convert(short.bounds, from: short).maxX, width - 15, accuracy: 1)
+        let storage = try XCTUnwrap(short.textStorage)
+        let font = try XCTUnwrap(storage.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)
+        XCTAssertTrue(font.fontDescriptor.symbolicTraits.contains(.bold))
+        let link = try XCTUnwrap(storage.attribute(.link, at: 4, effectiveRange: nil) as? URL)
+        short.clicked(onLink: link, at: 4)
+        guard case let .preview(file, checkout)? = project.sheet else { return XCTFail("Expected a checkout preview") }
+        XCTAssertEqual(file.path, demo.path)
+        XCTAssertEqual(checkout, workspace)
+        XCTAssertNil(project.error)
+        project.sheet = nil
+        try Data().write(to: root.appendingPathComponent("outside.html"))
+        short.clicked(onLink: try XCTUnwrap(URL(string: "../outside.html")), at: 4)
+        XCTAssertNil(project.sheet)
+        XCTAssertNotNil(project.error)
+
+        let shortHeight = short.bounds.height
+        let sentence = "Wrap this message inside its bubble."
+        row.text = Array(repeating: "**\(sentence)**", count: 12).joined(separator: " ")
+        row.files = [workspace.appendingPathComponent("notes.txt")]
+        host.rootView = MessageRow(project: project, row: row).frame(width: width)
+        let long = try await waitForText(Array(repeating: sentence, count: 12).joined(separator: " "))
+        XCTAssertGreaterThan(long.bounds.height, shortHeight * 2)
+        XCTAssertGreaterThan(long.bounds.width, width / 2)
+        XCTAssertLessThanOrEqual(long.bounds.width, width - 38 - 30)
+        XCTAssertEqual(host.convert(long.bounds, from: long).maxX, width - 15, accuracy: 1)
+        XCTAssertEqual(try XCTUnwrap(long.textContainer).size.width, long.bounds.width, accuracy: 1)
     }
 
     func testBlankTableCellsAndMultilineListItemsStayAligned() throws {

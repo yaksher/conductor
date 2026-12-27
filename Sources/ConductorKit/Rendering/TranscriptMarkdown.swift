@@ -6,13 +6,16 @@ import AppKit
 public struct TranscriptMarkdown: View {
     private let text: String
     private let streaming: Bool
+    private let compact: Bool
     private let onLocalLink: ((String) -> Void)?
     @Environment(\.colorScheme) private var scheme
     @StateObject private var presentation = MarkdownPresentation()
 
-    public init(text: String, streaming: Bool = false, onLocalLink: ((String) -> Void)? = nil) {
+    public init(text: String, streaming: Bool = false, compact: Bool = false,
+                onLocalLink: ((String) -> Void)? = nil) {
         self.text = text
         self.streaming = streaming
+        self.compact = compact
         self.onLocalLink = onLocalLink
     }
 
@@ -27,16 +30,16 @@ public struct TranscriptMarkdown: View {
                 Color.clear.frame(height: 19).accessibilityHidden(true)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: compact ? nil : .infinity, alignment: .leading)
         .onChange(of: input, initial: true) { _, input in presentation.update(input) }
     }
 
     @ViewBuilder private func block(_ item: MarkdownDocument.Block) -> some View {
         switch item {
         case .prose(let text):
-            NativeText(value: text, onLocalLink: onLocalLink)
+            NativeText(value: text, onLocalLink: onLocalLink, compact: compact)
         case .quote(let text):
-            NativeText(value: text, onLocalLink: onLocalLink)
+            NativeText(value: text, onLocalLink: onLocalLink, compact: compact)
                 .padding(.leading, 13)
                 .overlay(alignment: .leading) {
                     Capsule().fill(.tertiary).frame(width: 2.5)
@@ -165,6 +168,7 @@ private struct NativeText: NSViewRepresentable {
     let value: NSAttributedString
     let onLocalLink: ((String) -> Void)?
     var inset: CGFloat = 0
+    var compact = false
 
     func makeNSView(context: Context) -> TranscriptTextView {
         TranscriptTextView()
@@ -176,6 +180,10 @@ private struct NativeText: NSViewRepresentable {
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: TranscriptTextView, context: Context) -> CGSize? {
+        if compact {
+            let width = min(proposal.width ?? .infinity, nsView.idealTextWidth())
+            return CGSize(width: width, height: nsView.measuredHeight(width: width))
+        }
         guard let width = proposal.width, width.isFinite else { return nil }
         return CGSize(width: width, height: nsView.measuredHeight(width: width - inset))
     }
@@ -187,6 +195,7 @@ final class TranscriptTextView: NSTextView {
     var onLocalLink: ((String) -> Void)?
     private var displayed: NSAttributedString?
     private var lastSize: CGSize?
+    private var idealWidth: CGFloat?
 
     init() {
         let storage = NSTextStorage()
@@ -237,7 +246,17 @@ final class TranscriptTextView: NSTextView {
         }
         displayed = value
         lastSize = nil
+        idealWidth = nil
         invalidateIntrinsicContentSize()
+    }
+
+    func idealTextWidth() -> CGFloat {
+        if let idealWidth { return idealWidth }
+        let unbounded = CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        let bounds = displayed?.boundingRect(with: unbounded, options: .usesLineFragmentOrigin) ?? .zero
+        let width = ceil(bounds.width)
+        idealWidth = width
+        return width
     }
 
     func measuredHeight(width: CGFloat) -> CGFloat {
