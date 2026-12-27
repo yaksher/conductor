@@ -6,8 +6,6 @@ A native Mac workspace for running a team of local Codex threads. Talk to the co
 
 *The screenshots show the native app with a sample project named Orbit.*
 
-**Developing Conductor with Conductor?** Open this repository with ⌘O. In the main chat, send “Read [HANDOFF.md](HANDOFF.md) in this checkout and follow it as my project handoff.” You can append a specific request. Without one, the prompt runs a bounded read-only check.
-
 ## Get started
 
 1. Open [Conductor.app](dist/Conductor.app) on the Mac that built it. To build from source, run the commands below.
