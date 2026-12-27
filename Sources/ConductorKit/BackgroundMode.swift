@@ -8,7 +8,8 @@ import SwiftUI
 protocol BackgroundRegistration {
     var status: SMAppService.Status { get }
     var isPackaged: Bool { get }
-    func startIfNeeded()
+    @MainActor func startIfNeeded()
+    @MainActor func startFallback()
     func restartMenu() async throws
     func register() throws
     func unregister() async throws
@@ -37,13 +38,24 @@ extension SMAppService: BackgroundRegistration {
         }
     }
 
-    func startIfNeeded() {
+    @MainActor func startIfNeeded() {
         // Ask launchd to start the existing job once. No -k, bootstrap or
         // registration changes. A stale signature requires explicit repair.
-        guard isPackaged, status == .enabled else { return }
+        guard isPackaged, status == .enabled, !BackgroundAgent.hasMenuApplication else { return }
         let process = Process()
         process.executableURL = URL(filePath: "/bin/launchctl")
         process.arguments = ["kickstart", menuJob]
+        process.standardError = FileHandle.nullDevice
+        try? process.run()
+    }
+
+    @MainActor func startFallback() {
+        guard isPackaged, status == .enabled, !BackgroundAgent.hasMenuApplication else { return }
+        let process = Process()
+        process.executableURL = ConductorInstallation.executable("ConductorManagement")
+        process.arguments = ["--menu"]
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         try? process.run()
     }
@@ -71,7 +83,10 @@ final class BackgroundMode {
     private let appConnected: () async -> Bool
     private let timeout: Duration
     private(set) var status: SMAppService.Status
-    private var attemptedStart = false
+    private var recovery: Task<Void, Never>?
+    private var attemptedStart = false {
+        didSet { if !attemptedStart { recovery?.cancel(); recovery = nil } }
+    }
     private(set) var ready = false
     private(set) var changing = false
     private(set) var issue: String?
@@ -83,7 +98,7 @@ final class BackgroundMode {
     init(service: any BackgroundRegistration = BackgroundAgent.service,
          menuConnected: @escaping () async -> Bool = { await DaemonRuntime.menuConnected() },
          appConnected: @escaping () async -> Bool = { await DaemonRuntime.appConnected() },
-         timeout: Duration = .seconds(5)) {
+         timeout: Duration = .seconds(2)) {
         self.service = service
         self.menuConnected = menuConnected
         self.appConnected = appConnected
@@ -101,10 +116,14 @@ final class BackgroundMode {
         }
     }
 
+    private func probeMenu(remaining: Duration = .milliseconds(750)) async -> Bool {
+        await beforeDeadline(min(.milliseconds(750), remaining), read: menuConnected) ?? false
+    }
+
     func checkConnection() async {
         refresh()
         guard enabled, !changing else { return }
-        let connected = await menuConnected()
+        let connected = await probeMenu()
         refresh()
         if enabled, !changing, !Task.isCancelled { recordConnection(connected) }
     }
@@ -115,7 +134,22 @@ final class BackgroundMode {
         else if !attemptedStart {
             attemptedStart = true
             service.startIfNeeded()
+            guard service.isPackaged else { return }
+            recovery = Task { [weak self] in
+                do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
+                await self?.recoverMenu()
+            }
         }
+    }
+
+    private func recoverMenu() async {
+        refresh()
+        guard enabled, attemptedStart, !Task.isCancelled else { return }
+        let connected = await probeMenu()
+        refresh()
+        guard enabled, attemptedStart, !Task.isCancelled else { return }
+        if connected { recordConnection(true) }
+        else { service.startFallback() }
     }
 
     func restart() async {
@@ -198,16 +232,19 @@ final class BackgroundMode {
 
     private func waitForMenu() async -> Bool {
         let deadline = ContinuousClock.now + timeout
-        while enabled, !Task.isCancelled {
-            let connected = await menuConnected()
+        repeat {
+            guard enabled, !Task.isCancelled else { return false }
+            // A zero retry budget still permits a single bounded probe.
+            let remaining = timeout == .zero ? .milliseconds(750) : ContinuousClock.now.duration(to: deadline)
+            let connected = await probeMenu(remaining: remaining)
             refresh()
             guard enabled, !Task.isCancelled else { return false }
             recordConnection(connected)
             if connected { return true }
             if ContinuousClock.now >= deadline { return false }
-            try? await Task.sleep(for: .milliseconds(200))
+            try? await Task.sleep(for: min(.milliseconds(200), ContinuousClock.now.duration(to: deadline)))
             refresh()
-        }
+        } while ContinuousClock.now < deadline
         return false
     }
 

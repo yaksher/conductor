@@ -20,6 +20,7 @@ final class AppLifecycle: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApplication.shared.activate(ignoringOtherApps: true)
         NSWindow.allowsAutomaticWindowTabbing = false
+        Task { await background.checkConnection() }
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
@@ -29,10 +30,28 @@ final class AppLifecycle: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard !reviewingQuit, !background.changing else { return .terminateCancel }
+        guard !reviewingQuit else { return .terminateCancel }
+        guard !background.changing else {
+            let alert = NSAlert()
+            alert.messageText = "Background settings are changing"
+            alert.informativeText = "Try quitting again when the change finishes."
+            alert.runModal()
+            return .terminateCancel
+        }
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 310, height: 64),
+                            styleMask: [.titled], backing: .buffered, defer: false)
+        panel.title = "Quitting Conductor…"
+        let label = NSTextField(labelWithString: "Checking projects and background activity…")
+        label.sizeToFit()
+        label.setFrameOrigin(NSPoint(x: 14, y: 23))
+        panel.contentView?.addSubview(label)
+        panel.center()
+        panel.makeKeyAndOrderFront(nil)
+        panel.displayIfNeeded()
         reviewingQuit = true
         Task {
             let quit = await approveTermination()
+            panel.orderOut(nil)
             if quit { studio?.detach() }
             reviewingQuit = false
             sender.reply(toApplicationShouldTerminate: quit)
@@ -158,32 +177,27 @@ extension QuitReview {
         let initial = Self(studio: studio)
         guard initial.interruption == nil, let studio, !studio.projects.isEmpty else { return initial }
         let clients = studio.projects.values.map(\.client)
-        var active = 0, hosting = false, failed = false
-        do {
-            try await withThrowingTaskGroup(of: (Int, Bool).self) { group in
+        let activity = await beforeDeadline(timeout) {
+            await withTaskGroup(of: (Int, Bool)?.self) { group in
                 for client in clients {
                     group.addTask {
-                        let snapshot = try await client.snapshot()
+                        guard let snapshot = try? await client.snapshot() else { return nil }
                         return (snapshot.activeCount, snapshot.multiplayer.mode == .hosting)
                     }
                 }
-                group.addTask {
-                    try await Task.sleep(for: timeout)
-                    throw CancellationError()
+                var result = Self()
+                for await value in group {
+                    guard let (turns, hosted) = value else { result.uncertain = true; continue }
+                    result.active += turns
+                    result.hosting = result.hosting || hosted
                 }
-                defer { group.cancelAll() }
-                for _ in clients {
-                    if let (turns, hosted) = try await group.next() {
-                        active += turns
-                        hosting = hosting || hosted
-                    }
-                }
+                return result
             }
-        } catch { failed = true }
+        }
         var review = Self(studio: studio)
-        review.active = max(review.active, active)
-        review.hosting = review.hosting || hosting
-        review.uncertain = review.uncertain || failed
+        review.active = max(review.active, activity?.active ?? 0)
+        review.hosting = review.hosting || activity?.hosting == true
+        review.uncertain = review.uncertain || activity?.uncertain != false
         return review
     }
 }
@@ -247,4 +261,20 @@ struct StudioCloseHandler: NSViewRepresentable {
 
     func makeNSView(context: Context) -> Attachment { Attachment() }
     func updateNSView(_ view: Attachment, context: Context) {}
+}
+
+/// A task group waits for cancelled children. Let a read-only RPC finish
+/// independently if its transport ignores cancellation, discarding late data.
+@MainActor
+func beforeDeadline<Value: Sendable>(_ timeout: Duration,
+                                     read: @escaping @MainActor () async -> Value) async -> Value? {
+    let (results, continuation) = AsyncStream<Value>.makeStream()
+    let operation = Task { continuation.yield(await read()); continuation.finish() }
+    let timer = Task {
+        try? await Task.sleep(for: timeout)
+        continuation.finish()
+    }
+    defer { operation.cancel(); timer.cancel() }
+    var iterator = results.makeAsyncIterator()
+    return await iterator.next()
 }
