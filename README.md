@@ -20,6 +20,12 @@ A native Mac workspace for running a team of local Codex threads. Talk to the co
 
 **Ticket edits make local Git commits automatically** under `.conductor/tasks/` on the primary checkout’s current branch. Each ticket has its own JSON file. Keep secrets out of tickets, assignments, shared notes, board messages and prompts. Model calls use your ChatGPT account allowance. Local execution still sends model inputs and tool results to Codex.
 
+## Models
+
+In **Project Settings → Project → Available models**, choose which models appear in that project’s composer, dispatch, and default-model pickers. The list shows every model returned by your Codex account. Automatic settings enable all Astra models, the newest version in each other recognized family, and models from unrecognized families. You can enable an older model or turn off any model as long as one stays enabled.
+
+Choose **Reset to automatic** to clear the project’s overrides, then **Save changes** to apply the result. If a saved worker or subagent default becomes unavailable, it returns to its fallback. You can choose a replacement default on the same settings page before saving.
+
 ## Working with the team
 
 | Role | How it works |

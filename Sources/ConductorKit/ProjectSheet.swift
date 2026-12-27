@@ -105,24 +105,28 @@ struct ModelFields: View {
     @Binding var selection: ModelSelection
     var fallback = "Codex default"
     var selected: ModelOption? { models.first { $0.id == selection.model } }
+    private var effort: Binding<String?> {
+        Binding(get: {
+            selection.effort.flatMap { selected?.efforts.contains($0) == true ? $0 : nil }
+        }, set: { selection.effort = $0 })
+    }
     var body: some View {
         HStack(spacing: 12) {
             Labeled("Model") {
-                Picker("Model", selection: Binding(get: { selection.model }, set: { id in
+                Picker("Model", selection: Binding(get: { selected?.id }, set: { id in
                     selection = ModelSelection(model: id)
                 })) {
                     Text(fallback).tag(String?.none)
                     ForEach(models) { item in Text(item.name).tag(Optional(item.id)) }
-                    if let value = selection.model, selected == nil { Text(value).tag(Optional(value)) }
-                }.labelsHidden().frame(maxWidth: .infinity)
+                }.labelsHidden().frame(maxWidth: .infinity).disabled(models.isEmpty)
             }
             Labeled("Effort") {
-                Picker("Effort", selection: $selection.effort) {
+                Picker("Effort", selection: effort) {
                     Text("Default").tag(String?.none)
                     ForEach(selected?.efforts ?? [], id: \.self) { effort in
                         Text(effort.readableEffort).tag(Optional(effort))
                     }
-                }.labelsHidden().disabled(selected == nil)
+                }.labelsHidden().disabled(selected?.efforts.isEmpty != false)
             }.frame(maxWidth: 160)
         }
     }
@@ -155,8 +159,11 @@ private struct DispatchSheet: View {
                 project.show(target)
             } else {
                 let title = name.clean.isEmpty ? String((work?.title ?? "").prefix(100)) : name
+                let option = project.snapshot.models.first { $0.id == model.model }
+                let effort = model.effort.flatMap { option?.supports($0) == true ? $0 : nil }
                 let assignment = Assignment(name: title, prompt: prompt, role: role, parentID: parentID,
-                                            workspaceID: treeID, ticketID: ticketID, model: model)
+                                            workspaceID: treeID, ticketID: ticketID,
+                                            model: .init(model: option?.id, effort: effort))
                 let worker = try await project.engine.delegate(assignment)
                 if role == .subagent && parentID == Agent.mainID {
                     project.show(parentID)
@@ -204,9 +211,10 @@ private struct DispatchSheet: View {
                               "Read-only Codex shell with access to all project threads.", systemImage: role.symbol)
                         .font(.callout).foregroundStyle(Color.mutedInk)
                 }
-                let preferred = project.state.settings.selection(for: role, models: project.snapshot.models)
-                let name = project.snapshot.models.first(where: { $0.id == preferred.model })?.name
-                ModelFields(models: project.snapshot.models, selection: $model,
+                let enabled = project.snapshot.models
+                let preferred = project.state.settings.selection(for: role, models: project.snapshot.allModels)
+                let name = (enabled.first { $0.id == preferred.model } ?? ModelOption.automatic(in: enabled))?.name
+                ModelFields(models: enabled, selection: $model,
                             fallback: name.map { "Default · " + $0 } ?? "Project default")
             }
             Labeled(work == nil ? (role == .subagent ? "Task" : "Initial task (optional)") : "Additional instructions (optional)") {

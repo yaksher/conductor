@@ -113,6 +113,8 @@ public struct ProjectSettings: Codable, Hashable, Sendable {
     public static let workerLimitRange = 1...64
     public static let defaultMaxWorkers = 4
     public var maxWorkers = Self.defaultMaxWorkers
+    /// A missing ID follows the automatic policy, including for new provider models.
+    public var modelOverrides: [String: Bool] = [:]
     public var defaultWorker = ModelSelection()
     public var defaultSubagent = ModelSelection()
     public var permissions = PermissionSettings()
@@ -125,6 +127,7 @@ public struct ProjectSettings: Codable, Hashable, Sendable {
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         maxWorkers = try values.decode(Int.self, forKey: .maxWorkers)
+        modelOverrides = try values.decodeIfPresent([String: Bool].self, forKey: .modelOverrides) ?? [:]
         defaultWorker = try values.decode(ModelSelection.self, forKey: .defaultWorker)
         defaultSubagent = try values.decodeIfPresent(ModelSelection.self, forKey: .defaultSubagent) ?? .init()
         permissions = try values.decode(PermissionSettings.self, forKey: .permissions)
@@ -134,21 +137,6 @@ public struct ProjectSettings: Codable, Hashable, Sendable {
         // Projects created before role prompts retain their standing instructions.
         prompts = try values.decodeIfPresent(PromptLibrary.self, forKey: .prompts) ?? .defaults
         try prompts.validate(standingInstructions: instructions)
-    }
-
-    /// Honor explicit choices first. The quick fallback is just a preference
-    /// among models returned by this account, never a fixed provider request.
-    public func selection(for role: AgentRole, models: [ModelOption]) -> ModelSelection {
-        if role == .conductor { return .init() }
-        guard role == .subagent else { return defaultWorker }
-        if defaultSubagent != .init() { return defaultSubagent }
-        if defaultWorker != .init() { return defaultWorker }
-        let quick = models.first { option in
-            let id = option.id.lowercased()
-            return ["luna", "mini", "spark"].contains(where: id.contains)
-        }
-        guard let quick else { return .init() }
-        return ModelSelection(model: quick.id, effort: quick.efforts.contains("low") ? "low" : quick.defaultEffort)
     }
 }
 

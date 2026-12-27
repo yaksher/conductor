@@ -24,7 +24,7 @@ struct Inspector: View {
                 fact("Role", agent.role.title)
                 Button("Edit " + agent.role.rawValue + " prompts…") { project.sheet = .settings(.prompts) }.buttonStyle(.borderless)
                 fact("Model", project.model?.name ?? "Codex default")
-                fact("Effort", (agent.model.effort ?? project.model?.defaultEffort)?.readableEffort ?? "Default")
+                fact("Effort", project.modelEffort?.readableEffort ?? "Default")
                 if let count = agent.run?.tokenCount ?? agent.lastTokenCount {
                     fact("Total tokens", count.formatted())
                 }

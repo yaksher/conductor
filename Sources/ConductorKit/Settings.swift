@@ -22,6 +22,29 @@ final class SettingsDraft {
         workerLimitText = String(settings.maxWorkers)
     }
 
+    func setModel(_ id: String, enabled: Bool, catalog: [ModelOption]) {
+        var proposed = settings
+        proposed.modelOverrides[id] = enabled
+        guard !proposed.enabledModels(from: catalog).isEmpty else { return }
+        updateModelSettings(proposed, catalog: catalog)
+    }
+
+    func resetModels(catalog: [ModelOption]) {
+        var proposed = settings
+        proposed.modelOverrides.removeAll()
+        updateModelSettings(proposed, catalog: catalog)
+    }
+
+    private func updateModelSettings(_ proposed: ProjectSettings, catalog: [ModelOption]) {
+        var updated = proposed
+        if !catalog.isEmpty {
+            let enabledIDs = Set(updated.enabledModels(from: catalog).map(\.id))
+            if let id = updated.defaultWorker.model, !enabledIDs.contains(id) { updated.defaultWorker = .init() }
+            if let id = updated.defaultSubagent.model, !enabledIDs.contains(id) { updated.defaultSubagent = .init() }
+        }
+        settings = updated
+    }
+
     /// Save one immutable edit. If the text view committed another edit while
     /// the dispatcher was busy, keep it open against the new baseline.
     func save(using configure: (ProjectSettings, ProjectSettings) async throws -> Void) async throws -> Bool {
@@ -146,6 +169,8 @@ struct SettingsSheet: View {
     }
 
     @ViewBuilder private var projectSettings: some View {
+        let catalog = project.snapshot.allModels
+        let enabled = settings.enabledModels(from: catalog)
         Labeled("Main checkout") {
             Text(project.location.root.path).font(.callout.monospaced()).textSelection(.enabled)
         }
@@ -157,12 +182,17 @@ struct SettingsSheet: View {
             WorkerLimitField(text: Bindable(draft).workerLimitText, fallback: settings.maxWorkers,
                              title: "Project concurrent workers")
         }
+        Line()
+        modelSettings(catalog: catalog, enabled: enabled)
         Labeled("New workers and coordinators") {
-            ModelFields(models: project.snapshot.models, selection: $settings.defaultWorker, fallback: "Codex default")
+            let name = ModelOption.automatic(in: enabled)?.name
+            ModelFields(models: enabled, selection: $settings.defaultWorker,
+                        fallback: name.map { "Automatic · " + $0 } ?? "Automatic")
         }
         Labeled("One-shot subagents") {
-            ModelFields(models: project.snapshot.models, selection: $settings.defaultSubagent,
-                        fallback: settings.defaultWorker.model == nil ? "Automatic" : "Use worker default")
+            let inheritsWorker = enabled.contains { $0.id == settings.defaultWorker.model }
+            ModelFields(models: enabled, selection: $settings.defaultSubagent,
+                        fallback: inheritsWorker ? "Use worker default" : "Automatic")
         }
         Text("Automatic prefers a lightweight model from your account. Explicit choices in the composer or a dispatch take priority.")
             .font(.callout).foregroundStyle(Color.mutedInk)
@@ -171,6 +201,51 @@ struct SettingsSheet: View {
         Text("Workers start on separate Git branches from the current commit. Ticket edits are committed automatically to .conductor/tasks in your main checkout. Messages and worktrees stay on this Mac.")
             .font(.callout).foregroundStyle(Color.mutedInk)
         Button("Show local project data") { NSWorkspace.shared.activateFileViewerSelecting([project.location.storage]) }
+    }
+
+    @ViewBuilder private func modelSettings(catalog: [ModelOption], enabled: [ModelOption]) -> some View {
+        HStack {
+            GroupHeading("Available models")
+            Spacer()
+            Button("Reset to automatic") { draft.resetModels(catalog: catalog) }
+                .disabled(settings.modelOverrides.isEmpty)
+                .help("Clear this project's model overrides")
+        }
+        if catalog.isEmpty {
+            Text(project.connected ? "Codex returned no models for this account." :
+                    "Model choices will appear when Codex connects and loads your account’s catalog.")
+                .font(.callout).foregroundStyle(Color.mutedInk)
+        } else {
+            let enabledIDs = Set(enabled.map(\.id))
+            Text("Choose the models available in this project. Keep at least one model enabled.")
+                .font(.callout).foregroundStyle(Color.mutedInk)
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(catalog) { model in
+                    let isLast = enabledIDs.count == 1 && enabledIDs.contains(model.id)
+                    Toggle(isOn: Binding(get: {
+                        settings.enabledModels(from: catalog).contains { $0.id == model.id }
+                    }, set: { enabled in
+                        draft.setModel(model.id, enabled: enabled, catalog: catalog)
+                    })) {
+                        HStack {
+                            Text(model.name)
+                            if model.name != model.id {
+                                Text(model.id).font(.caption.monospaced()).foregroundStyle(Color.mutedInk)
+                            }
+                            Spacer()
+                            if settings.modelOverrides[model.id] == nil {
+                                Text("Automatic").font(.caption).foregroundStyle(Color.mutedInk)
+                            }
+                        }
+                    }
+                    .toggleStyle(.checkbox)
+                    .disabled(isLast)
+                    .help(isLast ? "Enable another model before turning this one off." : model.id)
+                }
+            }
+            .padding(12)
+            .background(Color.panel, in: RoundedRectangle(cornerRadius: 8))
+        }
     }
 
     @ViewBuilder private var contextSettings: some View {

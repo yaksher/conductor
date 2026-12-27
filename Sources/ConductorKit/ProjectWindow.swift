@@ -146,9 +146,17 @@ final class ProjectWindow {
     var directory: URL { workspace?.git.path ?? location.root }
     var selectedID: String? { if case .conversation(let id) = page { return id }; return nil }
     var model: ModelOption? {
-        if let selected = agent.model.model { return snapshot.models.first { $0.id == selected } }
-        return snapshot.models.first(where: \.isDefault) ??
-            snapshot.models.first { $0.id == agent.actualModel }
+        if let selected = snapshot.models.first(where: { $0.id == agent.model.model }) { return selected }
+        return ModelOption.automatic(in: snapshot.models)
+    }
+    var modelEffort: String? {
+        guard let model else { return nil }
+        let selection = agent.model
+        if selection.model == nil || selection.model == model.id,
+           let effort = selection.effort, model.supports(effort) {
+            return effort
+        }
+        return model.validDefaultEffort
     }
     var pending: [PendingApproval] { snapshot.approvals.filter { $0.agentID == selectedID } }
     var children: [Agent] { state.orderedAgents.filter { $0.parentID == agent.id } }

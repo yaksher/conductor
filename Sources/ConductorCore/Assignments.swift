@@ -49,34 +49,30 @@ extension ProjectEngine {
             let file = URL(fileURLWithPath: path, relativeTo: location.root).standardizedFileURL.resolvingSymlinksInPath()
             return !path.hasPrefix("/") && file.path.hasPrefix(location.root.path + "/")
         }) else { throw ConductorError("Shared files must be inside the project.") }
-        try validateModel(settings.defaultWorker)
-        try validateModel(settings.defaultSubagent)
-        state.settings = settings
-        do { try journal.save(state) }
+        let updated = ModelCatalog(catalog.available, settings: settings)
+        guard updated.all.isEmpty || !updated.enabled.isEmpty else {
+            throw ConductorError("Enable at least one model in Project Settings.")
+        }
+        if settings.defaultWorker != current.defaultWorker { try updated.validate(settings.defaultWorker) }
+        if settings.defaultSubagent != current.defaultSubagent { try updated.validate(settings.defaultSubagent) }
+        var next = state
+        next.settings = settings
+        next.reconcileModels(updated)
+        do { try journal.save(next) }
         catch {
-            state.settings = current
             failStorage(error)
             throw error
         }
+        state = next
+        catalog = updated
         publish()
         pump()
-    }
-
-    func validateModel(_ model: ModelSelection) throws {
-        guard !models.isEmpty else { return }
-        let option = models.first { $0.id == model.model || (model.model == nil && $0.isDefault) }
-        if model.model != nil, option == nil {
-            throw ConductorError("Unknown account model. Use one of \(models.map(\.id).joined(separator: ", ")).")
-        }
-        if let effort = model.effort, let option, !option.efforts.isEmpty, !option.efforts.contains(effort) {
-            throw ConductorError("\(option.name) supports \(option.efforts.joined(separator: ", ")).")
-        }
     }
 
     public func selectModel(_ model: ModelSelection, for id: String) throws {
         try writable()
         guard state.agents[id] != nil else { throw ConductorError("No such agent.") }
-        try validateModel(model)
+        try catalog.validate(model)
         state.agents[id]?.model = model
         checkpoint()
     }
@@ -208,8 +204,8 @@ extension ProjectEngine {
             throw ConductorError("Assign tickets to workers or coordinators. Give a subagent its task in the prompt.")
         }
         let model = assignment.model == ModelSelection() ?
-            state.settings.selection(for: assignment.role, models: models) : assignment.model
-        try validateModel(model)
+            state.settings.selection(for: assignment.role, catalog: catalog) : assignment.model
+        try catalog.validate(model)
         let id = uniqueID(assignment.role.rawValue)
         var workspace: Workspace?
         var newTree = false
@@ -248,6 +244,13 @@ extension ProjectEngine {
         do {
             try writable()
             try Task.checkCancellation()
+            // Settings or account availability may change while Git creates the worktree.
+            if newTree {
+                if assignment.model == .init() {
+                    worker.model = state.settings.selection(for: assignment.role, catalog: catalog)
+                }
+                try catalog.validate(worker.model)
+            }
             if let originatingRun {
                 guard let current = state.agents[parent.id], current.run?.id == originatingRun,
                       !current.paused, !state.paused, current.run?.interrupting == false else {

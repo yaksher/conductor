@@ -125,7 +125,7 @@ struct ModelMenu: View {
             ForEach(project.snapshot.models) { model in
                 Button {
                     let current = project.agent.model.effort
-                    let effort = current.flatMap { model.efforts.contains($0) ? $0 : nil } ?? model.defaultEffort
+                    let effort = current.flatMap { model.supports($0) ? $0 : nil } ?? model.validDefaultEffort
                     project.modelChanged(.init(model: model.id, effort: effort))
                 } label: {
                     if project.model?.id == model.id { Label(model.name, systemImage: "checkmark") }
@@ -149,7 +149,7 @@ struct EffortMenu: View {
     var project: ProjectWindow
     var body: some View {
         if let model = project.model, !model.efforts.isEmpty {
-            let selected = project.agent.model.effort ?? model.defaultEffort
+            let selected = project.modelEffort
             Menu {
                 ForEach(model.efforts, id: \.self) { effort in
                     Button {

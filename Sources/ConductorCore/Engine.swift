@@ -12,14 +12,17 @@ public struct ProjectSnapshot: Sendable {
     public var connection: Connection
     public var account: AccountSummary?
     public var models: [ModelOption]
+    public var allModels: [ModelOption]
     public var approvals: [PendingApproval]
     public init(state: ProjectState = .init(), tickets: [Ticket] = [], connection: Connection = .offline,
-                account: AccountSummary? = nil, models: [ModelOption] = [], approvals: [PendingApproval] = []) {
+                account: AccountSummary? = nil, models: [ModelOption] = [], allModels: [ModelOption]? = nil,
+                approvals: [PendingApproval] = []) {
         self.state = state
         self.tickets = tickets
         self.connection = connection
         self.account = account
         self.models = models
+        self.allModels = allModels ?? models
         self.approvals = approvals
     }
 }
@@ -49,7 +52,7 @@ public actor ProjectEngine {
     var ticketByID: [String: Ticket]
     var connection: Connection = .offline
     var account: AccountSummary?
-    var models = [ModelOption]()
+    var catalog: ModelCatalog
     var approvals = [PendingApproval]()
     var provider: (any InferenceProvider)?
     var listener: Task<Void, Never>?
@@ -114,6 +117,7 @@ public actor ProjectEngine {
             throw ConductorError("The saved project is missing its conductor.")
         }
         state = recovered
+        catalog = ModelCatalog(nil, settings: recovered.settings)
         try journal.save(recovered)
     }
 
@@ -127,7 +131,7 @@ public actor ProjectEngine {
 
     public func snapshot() -> ProjectSnapshot {
         ProjectSnapshot(state: state, tickets: tickets, connection: connection, account: account,
-                        models: models, approvals: approvals)
+                        models: catalog.enabled, allModels: catalog.all, approvals: approvals)
     }
 
     func publish() { output.yield(.snapshot(snapshot())) }
@@ -184,7 +188,7 @@ public actor ProjectEngine {
         guard self.provider === provider else { return }
         guard let summary else {
             account = nil
-            models = []
+            catalog = ModelCatalog(nil, settings: state.settings)
             if connection != .signingIn { connection = .signedOut }
             publish()
             return
@@ -193,8 +197,9 @@ public actor ProjectEngine {
         guard self.provider === provider else { return }
         account = summary
         connection = .ready
-        models = available
-        publish()
+        catalog = ModelCatalog(available, settings: state.settings)
+        state.reconcileModels(catalog)
+        guard checkpoint() else { return }
         pump()
         if let status = try? await provider.limits(), self.provider === provider, connection == .ready {
             account?.windows = status

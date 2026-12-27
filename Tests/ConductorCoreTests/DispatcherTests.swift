@@ -9,6 +9,12 @@ actor TestProvider: InferenceProvider {
     var turns: [(agent: String, thread: String, turn: String, message: DispatchMessage)] = []
     var steers: [(turn: String, message: DispatchMessage)] = []
     var receivedPrompts = [String: String]()
+    private var catalog = [ModelOption(id: "test", name: "Test", efforts: ["low", "high"], isDefault: true)]
+    private var openGate: AsyncStream<Void>?
+    var openedModels = [ModelSelection]()
+    var startedModels = [ModelSelection]()
+    func setModels(_ options: [ModelOption]) { catalog = options }
+    func delayOpen(until gate: AsyncStream<Void>) { openGate = gate }
     var toolOutputs: [JSONValue: String] = [:]
     var decisions: [JSONValue: JSONValue] = [:]
     var interrupted = [String]()
@@ -32,18 +38,24 @@ actor TestProvider: InferenceProvider {
     func connect() async throws {}
     func account() async throws -> AccountSummary? { signedIn ? AccountSummary(plan: "test") : nil }
     func limits() async throws -> [AccountSummary.UsageWindow] { [] }
-    func models() async throws -> [ModelOption] { [.init(id: "test", name: "Test", efforts: ["low", "high"], isDefault: true)] }
+    func models() async throws -> [ModelOption] { catalog }
     func login() async throws -> URL { URL(string: "https://example.invalid")! }
     func cancelLogin() async throws {}
     func open(_ config: ThreadConfiguration) async throws -> ThreadSession {
         let sessionID = config.agent.threadID ?? "session-\(config.agent.id)"
         sessions[config.agent.id] = sessionID
+        openedModels.append(config.agent.model)
+        if let gate = openGate {
+            openGate = nil
+            for await _ in gate { break }
+        }
         return .init(id: sessionID, model: config.agent.model.model ?? "test")
     }
     func start(thread: String, message: DispatchMessage, prompt: String, config: ThreadConfiguration) async throws -> String {
         if rejectStart { throw ConductorError("Start rejected") }
         let id = "turn-\(turns.count)"
         receivedPrompts[message.id] = prompt
+        startedModels.append(config.agent.model)
         turns.append((config.agent.id, thread, id, message))
         pipe.yield(.started(thread: thread, turn: id))
         if finishBeforeAck {

@@ -154,9 +154,8 @@ extension ProjectEngine {
         Remote resources, fetch, iframes and popups are blocked.
         """
         var resolved = agent
-        if let option = models.first(where: { agent.model.model == nil ? $0.isDefault : $0.id == agent.model.model }) {
-            resolved.model.model = option.id
-            resolved.model.effort = resolved.model.effort ?? option.defaultEffort
+        if provider != nil || !catalog.all.isEmpty {
+            resolved.model = try catalog.resolved(agent.model)
         }
         return ThreadConfiguration(agent: resolved, directory: cwd, instructions: instructions, permissions: state.settings.permissions,
                                    tools: ProjectTools.definitions(for: agent),
@@ -173,9 +172,9 @@ extension ProjectEngine {
                 parts.append("Shared files relative to \(location.root.path):\n" + settings.sharedFiles.joined(separator: "\n"))
             }
             if agent.role != .subagent {
-                let catalog = models.prefix(25).map { "\($0.id) [\($0.efforts.joined(separator: ", "))]" }
+                let options = catalog.enabled.map { "\($0.id) [\($0.efforts.joined(separator: ", "))]" }
                 parts.append("Worker capacity: \(settings.maxWorkers) concurrent turns. Model ids and efforts: " +
-                             (catalog.isEmpty ? "use defaults" : catalog.joined(separator: ", ")))
+                             (options.isEmpty ? "use defaults" : options.joined(separator: ", ")))
             }
         }
         if let id = message.ticketID ?? agent.assignment?.ticketID, let ticket = ticketByID[id] {
