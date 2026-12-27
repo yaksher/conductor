@@ -10,6 +10,8 @@
 
 If permission is pending, denied or unavailable, keep Conductor open for work you want to finish. Check the status in Global Settings before quitting. Moving, replacing or rebuilding a locally signed app can require enabling the item again. Use the complete app bundle with its signed helpers and LaunchAgent.
 
+If the setting is on but the menu item stops launching after an update, keep the app open and choose **Global Settings → Repair Menu Bar Registration**. Conductor checks that the app is connected to both services before it removes and registers the login item again. Approve the item in System Settings if prompted, then check the menu before quitting. Conductor can ask macOS to start an enabled item once per outage. It never replaces the registration automatically.
+
 ## What stays active
 
 While the Mac is awake and you remain signed in, the same host and management processes keep the projects open. Reopening the app reconnects to them. Active turns, scheduled dispatches and side chat replies can continue to use your account. Agents with write access can still change files. Reopen Conductor to handle outstanding approvals. Copy unsent drafts and save pending settings before quitting.

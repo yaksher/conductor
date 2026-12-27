@@ -23,7 +23,7 @@ final class AppLifecycle: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
-        background.refresh()
+        Task { await background.checkConnection() }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }

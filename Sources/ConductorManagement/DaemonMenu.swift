@@ -12,7 +12,7 @@ final class DaemonMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var monitor: Task<Void, Never>?
 
     static func run() {
-        guard ConductorInstallation.appURL != nil, BackgroundAgent.service.status == .enabled else { return }
+        guard ConductorInstallation.appURL != nil else { return }
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         let menu = DaemonMenu()
@@ -21,6 +21,16 @@ final class DaemonMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        monitor = Task {
+            guard await BackgroundAgent.waitForApproval(), service.status == .enabled else {
+                NSApp.terminate(nil)
+                return
+            }
+            installMenu()
+        }
+    }
+
+    private func installMenu() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         self.item = item
         item.button?.image = NSImage(systemSymbolName: "waveform.circle", accessibilityDescription: "Conductor")

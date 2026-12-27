@@ -14,6 +14,8 @@ final class BackgroundModeTests: XCTestCase {
         var unregisterError: Error?
         var registrations = 0
         var removals = 0
+        var starts = 0
+        func startIfNeeded() { starts += 1 }
 
         func register() throws {
             registrations += 1
@@ -26,6 +28,69 @@ final class BackgroundModeTests: XCTestCase {
             if let unregisterError { throw unregisterError }
             status = .notRegistered
         }
+    }
+
+    @MainActor
+    func testMenuWaitsForRegistrationButNeverRunsWithoutApproval() async {
+        var states = [SMAppService.Status.notFound, .notRegistered, .enabled].makeIterator()
+        let enabled = await BackgroundAgent.waitForApproval { states.next() ?? .requiresApproval }
+        XCTAssertTrue(enabled)
+        let missing = await BackgroundAgent.waitForApproval(timeout: .zero) { .notRegistered }
+        XCTAssertFalse(missing)
+        var reads = 0
+        let denied = await BackgroundAgent.waitForApproval {
+            reads += 1
+            return reads == 1 ? .requiresApproval : .enabled
+        }
+        XCTAssertFalse(denied)
+        XCTAssertEqual(reads, 1)
+    }
+
+    @MainActor
+    func testOneStartPerOutageNeverReRegistersOrStartsAfterRevocation() async {
+        let registration = Registration()
+        registration.status = .enabled
+        var connected = false
+        let mode = BackgroundMode(service: registration, menuConnected: { connected }, timeout: .zero)
+        await mode.checkConnection()
+        await mode.checkConnection()
+        await mode.prepare(allowRegistration: false)
+        XCTAssertEqual(registration.starts, 1)
+        connected = true
+        await mode.checkConnection()
+        connected = false
+        await mode.checkConnection()
+        XCTAssertEqual(registration.starts, 2)
+        registration.status = .requiresApproval
+        await mode.checkConnection()
+        XCTAssertEqual(registration.starts, 2)
+        XCTAssertEqual(registration.registrations + registration.removals, 0)
+    }
+
+    @MainActor
+    func testRepairRequiresBothForegroundLeasesAndCurrentConsent() async {
+        let registration = Registration()
+        registration.status = .enabled
+        registration.isPackaged = true
+        var foreground = false
+        var revoke = false
+        let mode = BackgroundMode(service: registration, menuConnected: { true }, appConnected: {
+            if revoke { registration.status = .requiresApproval }
+            return foreground
+        })
+        await mode.repair()
+        XCTAssertNotNil(mode.issue)
+        XCTAssertEqual(registration.removals, 0)
+        foreground = true
+        revoke = true
+        await mode.repair()
+        XCTAssertEqual(registration.removals + registration.registrations, 0)
+        registration.status = .enabled
+        revoke = false
+        await mode.repair()
+        XCTAssertEqual(registration.removals, 1)
+        XCTAssertEqual(registration.registrations, 1)
+        XCTAssertTrue(mode.ready)
     }
 
     @MainActor
