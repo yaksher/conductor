@@ -8,13 +8,13 @@
     "daemon-management",
     "daemon-background"
   ],
-  "details" : "P1. Bundled disconnect/reconnect, service shutdown, regression and user guides. Fixture + docs ready in 5552025. Awaiting DaemonRuntime, ProjectClient and complete bundle build to run scripts/test-daemons.sh and the updated suite. Baseline 338 tests, 6 skipped, 0 failures.",
+  "details" : "Final eeb57c5 verified on macOS. Release app in worktree dist/Conductor.app passed strict deep codesign and scripts/test-daemons.sh release. Full debug and release each ran 386 tests, 380 passed, six skipped (5 live Codex, 1 SwiftUI accessibility unavailable), no failures. Isolated tests covered clients, handoff, multiplayer, mobile, pending pairing cancellation, restart and writer lock. No real registration, UI automation, phone pairing or live provider use. Documentation and fixture commits 5552025, 51b088d, 7656faa.",
   "id" : "daemon-check",
   "labels" : [
 
   ],
   "parentID" : "daemon-split",
-  "status" : "inProgress",
+  "status" : "review",
   "title" : "Integration and verification",
-  "updatedAt" : "2026-12-27T04:30:26.974Z"
+  "updatedAt" : "2026-12-27T04:35:07.546Z"
 }
