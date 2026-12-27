@@ -10,7 +10,7 @@
     "P1"
   ],
   "parentID" : "combined-build",
-  "status" : "todo",
+  "status" : "inProgress",
   "title" : "Reconcile automatic cleanup with active sessions and shared slots",
-  "updatedAt" : "2026-12-27T02:23:56.890Z"
+  "updatedAt" : "2026-12-27T02:23:57.384Z"
 }
