@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-b70c0449-d96",
   "createdAt" : "2026-12-27T01:11:53.891Z",
   "dependencies" : [
     "prefix-card"
@@ -11,5 +12,5 @@
   "parentID" : "prefix-review",
   "status" : "todo",
   "title" : "Verify approval UI and candidate build",
-  "updatedAt" : "2026-12-27T01:11:53.892Z"
+  "updatedAt" : "2026-12-27T01:13:51.695Z"
 }
