@@ -1,0 +1,16 @@
+{
+  "createdAt" : "2026-12-27T01:43:33.472Z",
+  "dependencies" : [
+    "phone-images",
+    "link-integrate"
+  ],
+  "details" : "Verify Mac Cmd-V and picker, preview/removal, image-only and text sends, phone image delivery, draft failure and scoped access in final candidate.",
+  "id" : "image-check",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "image-input",
+  "status" : "todo",
+  "title" : "Integrate phone images and verify Mac clipboard-to-provider flow",
+  "updatedAt" : "2026-12-27T01:43:33.473Z"
+}

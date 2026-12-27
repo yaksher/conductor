@@ -1,0 +1,14 @@
+{
+  "createdAt" : "2026-12-27T01:43:33.471Z",
+  "dependencies" : [
+
+  ],
+  "details" : "",
+  "id" : "image-input",
+  "labels" : [
+    "P1"
+  ],
+  "status" : "inProgress",
+  "title" : "Verify image attachments and paste on Mac and mobile",
+  "updatedAt" : "2026-12-27T01:43:33.472Z"
+}
