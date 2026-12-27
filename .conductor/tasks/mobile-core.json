@@ -10,7 +10,7 @@
     "P1"
   ],
   "parentID" : "mobile",
-  "status" : "todo",
+  "status" : "inProgress",
   "title" : "Implement scoped remote-control commands and state",
-  "updatedAt" : "2026-12-27T01:26:36.741Z"
+  "updatedAt" : "2026-12-27T01:26:36.907Z"
 }
