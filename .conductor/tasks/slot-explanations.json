@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-9a81d6f6-734",
   "createdAt" : "2026-12-27T01:08:36.464Z",
   "dependencies" : [
     "slot-check",
@@ -13,5 +14,5 @@
   "parentID" : "slot-pools",
   "status" : "todo",
   "title" : "Connect all active side chat responses to one-off slot accounting",
-  "updatedAt" : "2026-12-27T01:13:50.747Z"
+  "updatedAt" : "2026-12-27T01:18:20.706Z"
 }
