@@ -7,7 +7,7 @@
     "link-integrate",
     "capacity-audience-check"
   ],
-  "details" : "Land reviewed audience, file and reply changes together. Preserve .capacity internal visibility, user steering, scoped history and safe file handling. Verify filters, source jumps, model controls and reply interactions.",
+  "details" : "Land reviewed audience, file and reply changes together. Preserve .capacity internal visibility, user steering, scoped history and safe file handling. Verify filters, source jumps, model controls and reply interactions. Apply /private/tmp/capacity-audience-check.vo5pQxsw/capacity-audience-check-on-f6c73fc.patch with matching audience integration. Apply reply patch before /private/tmp/link-integrate.patch. Retain ReplyPreview above attachments, reply and DM actions, compact Markdown, approval model picker and lifetimeID. Run CapacityAudienceTests on assembled candidate.",
   "id" : "assemble-chat",
   "labels" : [
     "P1"
@@ -15,5 +15,5 @@
   "parentID" : "combined-build",
   "status" : "todo",
   "title" : "Combine independent chat patches and verify visibility",
-  "updatedAt" : "2026-12-27T02:23:49.347Z"
+  "updatedAt" : "2026-12-27T02:27:47.232Z"
 }
