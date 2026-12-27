@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T04:50:40.955Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Avoid silent early exit on transient startup status, recover enabled but missing menu with bounded retry, preserve revocation. Regression tests and staged build.",
+  "id" : "menu-start",
+  "labels" : [
+
+  ],
+  "parentID" : "menu-recovery",
+  "status" : "todo",
+  "title" : "Handle transient startup status and stale enabled registration",
+  "updatedAt" : "2026-12-27T04:50:40.956Z"
+}

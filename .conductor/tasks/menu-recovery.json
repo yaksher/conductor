@@ -1,0 +1,14 @@
+{
+  "createdAt" : "2026-12-27T04:50:40.955Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Verify enabled helper connects to both daemons, no change to permission or project limits.",
+  "id" : "menu-recovery",
+  "labels" : [
+
+  ],
+  "status" : "inProgress",
+  "title" : "Recover enabled menu helper on startup",
+  "updatedAt" : "2026-12-27T04:50:40.956Z"
+}
