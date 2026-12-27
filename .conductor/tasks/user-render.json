@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-b935e177-52c",
   "createdAt" : "2026-12-27T01:11:08.581Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "user-markdown",
   "status" : "todo",
   "title" : "Render user bubbles with TranscriptMarkdown and test",
-  "updatedAt" : "2026-12-27T01:11:08.582Z"
+  "updatedAt" : "2026-12-27T01:11:08.942Z"
 }
