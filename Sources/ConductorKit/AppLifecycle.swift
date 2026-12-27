@@ -7,6 +7,7 @@ import SwiftUI
 final class AppLifecycle: NSObject, NSApplicationDelegate {
     weak var studio: Studio?
     let background = BackgroundMode()
+    private var reviewingQuit = false
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         let saved = UserDefaults.standard.string(forKey: AppAppearance.preferenceKey)
@@ -28,9 +29,21 @@ final class AppLifecycle: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard !background.changing else { return .terminateCancel }
+        guard !reviewingQuit, !background.changing else { return .terminateCancel }
+        reviewingQuit = true
+        Task {
+            let quit = await approveTermination()
+            if quit { studio?.detach() }
+            reviewingQuit = false
+            sender.reply(toApplicationShouldTerminate: quit)
+        }
+        return .terminateLater
+    }
+
+    private func approveTermination() async -> Bool {
         background.refresh()
-        let review = QuitReview(studio: studio)
+        let review = background.enabled ? QuitReview(studio: studio) : await QuitReview.checked(studio: studio)
+        background.refresh()
         var optIn = false
         if !background.enabled, let warning = review.interruption {
             let alert = NSAlert()
@@ -39,17 +52,17 @@ final class AppLifecycle: NSObject, NSApplicationDelegate {
                 "Allow Conductor to keep working after you quit. A menu bar item will start at login. You can turn it off in Global Settings.")
             alert.addButton(withTitle: "Cancel")
             alert.addButton(withTitle: background.status == .requiresApproval ? "Open Login Items…" : "Run in Background")
-                .isEnabled = background.status != .notFound
+                .isEnabled = background.canRegister || background.status == .requiresApproval
             alert.addButton(withTitle: "Stop and Quit").hasDestructiveAction = true
             switch alert.runModal() {
             case .alertSecondButtonReturn:
                 if background.status == .requiresApproval {
                     SMAppService.openSystemSettingsLoginItems()
-                    return .terminateCancel
+                    return false
                 }
                 optIn = true
             case .alertThirdButtonReturn: break
-            default: return .terminateCancel
+            default: return false
             }
         }
         // Only the view owns this work. A successful handoff won't save it.
@@ -59,25 +72,33 @@ final class AppLifecycle: NSObject, NSApplicationDelegate {
             alert.informativeText = warning
             alert.addButton(withTitle: "Keep Editing")
             alert.addButton(withTitle: "Discard and Quit").hasDestructiveAction = true
-            guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
+            guard alert.runModal() == .alertSecondButtonReturn else { return false }
         }
-        guard background.enabled || optIn else { return .terminateNow }
-        Task {
-            guard await background.prepare(allowRegistration: optIn) else {
-                sender.reply(toApplicationShouldTerminate: false)
-                let alert = NSAlert()
-                alert.messageText = "Conductor is staying open"
-                alert.informativeText = background.explanation ??
-                    "Background activity isn’t available. Check Global Settings before quitting."
-                alert.addButton(withTitle: "OK")
-                if background.status == .requiresApproval { alert.addButton(withTitle: "Open Login Items…") }
-                if alert.runModal() == .alertSecondButtonReturn { SMAppService.openSystemSettingsLoginItems() }
-                return
-            }
-            await studio?.detach()
-            sender.reply(toApplicationShouldTerminate: true)
+        guard background.enabled || optIn else { return true }
+        let handoff = await background.handoff(allowRegistration: optIn) {
+            await self.studio?.prepareToDetach() != false
         }
-        return .terminateLater
+        return handoff == .ready || confirmInterruptedHandoff(handoff)
+    }
+
+    private func confirmInterruptedHandoff(_ handoff: BackgroundHandoff) -> Bool {
+        let alert = NSAlert()
+        if handoff.canQuitAnyway {
+            alert.messageText = "Quit without waiting for Conductor?"
+            alert.informativeText = handoff == .mobileBusy
+                ? "Conductor is still updating mobile access. Quit now and the change might not finish."
+                : "The menu bar item hasn’t connected to both services. Quitting may interrupt work, multiplayer hosting or mobile control. Background activity will remain enabled."
+            alert.addButton(withTitle: "Keep Open")
+            alert.addButton(withTitle: "Quit Anyway").hasDestructiveAction = true
+            return alert.runModal() == .alertSecondButtonReturn
+        }
+        alert.messageText = "Conductor is staying open"
+        alert.informativeText = background.explanation ??
+            "Background activity isn’t available. Check Global Settings before quitting."
+        alert.addButton(withTitle: "OK")
+        if background.status == .requiresApproval { alert.addButton(withTitle: "Open Login Items…") }
+        if alert.runModal() == .alertSecondButtonReturn { SMAppService.openSystemSettingsLoginItems() }
+        return false
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -91,6 +112,7 @@ struct QuitReview {
     var active = 0
     var hosting = false
     var mobile = false
+    var pending = false
     var uncertain = false
     var drafts = 0
     var sending = false
@@ -101,6 +123,7 @@ struct QuitReview {
         if let turns = quitWarning(active: active, drafts: 0, settings: false) { reasons.append(turns) }
         if hosting { reasons.append("Quitting stops multiplayer hosting and disconnects guests.") }
         if mobile { reasons.append("Quitting stops mobile control.") }
+        if pending { reasons.append("Project changes are still in progress. Quitting may interrupt work.") }
         if uncertain { reasons.append("Conductor couldn’t check all projects. Quitting may interrupt work.") }
         return reasons.isEmpty ? nil : reasons.joined(separator: "\n")
     }
@@ -121,11 +144,47 @@ extension QuitReview {
             active += project.snapshot.activeCount
             hosting = hosting || project.snapshot.multiplayer.mode == .hosting
             mobile = mobile || project.mobile.running || project.mobile.starting
-            uncertain = uncertain || project.reconnecting || project.mobile.statusUnavailable || project.hasPendingSends
+            uncertain = uncertain || project.reconnecting || project.mobile.statusUnavailable
+            pending = pending || project.client.hasPendingActivity || project.hasPendingSends
             drafts += project.unsentDraftCount
             sending = sending || project.hasPendingSends
             settings = settings || project.settingsDraft?.isProtected == true
         }
+    }
+
+    /// A completed mutation can precede the matching UI event. Before a
+    /// silent shutdown, verify apparently idle projects directly with the host.
+    @MainActor static func checked(studio: Studio?, timeout: Duration = .seconds(2)) async -> Self {
+        let initial = Self(studio: studio)
+        guard initial.interruption == nil, let studio, !studio.projects.isEmpty else { return initial }
+        let clients = studio.projects.values.map(\.client)
+        var active = 0, hosting = false, failed = false
+        do {
+            try await withThrowingTaskGroup(of: (Int, Bool).self) { group in
+                for client in clients {
+                    group.addTask {
+                        let snapshot = try await client.snapshot()
+                        return (snapshot.activeCount, snapshot.multiplayer.mode == .hosting)
+                    }
+                }
+                group.addTask {
+                    try await Task.sleep(for: timeout)
+                    throw CancellationError()
+                }
+                defer { group.cancelAll() }
+                for _ in clients {
+                    if let (turns, hosted) = try await group.next() {
+                        active += turns
+                        hosting = hosting || hosted
+                    }
+                }
+            }
+        } catch { failed = true }
+        var review = Self(studio: studio)
+        review.active = max(review.active, active)
+        review.hosting = review.hosting || hosting
+        review.uncertain = review.uncertain || failed
+        return review
     }
 }
 
