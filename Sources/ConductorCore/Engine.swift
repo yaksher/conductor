@@ -1,14 +1,14 @@
 import Foundation
 
-public struct PendingApproval: Identifiable, Hashable, Sendable {
+public struct PendingApproval: Codable, Identifiable, Hashable, Sendable {
     /// RPC IDs can be reused after resolution or reconnection.
-    public let lifetimeID = UUID()
+    public private(set) var lifetimeID = UUID()
     public var agentID: String
     public var request: Approval
     public var id: JSONValue { request.id }
 }
 
-public struct ProjectSnapshot: Sendable {
+public struct ProjectSnapshot: Codable, Sendable {
     public var state: ProjectState
     public var tickets: [Ticket]
     public var connection: Connection
@@ -36,14 +36,18 @@ public struct ProjectSnapshot: Sendable {
     }
 }
 
-public enum ProjectEvent: Sendable {
+public enum ProjectEvent: Codable, Sendable {
     case snapshot(ProjectSnapshot)
+    /// The host connection is unavailable until the next resync.
+    case reconnecting
+    /// The client missed events. Re-read any open transcript and board pages.
+    case resync(ProjectSnapshot)
     case items([TranscriptItem])
     case post(BoardPost)
     case issue(String)
 }
 
-public enum AgentControl: Sendable { case pause, resume, stop }
+public enum AgentControl: String, Codable, Sendable { case pause, resume, stop }
 
 /// One serialized dispatcher owns a project's durable state. Every provider wait
 /// may be interleaved with pause, message delivery, turn completion and shutdown.
@@ -51,7 +55,8 @@ public actor ProjectEngine {
     nonisolated let mobileAccess = MobileAccess()
     public nonisolated let location: ProjectLocation
     public nonisolated let events: AsyncStream<ProjectEvent>
-    let output: AsyncStream<ProjectEvent>.Continuation
+    private let output: AsyncStream<ProjectEvent>.Continuation
+    private(set) var eventSequence: Int64 = 0
     let providerFactory: @Sendable () -> any InferenceProvider
     let journal: ProjectJournal
     let ticketStore: TicketStore
@@ -185,13 +190,20 @@ public actor ProjectEngine {
         return result
     }
 
+    // Count at the source. An attachment can read the snapshot and its exact
+    // cursor in one actor turn even when the host is still draining the stream.
+    func emit(_ event: ProjectEvent) {
+        eventSequence += 1
+        output.yield(event)
+    }
+
     func publish() {
         refreshMobileAccess()
         publishMultiplayer()
         monitorCapacity()
-        output.yield(.snapshot(snapshot()))
+        emit(.snapshot(snapshot()))
     }
-    func issue(_ message: String) { output.yield(.issue(message)) }
+    func issue(_ message: String) { emit(.issue(message)) }
 
     /// If durability fails, stop dispatching. Recovery requires reopening the
     /// project rather than continuing to edit behind an out-of-date journal.
@@ -360,7 +372,7 @@ public actor ProjectEngine {
             state = next
             threadMap.removeValue(forKey: thread)
             completedTurns[id] = nil
-            output.yield(.items([row]))
+            emit(.items([row]))
             publish()
             Task { [provider] in await provider?.release(thread: thread) }
         } catch {

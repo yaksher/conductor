@@ -2,8 +2,8 @@ import Foundation
 
 /// A single command item can produce multiple requests, including input to a
 /// running process. Use the original RPC ID to correlate each response.
-public struct Approval: Identifiable, Hashable, Sendable {
-    public enum Kind: String, Sendable {
+public struct Approval: Codable, Identifiable, Hashable, Sendable {
+    public enum Kind: String, Codable, Sendable {
         case command = "item/commandExecution/requestApproval"
         case files = "item/fileChange/requestApproval"
         case permissions = "item/permissions/requestApproval"
@@ -26,6 +26,17 @@ public struct Approval: Identifiable, Hashable, Sendable {
         self.kind = kind
         self.params = params
         self.item = item["id"].string != nil && item["id"] == params["itemId"] ? item : .null
+    }
+
+    public init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        guard let request = try Approval(id: fields.decode(JSONValue.self, forKey: .id),
+                                         method: fields.decode(String.self, forKey: .kind),
+                                         params: fields.decode(JSONValue.self, forKey: .params),
+                                         item: fields.decode(JSONValue.self, forKey: .item)) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid approval."))
+        }
+        self = request
     }
 
     public var method: String { kind.rawValue }

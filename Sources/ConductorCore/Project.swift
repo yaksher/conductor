@@ -94,7 +94,7 @@ public struct ModelSelection: Hashable, Codable, Sendable {
     }
 }
 
-public struct ModelOption: Identifiable, Hashable, Sendable {
+public struct ModelOption: Codable, Identifiable, Hashable, Sendable {
     public var id: String
     public var name: String
     public var efforts: [String]

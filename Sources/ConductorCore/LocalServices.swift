@@ -25,7 +25,7 @@ extension ProjectEngine {
                 return saved
             }
             lastReports[sender.id] = text.trimmed
-            output.yield(.items([saved]))
+            emit(.items([saved]))
             publish()
             pump()
         } catch {
@@ -163,7 +163,7 @@ extension ProjectEngine {
             if state.participation != nil { try journal.save(state) }
             return saved
         }
-        output.yield(.post(saved))
+        emit(.post(saved))
         return saved
     }
 

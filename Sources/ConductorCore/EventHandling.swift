@@ -137,7 +137,7 @@ extension ProjectEngine {
             if saved.streaming { streams[key] = saved }
             else { streams.removeValue(forKey: key) }
             changed.remove(key)
-            output.yield(.items([saved]))
+            emit(.items([saved]))
         } catch { failStorage(error) }
     }
 
@@ -165,7 +165,7 @@ extension ProjectEngine {
         streamFlush = nil
         let updated = changed.compactMap { streams[$0] }
         changed.removeAll(keepingCapacity: true)
-        if !updated.isEmpty { output.yield(.items(updated)) }
+        if !updated.isEmpty { emit(.items(updated)) }
     }
 
     func finishStreams(_ agentID: String, turn: String?) {

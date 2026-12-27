@@ -1,6 +1,6 @@
 import Foundation
 
-public struct Assignment: Sendable {
+public struct Assignment: Codable, Sendable {
     public var name: String
     public var prompt: String
     public var role: AgentRole
@@ -186,8 +186,8 @@ extension ProjectEngine {
                 try journal.save(state)
                 return (showInChat ? try journal.put(item) : nil, try post.map { try journal.post($0, session: state.participation?.key) })
             }
-            if let saved { output.yield(.items([saved])) }
-            if let added { output.yield(.post(added)) }
+            if let saved { emit(.items([saved])) }
+            if let added { emit(.post(added)) }
             publish()
             pump()
             return added

@@ -2,17 +2,17 @@ import Foundation
 
 /// Session-only UI state. Deliberately absent from ProjectState, agent messages
 /// and the project journal. The parent is fixed when the chat opens.
-public struct SideChat: Identifiable, Equatable, Sendable {
+public struct SideChat: Codable, Identifiable, Equatable, Sendable {
     public static let maxContextBytes = 32 * 1024
     public static let maxMessageBytes = 16 * 1024
 
-    public struct Message: Identifiable, Equatable, Sendable {
-        public let id = UUID()
+    public struct Message: Codable, Identifiable, Equatable, Sendable {
+        public private(set) var id = UUID()
         public let isUser: Bool
         public let text: String
     }
 
-    public let id = UUID()
+    public private(set) var id = UUID()
     public let title: String
     public let context: String
     public let approvalID: UUID?
@@ -28,6 +28,12 @@ public struct SideChat: Identifiable, Equatable, Sendable {
     var access: SideAccess?
     public internal(set) var isRunning = false
     public internal(set) var error: String?
+
+    // A client receives the conversation, never the capability or checkout
+    // identity used by the engine to authorize reads during a reply.
+    private enum CodingKeys: String, CodingKey {
+        case id, title, context, approvalID, messages, model, parentID, parentName, override, isRunning, error
+    }
 }
 
 extension Approval {

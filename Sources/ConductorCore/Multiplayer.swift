@@ -1,11 +1,11 @@
 import CryptoKit
 import Foundation
 
-public enum MultiplayerMode: String, Hashable, Sendable {
+public enum MultiplayerMode: String, Codable, Hashable, Sendable {
     case solo, hosting, joining, joined, disconnected
 }
 
-public struct MultiplayerStatus: Hashable, Sendable {
+public struct MultiplayerStatus: Codable, Hashable, Sendable {
     public internal(set) var mode: MultiplayerMode = .solo
     public internal(set) var machineID = "host"
     public internal(set) var name = ""
