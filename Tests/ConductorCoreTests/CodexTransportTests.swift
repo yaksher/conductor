@@ -11,6 +11,28 @@ final class CodexTransportTests: XCTestCase {
                        arguments: ["-I", "-u", "-c", Self.script, mode])
     }
 
+    func testManagementInitialAccountBoundaryUsesWireOrder() async throws {
+        for validating in [true, false] {
+            let transport = CodexTransport(executable: URL(fileURLWithPath: "/usr/bin/python3"),
+                arguments: ["-I", "-u", "-c", Self.script, "account-events"],
+                validatingInitialAccount: validating)
+            try await transport.start()
+            var phases: [String] = []
+            var events = transport.events.makeAsyncIterator()
+            for _ in 0..<2 {
+                _ = try await transport.call("account/read", params: ["refreshToken": false])
+                while let event = await events.next() {
+                    guard case .notification(let method, let params) = event else { continue }
+                    if method == "barrier" { break }
+                    if let phase = params["phase"].string { phases.append(phase) }
+                }
+            }
+            await transport.stop()
+            XCTAssertEqual(phases, validating ? ["later", "initial", "later"] :
+                            ["initial", "later", "initial", "later"])
+        }
+    }
+
     private static let script = #"""
     import json, os, signal, subprocess, sys, time
     def send(value):
@@ -42,7 +64,12 @@ final class CodexTransportTests: XCTestCase {
             respond(req, params)
         elif method == "account/read":
             assert params == {"refreshToken": False}
+            if sys.argv[1] == "account-events":
+                send({"method":"account/updated","params":{"phase":"initial"}})
             respond(req, {"account": {"type": "chatgpt"}, "userId": "user"})
+            if sys.argv[1] == "account-events":
+                send({"method":"account/updated","params":{"phase":"later"}})
+                send({"method":"barrier"})
         elif method == "account/rateLimits/read":
             assert params == {"excludeResetCreditDetails": True}
             respond(req, {"accountId": "account", "rateLimits": {"primary": {"usedPercent": 7}}})

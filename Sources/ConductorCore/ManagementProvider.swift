@@ -73,7 +73,9 @@ actor ManagementProviders {
     private var channels = [UUID: Channel]()
     private var stopping = false
 
-    init(makeProvider: @escaping @Sendable () -> any InferenceProvider = { CodexProvider() }) {
+    init(makeProvider: @escaping @Sendable () -> any InferenceProvider = {
+        CodexProvider(transport: CodexTransport(validatingInitialAccount: true))
+    }) {
         self.makeProvider = makeProvider
     }
 
