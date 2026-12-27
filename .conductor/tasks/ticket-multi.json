@@ -10,7 +10,7 @@
     "P1"
   ],
   "parentID" : "artifacts",
-  "status" : "todo",
+  "status" : "inProgress",
   "title" : "Enable multi-status filters and show running worker count",
-  "updatedAt" : "2026-12-27T01:32:19.353Z"
+  "updatedAt" : "2026-12-27T01:32:19.530Z"
 }
