@@ -49,6 +49,8 @@ Every message between agents carries the sender’s identity, role and path. Add
 
 Agents have [direct project tools and a shell interface](docs/tools.md). They are instructed to batch work, run independent jobs in the background and use a script when a batch is a poor fit. `project_batch` supports ordered and parallel calls.
 
+Open the inspector (⌥⌘I) to [browse files shared in chat](docs/artifacts.md), jump to a source message, or pin a local file, folder or app. A pinned build follows the same path across rebuilds.
+
 ### Side chats
 
 Choose **Project → New Side Chat** (⌥⌘J) for a blank conversation. To ask about a specific message, click the two bubbles beside its Copy button or right-click and choose **Start Side Chat from Message**. Expand **Message context** to review the text before sending. Conductor includes up to 32 KiB of the selected text and marks any truncation. Attachments, tool details and neighboring messages stay out.

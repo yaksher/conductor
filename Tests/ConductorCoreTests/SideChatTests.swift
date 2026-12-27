@@ -63,6 +63,17 @@ final class SideChatTests: XCTestCase {
         XCTAssertEqual(remaining.map(\.id), [b])
     }
 
+    func testSideChatLinksStayOutOfProjectArtifacts() async throws {
+        let (engine, _, _) = try await setup()
+        let chat = try await engine.openSideChat(title: "Private", context: "[Context](context.pdf)")
+        try await engine.sendSideChat(chat, text: "[Private file](private.pdf)")
+        try await eventually { await engine.snapshot().sideChats[0].messages.count == 2 }
+        let state = await engine.snapshot().state
+        let page = try ArtifactPage.read(location: engine.location, state: state)
+        XCTAssertTrue(page.items.isEmpty)
+        XCTAssertNil(page.before)
+    }
+
     func testBusyAndCancellationAllowRetryWithoutDuplicatingQuestions() async throws {
         let (engine, _, replies) = try await setup()
         let held = try await engine.openSideChat(title: "held")

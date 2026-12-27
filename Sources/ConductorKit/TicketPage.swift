@@ -104,10 +104,11 @@ struct TicketPage: View {
                 if outline.rows.isEmpty {
                     ContentUnavailableView.search(text: query)
                 } else {
+                    let index = TicketAgents(project.snapshot)
                     OverflowScrollView {
                         LazyVStack(spacing: 0) {
                             ForEach(outline.rows) { row in
-                                TicketRow(project: project, row: row, folded: collapsed.contains(row.id)) {
+                                TicketRow(project: project, row: row, links: index[row.ticket], folded: collapsed.contains(row.id)) {
                                     if !collapsed.insert(row.id).inserted { collapsed.remove(row.id) }
                                 }
                                 Line()
@@ -140,11 +141,22 @@ struct TicketPage: View {
 private struct TicketRow: View {
     var project: ProjectWindow
     var row: TaskOutline.Row
+    var links: [TicketAgents.Link]
     var folded: Bool
     var toggle: () -> Void
     private var ticket: Ticket { row.ticket }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            if ticket.assignee != nil || !links.isEmpty {
+                TicketAgentList(project: project, ticket: ticket, links: links)
+                    .padding(.leading, 52).padding(.trailing, 24).padding(.bottom, 7)
+            }
+        }.padding(.leading, CGFloat(min(8, row.depth)) * 18)
+    }
+
+    private var header: some View {
         HStack(spacing: 7) {
             if row.hasChildren {
                 IconButton(folded ? "chevron.right" : "chevron.down", folded ? "Expand" : "Collapse", size: 10, action: toggle)
@@ -178,12 +190,7 @@ private struct TicketRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 9)
                 .contentShape(Rectangle())
             }.buttonStyle(.plain)
-            if let id = ticket.assignee, let agent = project.visibleAgents.first(where: { $0.id == id }) {
-                Button { project.show(id) } label: {
-                    Label(agent.name, systemImage: agent.role.symbol).font(.callout).lineLimit(1)
-                        .frame(maxWidth: 120, alignment: .trailing).padding(4)
-                }.buttonStyle(HoverStyle()).foregroundStyle(Color.mutedInk)
-            } else if !ticket.status.terminal && !project.remoteMode {
+            if !project.remoteMode && !ticket.status.terminal && !links.contains(where: { $0.id == ticket.assignee }) {
                 Button("Assign") { project.addWorker(ticket: ticket.id) }.buttonStyle(.borderless)
             }
             Menu {
@@ -195,7 +202,7 @@ private struct TicketRow: View {
                 Button("Copy ID") { project.copy(ticket.id) }
             } label: { Symbol("ellipsis").frame(width: 19, height: 23) }
                 .discreetMenu().accessibilityLabel("Ticket actions")
-        }.padding(.leading, CGFloat(min(8, row.depth)) * 18)
+        }
     }
 }
 

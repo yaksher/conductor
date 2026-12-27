@@ -10,11 +10,33 @@ struct Inspector: View {
     var body: some View {
         OverflowScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    Text("Thread details").fontWeight(.semibold)
-                    Spacer()
-                    IconButton("xmark", "Close inspector", size: 12) { project.inspectorVisible = false }
+                InspectorArtifacts(project: project)
+                Line()
+                tickets
+                if !project.children.isEmpty || agent.role.canSpawnSubagents {
+                    Line()
+                    HStack {
+                        GroupHeading(agent.role == .worker ? "Subagents" : "Delegated threads")
+                        Spacer()
+                        if agent.role.canSpawnSubagents && !agent.retired && project.canUseAgentControls {
+                            IconButton("plus", "Spawn a subagent", size: 12) {
+                                project.sheet = .dispatch(.subagent, parent: agent.id, workspace: agent.workspaceID, ticket: nil)
+                            }
+                        }
+                    }
+                    ForEach(project.children) { child in
+                        Button { project.show(child.id) } label: {
+                            HStack(spacing: 6) {
+                                Symbol(child.role.symbol, size: 12)
+                                Text(child.name).lineLimit(1)
+                                Spacer()
+                                StateMark(agent: child, approval: project.snapshot.approvals.contains { $0.agentID == child.id })
+                            }
+                        }.buttonStyle(.plain)
+                    }
                 }
+                Line()
+                Text("Thread details").fontWeight(.semibold)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(agent.name).font(.system(size: 17, weight: .semibold)).lineLimit(2)
                     Text(agent.path).font(.system(size: 11, design: .monospaced)).lineLimit(3)
@@ -41,52 +63,41 @@ struct Inspector: View {
                 entry("doc.text.magnifyingglass", "Review changes") { project.sheet = .diff(workspace: agent.workspaceID) }
                 entry("folder", "Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([project.directory]) }
                 entry("doc.richtext", "Preview HTML…") { project.chooseDemo() }
-                if !project.children.isEmpty || agent.role.canSpawnSubagents {
-                    Line()
-                    HStack {
-                        GroupHeading(agent.role == .worker ? "Subagents" : "Delegated threads")
-                        Spacer()
-                        if agent.role.canSpawnSubagents && !agent.retired {
-                            IconButton("plus", "Spawn a subagent", size: 12) {
-                                project.sheet = .dispatch(.subagent, parent: agent.id, workspace: agent.workspaceID, ticket: nil)
-                            }
-                        }
-                    }
-                    ForEach(project.children) { child in
-                        Button { project.show(child.id) } label: {
-                            HStack(spacing: 6) {
-                                Symbol(child.role.symbol, size: 12)
-                                Text(child.name).lineLimit(1)
-                                Spacer()
-                                StateMark(agent: child, approval: project.snapshot.approvals.contains { $0.agentID == child.id })
-                            }
-                        }.buttonStyle(.plain)
-                    }
-                }
-                Line()
-                HStack {
-                    GroupHeading(agent.role == .conductor ? "Open tickets" : "Assigned tickets")
-                    Spacer()
-                    IconButton("plus", "Create a ticket", size: 12) {
-                        project.sheet = .ticket(.init(title: ""))
-                    }
-                }
-                let tickets = agent.role == .conductor ? project.tickets.filter { !$0.status.terminal } : project.myTickets
-                if tickets.isEmpty {
-                    Text("No tickets").font(.callout).foregroundStyle(Color.faintInk)
-                } else {
-                    ForEach(tickets.prefix(10)) { ticket in
-                        Button { project.sheet = .ticket(ticket) } label: {
-                            HStack(alignment: .top) {
-                                Symbol(ticket.status.icon, size: 12).foregroundStyle(ticket.status.color)
-                                Text(ticket.title).lineLimit(2).multilineTextAlignment(.leading)
-                            }
-                        }.buttonStyle(.plain)
-                    }
-                    Button("All tickets") { project.select(.tickets) }.buttonStyle(.borderless)
-                }
             }.padding(.horizontal, 18).padding(.top, 10).padding(.bottom, 24)
         }.background(Color.canvas)
+    }
+
+    private var tickets: some View {
+        let index = TicketAgents(project.snapshot)
+        let tickets = agent.role == .conductor ? project.tickets.filter { !$0.status.terminal } : project.myTickets
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                GroupHeading(agent.role == .conductor ? "Open tickets" : "Assigned tickets")
+                Spacer()
+                Button("All tickets") { project.select(.tickets) }.buttonStyle(.borderless).font(.callout)
+                if !project.remoteMode {
+                    IconButton("plus", "Create a ticket", size: 12) { project.sheet = .ticket(.init(title: "")) }
+                }
+            }
+            if tickets.isEmpty {
+                Text("No tickets").font(.callout).foregroundStyle(Color.faintInk)
+            }
+            ForEach(tickets.prefix(10)) { ticket in
+                let links = index[ticket]
+                VStack(alignment: .leading, spacing: 3) {
+                    Button { project.sheet = .ticket(ticket) } label: {
+                        HStack(alignment: .top, spacing: 7) {
+                            Symbol(ticket.status.icon, size: 12).foregroundStyle(ticket.status.color)
+                            Text(ticket.title).lineLimit(2).multilineTextAlignment(.leading)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain).help("\(ticket.status.title) · \(ticket.title)")
+                    if ticket.assignee != nil || !links.isEmpty {
+                        TicketAgentList(project: project, ticket: ticket, links: links).padding(.leading, 16)
+                    }
+                }
+            }
+        }
     }
 
     private func entry(_ icon: String, _ title: String, _ action: @escaping () -> Void) -> some View {
