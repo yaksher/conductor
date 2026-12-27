@@ -2,7 +2,11 @@
   "assignee" : "worker-14d0cc85-5a8",
   "createdAt" : "2026-12-27T04:06:22.677Z",
   "dependencies" : [
-
+    "daemon-runtime",
+    "daemon-api",
+    "daemon-view",
+    "daemon-management",
+    "daemon-background"
   ],
   "details" : "P1. Bundled disconnect/reconnect, service shutdown, regression and user guides. Fixture + docs ready in 5552025. Awaiting DaemonRuntime, ProjectClient and complete bundle build to run scripts/test-daemons.sh and the updated suite. Baseline 338 tests, 6 skipped, 0 failures.",
   "id" : "daemon-check",
@@ -10,7 +14,7 @@
 
   ],
   "parentID" : "daemon-split",
-  "status" : "blocked",
+  "status" : "todo",
   "title" : "Integration and verification",
-  "updatedAt" : "2026-12-27T04:13:53.150Z"
+  "updatedAt" : "2026-12-27T04:14:01.394Z"
 }
