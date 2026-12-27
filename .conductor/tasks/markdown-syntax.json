@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T05:53:48.893Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Language-aware colors in light/dark, preserve text/copy/selection/spacing, safe fallback and bounded cost. Test common languages and unsupported input.",
+  "id" : "markdown-syntax",
+  "labels" : [
+
+  ],
+  "parentID" : "desktop-responsiveness",
+  "status" : "todo",
+  "title" : "P1 Highlight Markdown code blocks in transcript and composer",
+  "updatedAt" : "2026-12-27T05:53:48.894Z"
+}
