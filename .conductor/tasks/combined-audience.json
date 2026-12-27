@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-24ef9260-1ec",
   "createdAt" : "2026-12-27T01:32:01.921Z",
   "dependencies" : [
     "mobile-check",
@@ -15,5 +16,5 @@
   "parentID" : "audiences",
   "status" : "todo",
   "title" : "Integrate message audiences, session visibility, ticket filters and counts",
-  "updatedAt" : "2026-12-27T01:52:59.603Z"
+  "updatedAt" : "2026-12-27T02:11:31.171Z"
 }
