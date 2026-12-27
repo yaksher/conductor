@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-c2584791-b5e",
   "createdAt" : "2026-12-27T04:52:34.915Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "menu-recovery",
   "status" : "todo",
   "title" : "Restore management provider lifecycle for all workers",
-  "updatedAt" : "2026-12-27T04:52:34.917Z"
+  "updatedAt" : "2026-12-27T04:52:35.361Z"
 }
