@@ -208,7 +208,7 @@ private struct TranscriptView: View {
                     if agent.role == .worker && project.children.contains(where: { $0.role == .subagent }) {
                         SubagentsRow(project: project)
                     }
-                    Color.clear.frame(height: 1).id("bottom")
+                    Color.clear.frame(height: 1)
                 }
                 .frame(maxWidth: 770, alignment: .leading)
                 .padding(.horizontal, 26).padding(.vertical, 16)
@@ -218,8 +218,6 @@ private struct TranscriptView: View {
             .onChange(of: conversation.revision, initial: true) {
                 if let target = conversation.historyTarget {
                     proxy.scrollTo(target, anchor: .center)
-                } else if following {
-                    proxy.scrollTo("bottom", anchor: .bottom)
                 }
             }
             .task(id: readingLatest) {
@@ -230,7 +228,6 @@ private struct TranscriptView: View {
                     Button {
                         following = true
                         if conversation.historyTarget != nil { project.show(agent.id) }
-                        else { proxy.scrollTo("bottom", anchor: .bottom) }
                     } label: {
                         HStack(spacing: 5) {
                             Symbol("arrow.down", size: 12)
@@ -246,22 +243,38 @@ private struct TranscriptView: View {
     }
 }
 
-private struct ScrollObserver: NSViewRepresentable {
+struct ScrollObserver: NSViewRepresentable {
     @Binding var following: Bool
     final class Observer: NSView {
         var follow: Binding<Bool>?
         weak var scroll: NSScrollView?
-        private var lastHeight: CGFloat = 0
+        private var pending = false
+        private var wasFollowing = false
+
+        func update(_ binding: Binding<Bool>) {
+            follow = binding
+            if binding.wrappedValue && !wasFollowing { resized() }
+            wasFollowing = binding.wrappedValue
+        }
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             NotificationCenter.default.removeObserver(self)
-            guard window != nil, let scroll = enclosingScrollView, let document = scroll.documentView else { return }
+            scroll = nil
+            guard window != nil, let scroll = enclosingScrollView else { return }
+            observe(scroll)
+        }
+        func observe(_ scroll: NSScrollView) {
+            guard let document = scroll.documentView else { return }
             self.scroll = scroll
             document.postsFrameChangedNotifications = true
             NotificationCenter.default.addObserver(self, selector: #selector(scrolled),
                                                   name: NSScrollView.didLiveScrollNotification, object: scroll)
             NotificationCenter.default.addObserver(self, selector: #selector(resized),
                                                   name: NSView.frameDidChangeNotification, object: document)
+            scroll.contentView.postsFrameChangedNotifications = true
+            NotificationCenter.default.addObserver(self, selector: #selector(resized),
+                                                  name: NSView.frameDidChangeNotification, object: scroll.contentView)
+            resized()
         }
         @objc func scrolled() {
             guard let scroll, let document = scroll.documentView else { return }
@@ -269,19 +282,23 @@ private struct ScrollObserver: NSViewRepresentable {
             follow?.wrappedValue = distance < 38
         }
         @objc func resized() {
-            guard let scroll, let document = scroll.documentView else { return }
-            let height = document.frame.height
-            guard abs(lastHeight - height) > 1 else { return }
-            lastHeight = height
-            guard follow?.wrappedValue == true else { return }
+            // Lazy rows and the composer can both change size in one layout pass.
+            // Read the final geometry once, including the transcript's bottom padding.
+            guard scroll != nil, follow?.wrappedValue == true, !pending else { return }
+            pending = true
             DispatchQueue.main.async { [weak self] in
-                guard self?.follow?.wrappedValue == true, let scroll = self?.scroll, let doc = scroll.documentView else { return }
-                let offset = max(0, doc.frame.height - scroll.contentView.bounds.height)
-                scroll.contentView.scroll(to: NSPoint(x: 0, y: offset))
-                scroll.reflectScrolledClipView(scroll.contentView)
+                guard let self else { return }
+                self.pending = false
+                guard self.follow?.wrappedValue == true, let scroll = self.scroll,
+                      let doc = scroll.documentView else { return }
+                let clip = scroll.contentView
+                let offset = max(0, doc.frame.height - clip.bounds.height)
+                guard abs(clip.bounds.minY - offset) > 0.5 else { return }
+                clip.scroll(to: NSPoint(x: clip.bounds.minX, y: offset))
+                scroll.reflectScrolledClipView(clip)
             }
         }
     }
-    func makeNSView(context: Context) -> Observer { let v = Observer(); v.follow = $following; return v }
-    func updateNSView(_ nsView: Observer, context: Context) { nsView.follow = $following }
+    func makeNSView(context: Context) -> Observer { Observer() }
+    func updateNSView(_ nsView: Observer, context: Context) { nsView.update($following) }
 }
