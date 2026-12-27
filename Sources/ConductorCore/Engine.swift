@@ -49,6 +49,9 @@ public actor ProjectEngine {
     var ticketByID: [String: Ticket]
     var connection: Connection = .offline
     var account: AccountSummary?
+    var accountGeneration = 0
+    var lastLimitRead: Date?
+    var pendingLimits: [AccountSummary.UsageWindow] = []
     var models = [ModelOption]()
     var approvals = [PendingApproval]()
     var provider: (any InferenceProvider)?
@@ -180,8 +183,14 @@ public actor ProjectEngine {
 
     public func refreshAccount() async throws {
         guard let provider else { throw ConductorError("Connect Codex first.") }
+        accountGeneration += 1
+        let generation = accountGeneration
+        account = nil
+        pendingLimits = []
+        lastLimitRead = nil
+        publish()
         let summary = try await provider.account()
-        guard self.provider === provider else { return }
+        guard self.provider === provider, accountGeneration == generation else { return }
         guard let summary else {
             account = nil
             models = []
@@ -190,16 +199,13 @@ public actor ProjectEngine {
             return
         }
         let available = try await provider.models()
-        guard self.provider === provider else { return }
+        guard self.provider === provider, accountGeneration == generation else { return }
         account = summary
         connection = .ready
         models = available
         publish()
         pump()
-        if let status = try? await provider.limits(), self.provider === provider, connection == .ready {
-            account?.windows = status
-            publish()
-        }
+        await refreshUsage()
     }
 
     public func beginLogin() async throws -> URL {

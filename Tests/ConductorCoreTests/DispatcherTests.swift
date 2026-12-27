@@ -31,7 +31,29 @@ actor TestProvider: InferenceProvider {
     init() { (events, pipe) = AsyncStream.makeStream() }
     func connect() async throws {}
     func account() async throws -> AccountSummary? { signedIn ? AccountSummary(plan: "test") : nil }
-    func limits() async throws -> [AccountSummary.UsageWindow] { [] }
+    var report = LimitReport(windows: [])
+    var limitReads = 0
+    private var limitGate: AsyncStream<Void>?
+    func delayLimits(until gate: AsyncStream<Void>) { limitGate = gate }
+    var tokenReads = 0
+    var tokenDays: [DailyTokens]?
+    func setUsage(_ report: LimitReport, days: [DailyTokens]? = nil) {
+        self.report = report
+        tokenDays = days
+    }
+    func limits() async throws -> LimitReport {
+        limitReads += 1
+        let snapshot = report
+        if let gate = limitGate {
+            limitGate = nil
+            for await _ in gate { break }
+        }
+        return snapshot
+    }
+    func dailyUsage() async throws -> [DailyTokens]? {
+        tokenReads += 1
+        return tokenDays
+    }
     func models() async throws -> [ModelOption] { [.init(id: "test", name: "Test", efforts: ["low", "high"], isDefault: true)] }
     func login() async throws -> URL { URL(string: "https://example.invalid")! }
     func cancelLogin() async throws {}

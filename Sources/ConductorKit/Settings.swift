@@ -279,21 +279,14 @@ struct SettingsSheet: View {
             if !info.isEmpty { Text(info).foregroundStyle(Color.mutedInk) }
             if !account.windows.isEmpty {
                 GroupHeading("Codex usage")
-                ForEach(Array(account.windows.enumerated()), id: \.offset) { _, window in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text(duration(window.duration)).fontWeight(.medium)
-                            Spacer()
-                            Text("\(max(0, 100 - window.used))% left").monospacedDigit()
-                        }
-                        ProgressView(value: min(1, max(0, 1 - Double(window.used) / 100)))
-                        if let date = window.resets {
-                            Text("Resets \(date.formatted(date: .abbreviated, time: .shortened))")
-                                .font(.caption).foregroundStyle(Color.mutedInk)
-                        }
+                TimelineView(.everyMinute) { tick in
+                    ForEach(account.windows) { window in
+                        UsageRow(window: window, now: tick.date)
                     }
                 }
             }
+            Button("Refresh account") { project.run { try await project.engine.refreshAccount() } }
+        } else if project.connected {
             Button("Refresh account") { project.run { try await project.engine.refreshAccount() } }
         } else { ConnectionBanner(project: project) }
         Text("Conductor uses your existing local Codex sign-in. Only ChatGPT sessions can start turns. Account credentials are managed by Codex.")
@@ -301,13 +294,6 @@ struct SettingsSheet: View {
         if let binary = CodexTransport.findExecutable() {
             Text(binary.path).font(.caption.monospaced()).foregroundStyle(Color.faintInk).textSelection(.enabled)
         }
-    }
-
-    private func duration(_ minutes: Int?) -> String {
-        guard let minutes else { return "Current window" }
-        if minutes.isMultiple(of: 1440) { return "\(minutes / 1440)-day limit" }
-        if minutes.isMultiple(of: 60) { return "\(minutes / 60)-hour limit" }
-        return "\(minutes)-minute limit"
     }
 
     @ViewBuilder private var schedules: some View {

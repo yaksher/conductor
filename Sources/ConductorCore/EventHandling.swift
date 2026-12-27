@@ -9,6 +9,9 @@ extension ProjectEngine {
         case .disconnected(let reason):
             await disconnect(reason)
         case .accountChanged, .loginEnded:
+            accountGeneration += 1
+            account = nil
+            publish()
             if case .loginEnded(let error) = event, let error {
                 connection = .signedOut
                 publish()
@@ -19,7 +22,7 @@ extension ProjectEngine {
                 catch { await self?.issue(error.localizedDescription) }
             }
         case .limits(let windows):
-            if !windows.isEmpty { account?.windows = windows; publish() }
+            await updateLimits(windows)
         case .threadClosed(let thread):
             if let id = threadMap[thread], state.agents[id]?.run != nil {
                 failRun(id, error: "Codex closed this thread while a turn was running.")

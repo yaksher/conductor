@@ -20,6 +20,12 @@ A native Mac workspace for running a team of local Codex threads. Talk to the co
 
 **Ticket edits make local Git commits automatically** under `.conductor/tasks/` on the primary checkout’s current branch. Each ticket has its own JSON file. Keep secrets out of tickets, assignments, shared notes, board messages and prompts. Model calls use your ChatGPT account allowance. Local execution still sends model inputs and tool results to Codex.
 
+## Account usage
+
+Click the gauge beside Settings to see Codex limits and local reset times. The gauge shows the percentage left in the most constrained current Codex window. Select a window to inspect its **Limit used** chart, or choose **Daily tokens** for account-wide counts where available. Hover over the chart or focus it and use the arrow keys to inspect values.
+
+[Usage history](docs/usage.md) stays on this Mac. A reset time passing alone never counts as a fresh reading.
+
 ## Working with the team
 
 | Role | How it works |

@@ -40,6 +40,15 @@ final class CodexTransportTests: XCTestCase {
         params = req.get("params")
         if method == "echo":
             respond(req, params)
+        elif method == "account/read":
+            assert params == {"refreshToken": False}
+            respond(req, {"account": {"type": "chatgpt"}, "userId": "user"})
+        elif method == "account/rateLimits/read":
+            assert params == {"excludeResetCreditDetails": True}
+            respond(req, {"accountId": "account", "rateLimits": {"primary": {"usedPercent": 7}}})
+        elif method == "account/usage/read":
+            assert params == {}
+            respond(req, {"dailyUsageBuckets": [{"startDate": "2026-12-20", "tokens": 1000000}]})
         elif method == "pid":
             respond(req, os.getpid())
         elif method == "reverse":
@@ -107,6 +116,19 @@ final class CodexTransportTests: XCTestCase {
         XCTAssertTrue(path.allSatisfy { $0.hasPrefix("/") })
         XCTAssertTrue(path.contains("/example/bin"))
         XCTAssertEqual(path.filter { $0 == "/usr/bin" }.count, 1)
+    }
+
+    func testUsageProtocolOverSyntheticStdio() async throws {
+        let client = CodexProvider(transport: server())
+        addTeardownBlock { await client.stop() }
+        try await client.connect()
+        let account = try await client.account()
+        let report = try await client.limits()
+        let days = try await client.dailyUsage()
+        XCTAssertEqual(account?.userID, "user")
+        XCTAssertEqual(report.accountID, "account")
+        XCTAssertEqual(report.windows.first?.remaining, 93)
+        XCTAssertEqual(days?.first?.count, 1_000_000)
     }
 
     func testHandshakeLargeUnicodeAndNull() async throws {
