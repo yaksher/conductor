@@ -5,13 +5,13 @@
     "command-explain",
     "side-chat-ui"
   ],
-  "details" : "Verified at 7ae61e9. Debug and release each ran 126 Core tests (121 passed, 5 live opt-in skips) and 32 Kit tests (30 passed). Two existing WebKit content-rule failures reproduced through direct xctest and against the baseline primary checkout under this sandbox. Side-chat isolation, independent follow-ups, no-tool fake RPC, approval lifetime/decisions, active-only local slot, retry/cancel/error/close/reap and native 1220pt and 800pt fixtures passed. The release candidate is at dist/Conductor.app in the side-chat worktree and passes strict deep signing verification. Release build omitted dSYMs and packaging reused the unchanged existing icon when iconutil rejected the generated iconset. Bundled doctor confirmed the app-server handshake with a fresh temporary Codex home. The normal-home app-server exited here and no authenticated turn was verified. Shared one-off scheduler accounting is covered by slot-explanations.",
+  "details" : "Reverified shared feature branch conductor/command-explanation-05af845a-edc at 7ae61e9 with no source changes. Both debug and release: Core 121 passed, 5 opt-in live skipped; Kit 30 passed, 2 existing WebKit rule failures reproduced on the primary baseline under this sandbox. Existing tests verify scoped independent histories, fake-RPC tool isolation, retry, cancellation, timeout, close/shutdown reaping and exact approval lifetime. A standalone offline probe filled the sole worker slot, kept a second worker queued, completed a command explanation and confirmed no approval decision was sent. It also verified a recycled RPC ID rejects the stale card for both explanation and decision, and the current card still responds. Release binaries built with writable local caches and dSYMs omitted. The package script stopped at iconutil; the candidate was completed with its existing icon, and dist/Conductor.app in the shared feature checkout passes strict deep signature verification. No live account, installation, source changes or merges. Shared one-off scheduler integration remains slot-explanations.",
   "id" : "command-check",
   "labels" : [
     "P2"
   ],
   "parentID" : "command-help",
-  "status" : "inProgress",
+  "status" : "review",
   "title" : "Verify general side chats and approval entry points",
-  "updatedAt" : "2026-12-27T01:22:35.697Z"
+  "updatedAt" : "2026-12-27T01:25:48.163Z"
 }
