@@ -1,0 +1,14 @@
+{
+  "createdAt" : "2026-12-27T01:26:36.339Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Operate the same project on the Mac over VPN or public address. No extra Codex account, participant or worker.",
+  "id" : "mobile",
+  "labels" : [
+    "P1"
+  ],
+  "status" : "inProgress",
+  "title" : "Remote control an existing Mac client from a phone",
+  "updatedAt" : "2026-12-27T01:26:36.340Z"
+}

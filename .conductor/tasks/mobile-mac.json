@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T01:26:36.339Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Per-project opt-in, explicit trust, active sessions, stop/revoke and guide for VPN and public URL/IP.",
+  "id" : "mobile-mac",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "mobile",
+  "status" : "todo",
+  "title" : "Provide Mac controls for pairing, endpoints and disconnect",
+  "updatedAt" : "2026-12-27T01:26:36.340Z"
+}

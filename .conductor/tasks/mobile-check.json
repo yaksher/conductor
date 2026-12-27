@@ -1,0 +1,19 @@
+{
+  "createdAt" : "2026-12-27T01:26:36.339Z",
+  "dependencies" : [
+    "mobile-core",
+    "mobile-link",
+    "mobile-app",
+    "mobile-mac",
+    "artifact-check"
+  ],
+  "details" : "Verify with local simulated devices, denial and session lifecycle, combined remote role restrictions, UI and packaging.",
+  "id" : "mobile-check",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "mobile",
+  "status" : "todo",
+  "title" : "Integrate and test mobile remote control",
+  "updatedAt" : "2026-12-27T01:26:36.340Z"
+}

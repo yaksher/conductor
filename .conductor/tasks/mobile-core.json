@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T01:26:36.339Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Bounded per-project thread/history/status, send/steer and stop, tickets, board, safe approvals. Respect client role, stale requests and disconnect.",
+  "id" : "mobile-core",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "mobile",
+  "status" : "todo",
+  "title" : "Implement scoped remote-control commands and state",
+  "updatedAt" : "2026-12-27T01:26:36.340Z"
+}

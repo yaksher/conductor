@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T01:26:36.339Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Pair, open chats, send and steer, view agents, tickets and board, review actions, recover connection.",
+  "id" : "mobile-app",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "mobile",
+  "status" : "todo",
+  "title" : "Build phone interface for controlling the Mac",
+  "updatedAt" : "2026-12-27T01:26:36.340Z"
+}
