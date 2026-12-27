@@ -17,6 +17,7 @@ struct ProjectSheet: View {
         case .search: SearchSheet(project: project)
         case .schedule(let schedule): ScheduleSheet(project: project, existing: schedule)
         case .preview(let file, let root): HTMLPreview(file: file, root: root)
+        case .localCommand(let command): LocalCommandSheet(project: project, command: command)
         case .diff(let workspace): ChangesSheet(project: project, workspace: workspace)
         case .message(let to): PostSheet(project: project, targetID: to)
         case .multiplayer: MultiplayerSheet(project: project)
