@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-af8b7337-1eb",
   "createdAt" : "2026-12-27T01:41:42.088Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "combined-build",
   "status" : "todo",
   "title" : "Open linked apps and files from chat and artifacts",
-  "updatedAt" : "2026-12-27T01:41:42.089Z"
+  "updatedAt" : "2026-12-27T01:41:42.248Z"
 }
