@@ -13,7 +13,7 @@ final class TicketFilterTests: XCTestCase {
     ]
 
     @MainActor
-    func testWindowStartsWithoutDoneAndCanSwitchBetweenDoneAndAll() async throws {
+    func testWindowStartsWithOpenTicketsAndCanResetAfterCustomFilters() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -24,28 +24,30 @@ final class TicketFilterTests: XCTestCase {
         func outline() -> TaskOutline {
             TaskOutline(tickets: project.tickets, query: "", statuses: project.ticketStatuses, collapsed: [])
         }
-        XCTAssertEqual(project.ticketStatuses, [.todo, .inProgress, .blocked, .review, .cancelled])
+        XCTAssertEqual(project.ticketStatuses, [.todo, .inProgress, .blocked, .review])
         let initial = outline()
-        XCTAssertEqual(initial.matching, 5)
-        XCTAssertEqual(initial.rows.map(\.id), ["child", "review", "blocked", "other", "waiting"])
-        XCTAssertEqual(initial.rows.map(\.depth), [0, 1, 0, 0, 0])
+        XCTAssertEqual(initial.matching, 4)
+        XCTAssertEqual(initial.rows.map(\.id), ["child", "review", "blocked", "waiting"])
+        XCTAssertEqual(initial.rows.map(\.depth), [0, 1, 0, 0])
 
+        project.ticketStatuses = [.cancelled]
+        XCTAssertEqual(outline().rows.map(\.id), ["other"])
         project.ticketStatuses = [.done]
         XCTAssertEqual(outline().rows.map(\.id), ["parent"])
         project.ticketStatuses = Set(TicketStatus.allCases)
         XCTAssertEqual(outline().rows.map(\.id), tickets.map(\.id))
-        project.ticketStatuses.remove(.done)
+        project.ticketStatuses = TaskOutline.defaultStatuses
         XCTAssertEqual(outline().rows.map(\.id), initial.rows.map(\.id))
         await engine.shutdown()
     }
 
-    func testDefaultPreservesOrderDepthAndFoldingAcrossCompletedAncestors() {
+    func testDefaultPreservesOrderDepthAndFoldingAcrossMixedClosedAncestors() {
         let tree = [
             Ticket(id: "root", title: "Root"),
             Ticket(id: "before", title: "Before", parentID: "root"),
             Ticket(id: "hidden", title: "Hidden", status: .done, parentID: "root"),
             Ticket(id: "after", title: "After", parentID: "root"),
-            Ticket(id: "nested", title: "Nested", status: .done, parentID: "hidden"),
+            Ticket(id: "nested", title: "Nested", status: .cancelled, parentID: "hidden"),
             Ticket(id: "leaf", title: "Target", parentID: "nested"),
             Ticket(id: "finished", title: "Finished", status: .done, parentID: "after")
         ]
@@ -67,16 +69,19 @@ final class TicketFilterTests: XCTestCase {
         XCTAssertTrue(outline("Finished").rows.isEmpty)
     }
 
-    func testAllDoneIsEmptyUntilDoneIsSelected() {
+    func testAllClosedIsEmptyUntilStatusesAreSelected() {
         let completed = [
             Ticket(id: "parent", title: "Parent", status: .done),
-            Ticket(id: "child", title: "Child", status: .done, parentID: "parent")
+            Ticket(id: "child", title: "Child", status: .cancelled, parentID: "parent")
         ]
         var statuses = TaskOutline.defaultStatuses
         let hidden = TaskOutline(tickets: completed, query: "", statuses: statuses, collapsed: [])
         XCTAssertTrue(hidden.rows.isEmpty)
         XCTAssertEqual(hidden.matching, 0)
         statuses.insert(.done)
+        let done = TaskOutline(tickets: completed, query: "", statuses: statuses, collapsed: [])
+        XCTAssertEqual(done.rows.map(\.id), ["parent"])
+        statuses.insert(.cancelled)
         let shown = TaskOutline(tickets: completed, query: "", statuses: statuses, collapsed: [])
         XCTAssertEqual(shown.matching, 2)
         XCTAssertEqual(shown.rows.map(\.id), ["parent", "child"])
