@@ -65,7 +65,7 @@ public actor ProjectEngine {
     var blockedWorkspaces = Set<String>()
     var turnAnswers: [String: String] = [:]
     var lastReports: [String: String] = [:]
-    var starting = Set<String>()
+    var starting = [String: DeliveredContext]()
     var completedTurns = [String: [String]]()
     var storageFailure: String?
     var closing = false

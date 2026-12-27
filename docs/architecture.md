@@ -16,6 +16,8 @@ The dispatcher reserves capacity before opening a thread. A result is routed to 
 
 An addressed board post and its recipient’s queued message are saved together. A live delivery uses the exact expected turn ID. If the server rejects a stale turn, the queued message becomes an ordinary next-turn request. A direct user report is a main transcript row with linked agent and model metadata. The latest reports are available as peer context on the next user request. A matching final answer from the same run is shown once.
 
+[PromptContext.swift](../Sources/ConductorCore/PromptContext.swift) compares each section with the last input accepted by the same provider thread. The journal stores fingerprints of project notes, shared paths, ticket text and applicable dispatch settings, plus the sequence of the latest report included in a user request. Starting a new session clears this record. Resuming a saved thread retains it. A start response or matching turn event confirms delivery, including when completion arrives before the response. A steer advances the record only on acceptance. Every delivery still carries its message, attachments and applicable sender and tag metadata.
+
 ## Codex integration
 
 The [Codex app-server protocol](https://learn.chatgpt.com/docs/app-server) supplies sign-in, account and model information, thread and turn operations, stream events, approvals and dynamic tools. The app uses the experimental tool API. Use a compatible Codex version if the server rejects a field or method.

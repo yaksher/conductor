@@ -46,7 +46,7 @@ extension ProjectEngine {
         }
         try settings.prompts.validate(standingInstructions: settings.instructions)
         guard settings.sharedFiles.allSatisfy({ path in
-            let file = URL(fileURLWithPath: path, relativeTo: location.root).standardizedFileURL.resolvingSymlinksInPath()
+            let file = location.root.appendingPathComponent(path).standardizedFileURL.resolvingSymlinksInPath()
             return !path.hasPrefix("/") && file.path.hasPrefix(location.root.path + "/")
         }) else { throw ConductorError("Shared files must be inside the project.") }
         try validateModel(settings.defaultWorker)
