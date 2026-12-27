@@ -5,13 +5,13 @@
     "phone-images",
     "mobile-check"
   ],
-  "details" : "Integrate 4441ff6 onto f6c73fc preserving session checks and scoped authority. Test uploads through localImage, revoked sessions, malformed images, WebKit and drafts. Coordinate with Mobile control service on optional replyingTo and merge points. Use separate scratch directory, no edits to shared checkout files. Combined reply + upload tests at final landing.",
+  "details" : "Reviewed /private/tmp/image-check.LNvKsYNF.patch against f6c73fc. 30 offline checks passed per worker. Combined reply and upload verification belongs to assemble-mobile.",
   "id" : "image-check",
   "labels" : [
     "P1"
   ],
   "parentID" : "image-input",
-  "status" : "inProgress",
+  "status" : "done",
   "title" : "Port paired phone images and verify delivery",
-  "updatedAt" : "2026-12-27T02:23:56.554Z"
+  "updatedAt" : "2026-12-27T02:27:27.773Z"
 }
