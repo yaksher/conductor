@@ -173,3 +173,28 @@ final class PrivateSessionTests: XCTestCase {
         await engine.shutdown()
     }
 }
+
+extension DispatcherTests {
+    func testClosingActiveConductorDiscardsApprovalsAndPreservesOneContinuation() async throws {
+        let (engine, provider) = try await setup()
+        try await engine.submit("unique-task")
+        try await eventually { await engine.snapshot().state.conductor.run?.turnID != nil }
+        let params: JSONValue = ["threadId": "session-main", "turnId": "turn-0", "command": "git status"]
+        let approval = try XCTUnwrap(Approval(id: 9, method: "item/commandExecution/requestApproval", params: params))
+        await provider.emit(.approval(approval))
+        try await eventually { await engine.snapshot().approvals.count == 1 }
+        await provider.emit(.threadClosed("session-main"))
+        try await eventually { await engine.snapshot().state.conductor.paused }
+        let snapshot = await engine.snapshot()
+        XCTAssertTrue(snapshot.approvals.isEmpty)
+        XCTAssertNil(snapshot.state.conductor.threadID)
+        XCTAssertEqual(snapshot.state.conductor.queue.map(\.origin), [.continuation])
+        await provider.emit(.approval(approval))
+        try await eventually { await provider.decisions[9] == approval.denial }
+        try await engine.control("main", .resume)
+        try await eventually { await provider.turns.count == 2 }
+        let message = await provider.turns.last!.message
+        let prompt = await provider.receivedPrompts[message.id] ?? ""
+        XCTAssertEqual(prompt.components(separatedBy: "unique-task").count, 2)
+    }
+}

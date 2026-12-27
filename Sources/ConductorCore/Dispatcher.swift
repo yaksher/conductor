@@ -261,7 +261,9 @@ extension ProjectEngine {
         let answer = turnAnswers.removeValue(forKey: id)
         let reported = lastReports.removeValue(forKey: id)
         if let turn = run.turnID {
-            agent.confirmInput(run.message)
+            // Interrupted and failed turns already carry their original input
+            // in the continuation. Don't include it again in restored history.
+            if outcome == .success { agent.confirmInput(run.message) }
             completedTurns[id] = Array(((completedTurns[id] ?? []) + [turn]).suffix(16))
         }
         approvals.removeAll { $0.agentID == id }
