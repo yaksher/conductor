@@ -63,6 +63,9 @@ struct Sidebar: View {
             Line().padding(.vertical, 12).padding(.horizontal, 17)
             OverflowScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
+                    if project.humanChat.status != nil {
+                        HumanChatSidebar(project: project).padding(.bottom, 10)
+                    }
                     if !project.remoteMode {
                         agentRow(state.conductor)
                         ForEach(coordinators) { agent in agentRow(agent) }
@@ -196,6 +199,13 @@ struct Sidebar: View {
         .buttonStyle(HoverStyle(selected: active))
         .help("\(agent.path) · \(visible.status)")
         .contextMenu {
+            if case .humanChat(let id) = project.page {
+                Button("Open Alongside Chat") {
+                    project.show(agent.id)
+                    project.openChatBeside(id)
+                }
+                Divider()
+            }
             AgentMenu(project: project, agent: agent)
         }
     }

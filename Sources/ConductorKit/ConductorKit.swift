@@ -50,11 +50,14 @@ final class Studio {
     var error: String?
     var sidebarVisible = true
     var sidebarFitsWithChat = true
-    var showingSidebar: Bool { sidebarVisible && (sidebarFitsWithChat || current?.activeSideChat == nil) }
+    var showingSidebar: Bool { sidebarVisible && (sidebarFitsWithChat || (current?.activeSideChat == nil && current?.splitChannelID == nil)) }
 
     func toggleSidebar() {
         sidebarVisible = !showingSidebar
-        if sidebarVisible && !sidebarFitsWithChat { current?.sideChats.visible = false }
+        if sidebarVisible && !sidebarFitsWithChat {
+            current?.sideChats.visible = false
+            current?.splitChannelID = nil
+        }
     }
 
     var current: ProjectWindow? { selected.flatMap { projects[$0] } }
@@ -217,7 +220,7 @@ final class Studio {
 }
 
 enum Destination: Hashable {
-    case conversation(String), overview, tickets, board
+    case conversation(String), humanChat(String), overview, tickets, board
 }
 
 enum Sheet: Identifiable {
@@ -228,6 +231,7 @@ enum Sheet: Identifiable {
     case search
     case schedule(ProjectSchedule?)
     case preview(URL, root: URL)
+    case localCommand(LocalCommand)
     case diff(workspace: String?)
     case message(to: String?)
     case multiplayer
@@ -242,6 +246,7 @@ enum Sheet: Identifiable {
         case .search: "search"
         case .schedule: "schedule"
         case .preview(let file, _): file.path
+        case .localCommand(let command): command.id.uuidString
         case .diff: "changes"
         case .message: "message"
         case .multiplayer: "multiplayer"

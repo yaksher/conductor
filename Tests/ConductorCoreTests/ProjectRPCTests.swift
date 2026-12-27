@@ -97,6 +97,96 @@ final class ProjectRPCTests: XCTestCase {
         XCTAssertEqual(history.map(\.text), ["new row", "still active"])
     }
 
+    func testHumanChatViewsHaveIndependentPagesAndBodyFreeInvalidations() async throws {
+        let (engine, _, wire) = try setup()
+        let first = try await attach(engine, wire)
+        try await first.hostMultiplayer(name: "Owner", loopbackOnly: true)
+        let second = try await attach(engine, wire)
+        let initial = try XCTUnwrap(second.initialSnapshot.humanChat)
+        let scope = initial.scope
+        let left = record(first), right = record(second)
+        let channel = try await first.createHumanChatChannel(scope: scope, name: "Design")
+        let directory = try await second.humanChatDirectory(scope: scope)
+        XCTAssertTrue(directory.channels.contains(channel))
+        let id = channel.id
+        var saved = [HumanChatMessage]()
+        for index in 1...3 {
+            let sender = index == 2 ? second : first
+            saved.append(try await sender.sendHumanChatMessage(scope: scope, channelID: id, text: "private-body-\(index)"))
+        }
+        _ = try await second.sendHumanChatMessage(scope: scope, channelID: "general", text: "other channel")
+        for log in [left, right] {
+            try await eventually {
+                await log.entries.contains {
+                    guard case .snapshot(let snapshot) = $0 else { return false }
+                    return snapshot.humanChat?.revision == initial.revision + 5
+                }
+            }
+            let events = try await DaemonRPC.encode(log.entries)
+            XCTAssertFalse(String(decoding: events, as: UTF8.self).contains("private-body"))
+        }
+        async let newest = first.humanChatMessages(scope: scope, channelID: id, limit: 2)
+        let earlier = try await second.humanChatMessages(scope: scope, channelID: id, before: saved[2].sequence, limit: 2)
+        let latest = try await newest
+        XCTAssertEqual(earlier, Array(saved.prefix(2)))
+        XCTAssertEqual(latest, Array(saved.suffix(2)))
+        let transcript = try await second.history(Agent.mainID, forUserOnly: true)
+        let matches = try await first.search("private-body", agentID: Agent.mainID, forUserOnly: false)
+        let board = try await second.posts()
+        XCTAssertTrue(transcript.isEmpty && matches.isEmpty && board.isEmpty)
+        first.detach()
+        second.detach()
+        let reopened = try await attach(engine, wire)
+        let page = try await reopened.humanChatMessages(scope: scope, channelID: id)
+        XCTAssertEqual(page, saved)
+        do {
+            _ = try await reopened.setHumanChatSharing(scope: scope, channelID: id, enabled: true, confirmed: false)
+            XCTFail("Sharing requires confirmation")
+        } catch is ConductorError {}
+        let shared = try await reopened.setHumanChatSharing(scope: scope, channelID: id, enabled: true, confirmed: true)
+        XCTAssertTrue(shared.allowsAgents)
+        let published = try await reopened.posts()
+        XCTAssertEqual(published.map(\.text), saved.map(\.text))
+    }
+
+    func testHumanChatResyncReloadsCurrentScopeAndRejectsStaleCommands() async throws {
+        let (engine, _, wire) = try setup()
+        let owner = try await attach(engine, wire)
+        try await owner.hostMultiplayer(name: "Owner", loopbackOnly: true)
+        let (fault, trigger) = AsyncStream<Void>.makeStream()
+        let interrupted = ProjectTransport(open: wire.open, call: wire.call, poll: { poll in
+            for await _ in fault { throw DaemonTransportError.disconnected }
+            return try await wire.poll(poll)
+        })
+        let view = try await attach(engine, interrupted)
+        let log = record(view)
+        let stale = try XCTUnwrap(view.initialSnapshot.humanChat?.scope)
+        let saved = try await owner.sendHumanChatMessage(scope: stale, channelID: "general", text: "recovered")
+        try await owner.disconnectMultiplayer()
+        try await owner.hostMultiplayer(name: "Owner", loopbackOnly: true)
+        trigger.yield()
+        trigger.finish()
+        try await eventually { await log.markers.contains("resync") }
+        let snapshots = await log.entries.compactMap { event -> HumanChatStatus? in
+            guard case .resync(let snapshot) = event else { return nil }
+            return snapshot.humanChat
+        }
+        let scope = try XCTUnwrap(snapshots.last?.scope)
+        XCTAssertNotEqual(stale, scope)
+        do {
+            _ = try await view.sendHumanChatMessage(scope: stale, channelID: "general", text: "stale")
+            XCTFail("Old chat scope accepted")
+        } catch is ConductorError {}
+        do {
+            _ = try await view.humanChatMessages(scope: scope, channelID: "general", limit: -1)
+            XCTFail("Negative chat limit accepted")
+        } catch is ConductorError {}
+        let retry = try await view.sendHumanChatMessage(scope: scope, channelID: "general", text: saved.text, id: saved.id)
+        XCTAssertEqual(retry, saved)
+        let page = try await view.humanChatMessages(scope: scope, channelID: "general")
+        XCTAssertEqual(page, [saved])
+    }
+
     func testHistorySearchRepliesQueueBoardAndProjectChangesRoundTrip() async throws {
         let (engine, _, transport) = try setup()
         let client = try await attach(engine, transport)
@@ -116,6 +206,12 @@ final class ProjectRPCTests: XCTestCase {
         XCTAssertEqual(reply.reply?.itemID, original.id)
         let previous = try await client.history("main", before: reply.sequence, limit: 1)
         XCTAssertEqual(previous.first?.text, "internal request")
+        let newer = try await client.history("main", after: original.sequence, limit: 1)
+        XCTAssertEqual(newer, previous)
+        let visible = try await client.history("main", after: original.sequence, limit: 1, forUserOnly: true)
+        XCTAssertEqual(visible, [reply])
+        let atEnd = try await client.history("main", after: reply.sequence)
+        XCTAssertTrue(atEnd.isEmpty)
         let matches = try await client.search("request", agentID: "main", forUserOnly: true)
         XCTAssertEqual(matches, page)
         try await client.removeQueued(reply.id, from: "main")
@@ -143,6 +239,12 @@ final class ProjectRPCTests: XCTestCase {
             _ = try await client.history("main", limit: -1)
             XCTFail("Negative page sizes must not trigger unlimited SQLite queries")
         } catch is ConductorError {}
+        for limit in [-1, 0, 501, Int.max] {
+            do {
+                _ = try await client.history("main", after: 0, limit: limit)
+                XCTFail("Invalid forward page size accepted")
+            } catch is ConductorError {}
+        }
     }
 
     func testReattachmentDuringStreamingReadsLiveTextAndGetsFinalRowWithTheSameIdentity() async throws {
@@ -163,6 +265,11 @@ final class ProjectRPCTests: XCTestCase {
         await engine.handle(.append(thread: "session-main", turn: "turn-0", id: "live", kind: .assistant, text: " two"),
                             from: provider)
         try await eventually { await log.markers.contains("Part two") }
+        let cursor = try XCTUnwrap(rows.first?.sequence)
+        let growing = try await next.history("main", after: cursor, forUserOnly: true)
+        XCTAssertEqual(growing.map(\.text), ["Part two"])
+        XCTAssertEqual(growing.first?.sequence, partial.sequence)
+        XCTAssertEqual(growing.first?.streaming, true)
         await engine.handle(.ended(thread: "session-main", turn: "turn-0", outcome: .success), from: provider)
         try await eventually {
             await log.entries.contains {
@@ -173,6 +280,8 @@ final class ProjectRPCTests: XCTestCase {
         let final = try await next.history("main", forUserOnly: true)
         XCTAssertEqual(final.filter { $0.id == partial.id }.map(\.sequence), [partial.sequence])
         XCTAssertEqual(final.last?.text, "Part two")
+        let completed = try await next.history("main", after: cursor, forUserOnly: true)
+        XCTAssertEqual(completed, Array(final.dropFirst()))
     }
 
     func testApprovalLifetimeAndCommandChatIDsSurviveReattachAndRPCIDReuse() async throws {

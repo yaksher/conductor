@@ -12,12 +12,13 @@ final class DaemonMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var monitor: Task<Void, Never>?
 
     static func run() {
-        guard ConductorInstallation.appURL != nil else { return }
+        guard ConductorInstallation.appURL != nil, let instance = MenuInstance(),
+              !BackgroundAgent.hasMenuApplication else { return }
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         let menu = DaemonMenu()
         app.delegate = menu
-        withExtendedLifetime(menu) { app.run() }
+        withExtendedLifetime((menu, instance)) { app.run() }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {

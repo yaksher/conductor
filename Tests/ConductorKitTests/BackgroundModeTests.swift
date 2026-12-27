@@ -14,6 +14,8 @@ final class BackgroundModeTests: XCTestCase {
         var unregisterError: Error?
         var registrations = 0
         var removals = 0
+        var fallbacks = 0
+        func startFallback() { fallbacks += 1 }
         var starts = 0
         var restarts = 0
         func restartMenu() async throws { restarts += 1 }
@@ -351,5 +353,79 @@ final class BackgroundModeTests: XCTestCase {
         let timeout = await QuitReview.checked(studio: studio, timeout: .milliseconds(25))
         XCTAssertTrue(timeout.uncertain)
         XCTAssertNotNil(timeout.interruption)
+    }
+
+    func testOnlyManagementAccessoryCountsAsLegacyMenu() {
+        let helper = ConductorInstallation.executable("ConductorManagement")
+        XCTAssertTrue(BackgroundAgent.isMenu(executable: helper, policy: .accessory))
+        XCTAssertFalse(BackgroundAgent.isMenu(executable: helper, policy: .prohibited))
+        XCTAssertFalse(BackgroundAgent.isMenu(executable: helper, policy: .regular))
+        XCTAssertFalse(BackgroundAgent.isMenu(executable: ConductorInstallation.executable("Conductor"), policy: .accessory))
+    }
+
+    func testLaunchdAndFallbackShareOneMenuLock() throws {
+        let support = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        let path = try DaemonEndpoint(.management, support: support).path + ".menu"
+        defer {
+            try? FileManager.default.removeItem(atPath: path)
+            try? FileManager.default.removeItem(at: URL(filePath: path).deletingLastPathComponent())
+        }
+        var owner = MenuInstance(support: support)
+        XCTAssertNotNil(owner)
+        withExtendedLifetime(owner) { XCTAssertNil(MenuInstance(support: support)) }
+        owner = nil
+        XCTAssertNotNil(MenuInstance(support: support))
+    }
+
+    @MainActor
+    func testStaleJobFallsBackOnceUnlessConnectedOrRevoked() async throws {
+        let jobs = (0..<3).map { _ in Registration() }
+        var connected = false
+        let modes = jobs.enumerated().map { index, job in
+            job.status = .enabled
+            job.isPackaged = true
+            return BackgroundMode(service: job, menuConnected: { index == 1 && connected })
+        }
+        for mode in modes { await mode.checkConnection(); await mode.checkConnection() }
+        connected = true
+        jobs[2].status = .requiresApproval
+        try await Task.sleep(for: .milliseconds(900))
+        XCTAssertEqual(jobs.map(\.starts), [1, 1, 1])
+        XCTAssertEqual(jobs.map(\.fallbacks), [1, 0, 0])
+        XCTAssertTrue(modes[1].ready)
+        XCTAssertFalse(modes[2].enabled)
+        XCTAssertTrue(jobs.allSatisfy { $0.registrations + $0.removals + $0.restarts == 0 })
+    }
+
+    @MainActor
+    func testUncooperativeHostCannotDelayQuitOrDiscardDrafts() async {
+        let studio = Studio()
+        studio.projects["slow"] = project { _ in
+            await Task.detached { try? await Task.sleep(for: .seconds(2)) }.value
+            return .snapshot(ProjectSnapshot())
+        }
+        studio.projects["slow"]?.draft.files = [URL(filePath: "/draft.txt")]
+        let start = ContinuousClock.now
+        let review = await QuitReview.checked(studio: studio, timeout: .milliseconds(30))
+        XCTAssertLessThan(start.duration(to: .now), .seconds(1))
+        XCTAssertTrue(review.uncertain)
+        XCTAssertNotNil(review.interruption)
+        XCTAssertNotNil(review.unsaved)
+    }
+
+    @MainActor
+    func testStalledFinalMenuProbeCannotApproveHandoff() async {
+        let job = Registration()
+        job.status = .enabled
+        var drained = false
+        let mode = BackgroundMode(service: job, menuConnected: {
+            if drained { await Task.detached { try? await Task.sleep(for: .seconds(3)) }.value }
+            return true
+        })
+        let start = ContinuousClock.now
+        let result = await mode.handoff(allowRegistration: false) { drained = true; return true }
+        XCTAssertLessThan(start.duration(to: .now), .seconds(2))
+        XCTAssertEqual(result, .disconnected)
+        XCTAssertFalse(mode.ready)
     }
 }

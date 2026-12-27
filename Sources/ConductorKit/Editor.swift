@@ -23,7 +23,7 @@ struct ComposerEditor: NSViewRepresentable {
         }
 
         override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
-            attachmentTypes + super.readablePasteboardTypes
+            attachmentTypes + [.tabularText] + super.readablePasteboardTypes
         }
 
         override var acceptableDragTypes: [NSPasteboard.PasteboardType] {
@@ -45,10 +45,22 @@ struct ComposerEditor: NSViewRepresentable {
         }
 
         override func readSelection(from board: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+            if !plainTextOnly, let table = MarkdownTableClipboard.read(board) {
+                insertTable(table)
+                return true
+            }
             // AppKit may select a legacy type such as NSStringPboardType even
             // when a screenshot offers modern representations on the board.
             if !plainTextOnly, pasteAttachment?(board) == true { return true }
             return super.readSelection(from: board, type: type)
+        }
+
+        func insertTable(_ table: String) {
+            let range = selectedRange()
+            let text = string as NSString
+            let before = range.location > 0 && text.character(at: range.location - 1) != 10
+            let after = NSMaxRange(range) < text.length && text.character(at: NSMaxRange(range)) != 10
+            insertText((before ? "\n\n" : "") + table + (after ? "\n\n" : ""), replacementRange: range)
         }
 
         override func dragOperation(for sender: NSDraggingInfo, type: NSPasteboard.PasteboardType) -> NSDragOperation {
@@ -109,6 +121,7 @@ struct ComposerEditor: NSViewRepresentable {
             if !view.hasMarkedText() {
                 lastDraft = view.string
                 parent.draft.text = lastDraft
+                ComposerMarkdown.refresh(view)
             }
             resize()
         }
@@ -157,7 +170,7 @@ struct ComposerEditor: NSViewRepresentable {
         editor.isAutomaticDashSubstitutionEnabled = false
         editor.isAutomaticTextReplacementEnabled = false
         editor.isAutomaticSpellingCorrectionEnabled = false
-        editor.font = NSFont.systemFont(ofSize: 15)
+        editor.font = ComposerMarkdown.font
         editor.textColor = .labelColor
         editor.insertionPointColor = .labelColor
         editor.isHorizontallyResizable = false
@@ -187,6 +200,7 @@ struct ComposerEditor: NSViewRepresentable {
         if coordinator.lastDraft != draft.text, !editor.hasMarkedText() {
             coordinator.lastDraft = draft.text
             editor.string = draft.text
+            ComposerMarkdown.refresh(editor)
             editor.setSelectedRange(NSRange(location: (draft.text as NSString).length, length: 0))
             editor.undoManager?.removeAllActions(withTarget: editor)
             coordinator.resize()

@@ -22,7 +22,12 @@ enum ProjectTools {
             "dependencies": strings, "labels": strings
         ], ["id"])
         var settingsFields: [String: JSONValue] = ["offset": ["type": "integer", "minimum": 0]]
-        if role == .conductor { settingsFields["workerStopRecipient"] = text }
+        if role == .conductor {
+            settingsFields["workerStopRecipient"] = text
+            settingsFields["reportRouting"] = schema([
+                "action": choices(["list", "set", "clear"]), "thread": text, "workspace": text, "coordinator": text
+            ], ["action"])
+        }
         var tools = [
             ToolDefinition(name: "project_tasks", description: """
                 Query shared Git tickets with list, ready or show. Use 'save' and edits to create or patch many tickets \
@@ -49,7 +54,12 @@ enum ProjectTools {
             ToolDefinition(name: "project_settings", description: """
                 Read local worker and subagent limits and usage, dispatch defaults, sandbox and enabled model IDs and efforts. \
                 Use offset for the next 25 models. For notes and shared paths use project_memory read.
-                """ + (role == .conductor ? " Set workerStopRecipient to a coordinator path or ID, or main to reset." : ""),
+                """ + (role == .conductor ? """
+                 Set workerStopRecipient to a coordinator path or ID, or main to reset. Use reportRouting alone to \
+                list, set or clear persistent result and stop overrides. For set or clear give one thread (worker \
+                or coordinator path or ID) or local workspace ID. For set add a local coordinator path or ID. \
+                Thread overrides take precedence.
+                """ : ""),
                schema: schema(settingsFields)),
             ToolDefinition(name: "project_memory", description: """
                 Read shared notes, standing instructions and shared paths. Append durable project facts for other threads. \
@@ -146,7 +156,7 @@ extension ProjectEngine {
             "This is a read-only, one-shot task from Conductor. Your answer goes to Conductor as an internal result, attributed to your model.\n" : ""
         var contact = agent.role == .conductor ?
             "Final answers to user requests go to For You. Agent-triggered turns are internal. Use project_message_user when you need to address the user during an internal turn, including final outcomes.\n" :
-            "Send internal updates with project_message_conductor. Your normal result goes to the assigning agent automatically.\n"
+            "Send internal updates with project_message_conductor. Your normal result goes automatically to the assigning agent or the coordinator designated by Conductor.\n"
         if isClient {
             contact = "Direct messaging tools are unavailable on joined clients. Your result returns to the host automatically. Never copy private updates to the board.\n"
         } else if agent.canMessageUser {

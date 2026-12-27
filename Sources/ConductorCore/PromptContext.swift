@@ -40,6 +40,26 @@ extension ProjectEngine {
             let hint = agent.hasOlderTools ? "" : " See project_settings with offset \(first.count)."
             section("moreModels", remaining.isEmpty ? nil : remaining.joined(separator: ", "),
                     cleared: "No additional models.", preview: "\(remaining.count) additional models.\(hint)")
+            if !isClient {
+                var routing = "Automatic worker results may go to a designated coordinator. " +
+                    "Explicit messages to Conductor or the user still go directly when available."
+                if agent.role == .conductor && !agent.hasOlderTools {
+                    routing += " Use project_settings reportRouting to inspect or choose a reporting lead " +
+                        "for a worktree or thread. Thread routes take precedence."
+                }
+                section("reportRouting", routing)
+            }
+        }
+        if agent.role.isCoordinator {
+            section("schedulingPolicy", SchedulingOverview.guidance)
+            let schedule = schedulingOverview()
+            // Fingerprint all IDs so changes beyond the preview still invalidate it.
+            section("scheduling", schedule.summary(limit: .max).compact,
+                    preview: "Scheduling overview (local worker and coordinator slots, first IDs per group)\n" +
+                        schedule.summary().compact)
+            if message.origin == .result {
+                parts.append("Review this result and recheck ready work with the owning coordinators before yielding.")
+            }
         }
         let hint: String?
         if multiplayer.status.mode == .hosting, agent.role.isCoordinator {
@@ -106,6 +126,12 @@ extension ProjectEngine {
     /// Allowlist public dispatch settings. Avoid serializing arbitrary project
     /// state, the mailbox environment, prompt library or account information.
     func settingsTool(_ args: JSONValue, agent: Agent) throws -> String {
+        if let routing = args.object?["reportRouting"] {
+            guard agent.id == Agent.mainID, agent.role == .conductor, !isClient, args.object?.count == 1 else {
+                throw ConductorError("Only Conductor can use reportRouting. Send it separately from other settings.")
+            }
+            return try reportRoutingTool(routing)
+        }
         guard let fields = args.object, fields.keys.allSatisfy({ $0 == "offset" || ($0 == "workerStopRecipient" && agent.role == .conductor) }),
               fields["offset"] == nil || (args["offset"].int ?? -1) >= 0 else {
             throw ConductorError("Unsupported setting or invalid model offset.")

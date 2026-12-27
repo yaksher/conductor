@@ -64,6 +64,7 @@ extension ProjectWindow {
 
     func showSideChat(_ id: UUID) {
         inspectorVisible = false
+        splitChannelID = nil
         sideChats.show(id)
     }
 

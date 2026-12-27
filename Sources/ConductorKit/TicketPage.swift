@@ -4,7 +4,7 @@ import SwiftUI
 /// Build the outline away from SwiftUI's rendering path. Keep ancestors for
 /// context without counting them as matches. Avoid recursion for deep trees.
 struct TaskOutline: Sendable {
-    static let defaultStatuses = Set(TicketStatus.allCases).subtracting([.done])
+    static let defaultStatuses = Set(TicketStatus.allCases.filter { !$0.terminal })
 
     struct Row: Identifiable, Sendable {
         var ticket: Ticket
@@ -41,15 +41,15 @@ struct TaskOutline: Sendable {
                 while let parent = parents[current], included.insert(parent).inserted { current = parent }
             }
         }
-        let hideDone = statuses == Self.defaultStatuses
+        let hideClosed = statuses == Self.defaultStatuses
         var stack = (children[""] ?? []).reversed().map { ($0, 0) }
         while let (ticket, depth) = stack.popLast() {
             if Task.isCancelled { return }
             if filtered && !included.contains(ticket.id) { continue }
             let descendants = children[ticket.id] ?? []
-            // In the default view, walk through completed parents in place,
+            // In the default view, walk through closed parents in place,
             // even if folded. Other status subsets retain the full ancestry.
-            let hidden = hideDone && ticket.status == .done
+            let hidden = hideClosed && ticket.status.terminal
             if !hidden {
                 let visibleChildren = !filtered ? !descendants.isEmpty : descendants.contains { included.contains($0.id) }
                 rows.append(Row(ticket: ticket, depth: depth, hasChildren: visibleChildren))
@@ -148,9 +148,9 @@ struct TicketPage: View {
     @ViewBuilder private var emptyResults: some View {
         if query.clean.isEmpty && project.ticketStatuses == TaskOutline.defaultStatuses {
             ContentUnavailableView {
-                Label("All tickets are done", systemImage: "checkmark.circle")
+                Label("No open tickets", systemImage: "checkmark.circle")
             } actions: {
-                Button("Show Done") { project.ticketStatuses.insert(.done) }
+                Button("Show All Tickets") { project.ticketStatuses = Set(TicketStatus.allCases) }
             }
         } else if query.clean.isEmpty {
             ContentUnavailableView("No tickets with these statuses", systemImage: "checklist",
@@ -166,7 +166,7 @@ private struct TicketStatusFilter: View {
     @State private var showing = false
 
     private var title: String {
-        if statuses == TaskOutline.defaultStatuses { return "All except Done" }
+        if statuses == TaskOutline.defaultStatuses { return "Open tickets" }
         if statuses.count == TicketStatus.allCases.count { return "All statuses" }
         if statuses.count == 1, let status = statuses.first { return status.title }
         return "\(statuses.count) statuses"
@@ -199,6 +199,10 @@ private struct TicketStatusFilter: View {
                         Label(status.title, systemImage: status.icon)
                     }.toggleStyle(.checkbox)
                 }
+                Divider()
+                Button("Reset to Open Tickets") { statuses = TaskOutline.defaultStatuses }
+                    .buttonStyle(.borderless)
+                    .disabled(statuses == TaskOutline.defaultStatuses)
             }.frame(width: 175).padding(14)
         }
     }

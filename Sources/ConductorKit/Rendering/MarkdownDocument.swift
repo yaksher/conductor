@@ -50,6 +50,8 @@ actor MarkdownRenderer {
     }
 
     func render(_ source: String, dark: Bool, streaming: Bool) -> MarkdownDocument {
+        // Fast scrolling can evict a cell while it waits for the renderer.
+        guard !Task.isCancelled else { return MarkdownDocument(blocks: []) }
         if streaming, source.utf8.count > 8192 {
             // Freeze finished paragraphs, excluding blanks in code/math. The
             // final pass always uses the full source for reference-style links.

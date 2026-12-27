@@ -42,6 +42,7 @@ enum ProjectRPC: Codable, Sendable {
     case refreshUsage(force: Bool), refreshDailyUsage
     case startFreshSession(agentID: String, replacing: String)
     case history(agentID: String, before: Int64, limit: Int, forUserOnly: Bool)
+    case historyAfter(agentID: String, after: Int64, limit: Int, forUserOnly: Bool)
     case search(text: String, agentID: String?, forUserOnly: Bool)
     case replySource(itemID: String, agentID: String)
     case posts(before: Int64, limit: Int, query: String)
@@ -62,6 +63,8 @@ enum ProjectRPC: Codable, Sendable {
     case askAboutCommand(lifetimeID: UUID, selection: ModelSelection?, forUserOnly: Bool)
     case selectSideChatModel(UUID, selection: ModelSelection?)
     case sendSideChat(UUID, text: String), retrySideChat(UUID), cancelSideChat(UUID), closeSideChat(UUID)
+    case humanChat(scope: String, request: HumanChatRequest)
+    case setHumanChatSharing(scope: String, channelID: String, enabled: Bool, confirmed: Bool)
     case hostMultiplayer(name: String, port: UInt16, loopbackOnly: Bool)
     case joinMultiplayer(invite: String, name: String, host: String?, sshDestination: String?)
     case syncMultiplayer(machineID: String?), resolveMultiplayerSettings(MultiplayerSettingsChoice)
@@ -78,13 +81,14 @@ enum ProjectRPC: Codable, Sendable {
         case .refreshDailyUsage: await engine.refreshDailyUsage()
         case let .startFreshSession(id, thread): try await engine.startFreshSession(id, replacing: thread)
         case let .history(id, before, limit, filtered):
-            try checkPageSize(limit)
             return .items(try await engine.history(id, before: before, limit: limit, forUserOnly: filtered))
+        case let .historyAfter(id, after, limit, filtered):
+            return .items(try await engine.history(id, after: after, limit: limit, forUserOnly: filtered))
         case let .search(text, id, filtered):
             return .items(try await engine.search(text, agentID: id, forUserOnly: filtered))
         case let .replySource(item, id): return .item(try await engine.replySource(item, in: id))
         case let .posts(before, limit, query):
-            try checkPageSize(limit)
+            try ProjectJournal.checkPageSize(limit)
             return .posts(try await engine.posts(before: before, limit: limit, query: query))
         case let .inspect(id, includeNew):
             return .inspection(try await engine.inspect(workspaceID: id, includeUntrackedContents: includeNew))
@@ -120,6 +124,11 @@ enum ProjectRPC: Codable, Sendable {
         case .retrySideChat(let id): try await engine.retrySideChat(id)
         case .cancelSideChat(let id): await engine.cancelSideChat(id)
         case .closeSideChat(let id): await engine.closeSideChat(id)
+        case let .humanChat(scope, request):
+            return .humanChat(try await request.execute(on: engine, scope: scope))
+        case let .setHumanChatSharing(scope, channel, enabled, confirmed):
+            return .humanChat(.channel(try await engine.setHumanChatSharing(
+                scope: scope, channelID: channel, enabled: enabled, confirmed: confirmed)))
         case let .hostMultiplayer(name, port, loopback):
             try await engine.hostMultiplayer(name: name, port: port, loopbackOnly: loopback)
         case let .joinMultiplayer(invite, name, host, ssh):
@@ -131,15 +140,11 @@ enum ProjectRPC: Codable, Sendable {
         }
         return .ok
     }
-
-    // A negative SQLite LIMIT means unlimited.
-    private func checkPageSize(_ limit: Int) throws {
-        guard (1...500).contains(limit) else { throw ConductorError("Choose a page size between 1 and 500.") }
-    }
 }
 
 enum ProjectReply: Codable, Sendable {
     case ok
+    case humanChat(HumanChatResponse)
     case snapshot(ProjectSnapshot), url(URL)
     case items([TranscriptItem]), item(TranscriptItem), posts([BoardPost]), post(BoardPost)
     case inspection(GitInspection), tickets([Ticket]), agent(Agent), remoteAgent(MultiplayerAgent), chat(UUID)

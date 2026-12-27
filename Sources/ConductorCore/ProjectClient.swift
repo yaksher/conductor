@@ -58,7 +58,9 @@ public final class ProjectClient: Sendable {
 
     private func dispatch(_ request: ProjectRPC) async throws -> ProjectReply {
         switch request {
-        case .snapshot, .history, .search, .replySource, .posts, .inspect, .markRead, .refreshUsage, .refreshDailyUsage:
+        case .humanChat(_, .directory), .humanChat(_, .messages),
+             .snapshot, .history, .historyAfter, .search, .replySource, .posts, .inspect,
+             .markRead, .refreshUsage, .refreshDailyUsage:
             return try await invoke(request)
         default:
             pending.withLock { $0 += 1 }
@@ -91,15 +93,24 @@ public final class ProjectClient: Sendable {
         try await perform(.startFreshSession(agentID: id, replacing: thread))
     }
 
+    /// The nearest rows strictly before the sequence, oldest first.
     public func history(_ agentID: String, before: Int64 = .max, limit: Int = 60,
                         forUserOnly: Bool = false) async throws -> [TranscriptItem] {
-        let request = ProjectRPC.history(agentID: agentID, before: before, limit: limit, forUserOnly: forUserOnly)
-        guard case .items(let items) = try await dispatch(request) else { throw Self.invalidReply }
-        return items
+        try await transcript(.history(agentID: agentID, before: before, limit: limit, forUserOnly: forUserOnly))
+    }
+
+    /// The nearest rows strictly after the sequence, oldest first. Pass the
+    /// last returned sequence unchanged to continue towards the live edge.
+    public func history(_ agentID: String, after: Int64, limit: Int = 60,
+                        forUserOnly: Bool = false) async throws -> [TranscriptItem] {
+        try await transcript(.historyAfter(agentID: agentID, after: after, limit: limit, forUserOnly: forUserOnly))
     }
 
     public func search(_ text: String, agentID: String? = nil, forUserOnly: Bool = false) async throws -> [TranscriptItem] {
-        let request = ProjectRPC.search(text: text, agentID: agentID, forUserOnly: forUserOnly)
+        try await transcript(.search(text: text, agentID: agentID, forUserOnly: forUserOnly))
+    }
+
+    private func transcript(_ request: ProjectRPC) async throws -> [TranscriptItem] {
         guard case .items(let items) = try await dispatch(request) else { throw Self.invalidReply }
         return items
     }
@@ -209,6 +220,44 @@ public final class ProjectClient: Sendable {
     public func retrySideChat(_ id: UUID) async throws { try await perform(.retrySideChat(id)) }
     public func cancelSideChat(_ id: UUID) async throws { try await perform(.cancelSideChat(id)) }
     public func closeSideChat(_ id: UUID) async throws { try await perform(.closeSideChat(id)) }
+
+    /// Pages belong to the requesting view. On resync, read the new scope
+    /// from the snapshot and reload visible pages even if the revision matches.
+    public func humanChatDirectory(scope: String) async throws -> HumanChatDirectory {
+        guard case .humanChat(.directory(let value)) = try await dispatch(.humanChat(scope: scope, request: .directory))
+        else { throw Self.invalidReply }
+        return value
+    }
+
+    public func humanChatMessages(scope: String, channelID: String, before: Int64 = .max,
+                                  limit: Int = 50) async throws -> [HumanChatMessage] {
+        let request = HumanChatRequest.messages(channelID: channelID, before: before, limit: limit)
+        guard case .humanChat(.messages(let value)) = try await dispatch(.humanChat(scope: scope, request: request))
+        else { throw Self.invalidReply }
+        return value
+    }
+
+    public func createHumanChatChannel(scope: String, name: String) async throws -> HumanChatChannel {
+        let command = ProjectRPC.humanChat(scope: scope, request: .create(name: name))
+        guard case .humanChat(.channel(let value)) = try await dispatch(command) else { throw Self.invalidReply }
+        return value
+    }
+
+    public func sendHumanChatMessage(scope: String, channelID: String, text: String,
+                                     id: UUID = UUID()) async throws -> HumanChatMessage {
+        let request = HumanChatRequest.send(channelID: channelID, text: text, id: id)
+        guard case .humanChat(.message(let value)) = try await dispatch(.humanChat(scope: scope, request: request))
+        else { throw Self.invalidReply }
+        return value
+    }
+
+    public func setHumanChatSharing(scope: String, channelID: String, enabled: Bool,
+                                    confirmed: Bool) async throws -> HumanChatChannel {
+        let command = ProjectRPC.setHumanChatSharing(scope: scope, channelID: channelID,
+                                                     enabled: enabled, confirmed: confirmed)
+        guard case .humanChat(.channel(let value)) = try await dispatch(command) else { throw Self.invalidReply }
+        return value
+    }
 
     public func hostMultiplayer(name: String, port: UInt16 = 0, loopbackOnly: Bool = false) async throws {
         try await perform(.hostMultiplayer(name: name, port: port, loopbackOnly: loopbackOnly))

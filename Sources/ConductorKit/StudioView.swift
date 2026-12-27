@@ -233,12 +233,18 @@ struct MainPane: View {
                     Group {
                         switch project.page {
                         case .conversation(let id): ThreadView(project: project).id(id)
+                        case .humanChat(let id):
+                            HumanChatThread(project: project, channelID: id, onRunShell: project.onRunProjectShell).id(id)
                         case .overview: OverviewPage(project: project)
                         case .tickets: TicketPage(project: project)
                         case .board: BoardPage(project: project)
                         }
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
-                    if project.inspectorVisible && canShowInspector && project.selectedID != nil {
+                    if let id = project.splitChannelID {
+                        Line(vertical: true)
+                        SplitHumanChat(project: project, id: id)
+                            .frame(width: floor(proxy.size.width * 0.47))
+                    } else if project.inspectorVisible && canShowInspector && project.selectedID != nil {
                         Line(vertical: true)
                         Inspector(project: project).frame(width: 283)
                     }

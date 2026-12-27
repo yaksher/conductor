@@ -31,6 +31,8 @@ public struct MultiplayerPeer: Identifiable, Hashable, Codable, Sendable {
     public internal(set) var connected: Bool
     public let capacity: Int
     public let active: Int
+    // Older peers can still exchange board and Git updates.
+    var supportsHumanChat: Bool?
 }
 
 /// The wire directory intentionally excludes prompts, queues, local paths, thread
@@ -114,6 +116,7 @@ enum MultiplayerRequest: Codable, Sendable {
     case sync
     case control(agent: String, action: String)
     // Client -> host
+    case humanChat(project: String, request: HumanChatRequest)
     case tasks(agent: String, args: JSONValue)
     case begin(job: UUID)
     case result(MultiplayerResult)
@@ -132,6 +135,7 @@ enum MultiplayerPacket: Codable, Sendable {
     case request(UUID, MultiplayerRequest)
     case reply(UUID, value: String?, error: String?)
     case git(workspace: String, commit: String, bytes: Int)
+    case humanChatChanged(project: String)
     case problem(String)
 }
 

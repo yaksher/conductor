@@ -8,7 +8,7 @@ struct ThreadView: View {
     private var agent: Agent { project.agent }
     private var visibleAgent: Agent { agent.id == Agent.mainID ? project.visibleConductor : agent }
     private var isNew: Bool {
-        project.conversation.isEmpty && !project.conversation.isLoading && visibleAgent.run == nil
+        project.conversation.loaded && project.conversation.isEmpty && visibleAgent.run == nil
             && project.pending.isEmpty && agent.failure == nil && !agent.retired
     }
 
@@ -171,135 +171,30 @@ struct ThreadView: View {
     }
 }
 
-private struct TranscriptView: View {
-    var project: ProjectWindow
-    var conversation: Conversation
-    @State private var following = true
-    private var agent: Agent { project.agent }
+struct TranscriptView: View {
+    let project: ProjectWindow
+    let conversation: Conversation
+
     private var readingLatest: Bool {
-        agent.id == Agent.mainID && agent.hasUnread && following && conversation.historyTarget == nil
-            && conversation.revision > 0
+        project.agent.hasUnread && conversation.following && !conversation.hasLater && conversation.loaded
     }
+
     var body: some View {
-        ScrollViewReader { proxy in
-            OverflowScrollView {
-                LazyVStack(alignment: .leading, spacing: 15) {
-                    if conversation.hasEarlier {
-                        Button("Load earlier messages") { project.earlier() }
-                            .buttonStyle(.borderless).frame(maxWidth: .infinity)
-                            .disabled(conversation.isLoading)
-                    }
-                    ForEach(conversation.rows) { row in
-                        MessageRow(project: project, row: row)
-                            .background {
-                                if row.id == conversation.historyTarget {
-                                    RoundedRectangle(cornerRadius: 12).fill(Color.brandSurface).padding(-5)
-                                }
-                            }
-                            .id(row.id)
-                    }
-                    if let run = agent.run, !conversation.forUserOnly || run.isForUser,
-                       project.pending.isEmpty, conversation.historyTarget == nil {
-                        HStack(spacing: 8) {
-                            ProgressView().controlSize(.mini)
-                            Text(agent.status)
-                            Text(run.startedAt, style: .timer).monospacedDigit()
-                        }.font(.system(size: 12)).foregroundStyle(Color.faintInk)
-                    }
-                    if agent.role == .worker && project.children.contains(where: { $0.role == .subagent }) {
-                        SubagentsRow(project: project)
-                    }
-                    Color.clear.frame(height: 1)
-                }
-                .frame(maxWidth: 770, alignment: .leading)
-                .padding(.horizontal, 26).padding(.vertical, 16)
-                .frame(maxWidth: .infinity)
-                .background(ScrollObserver(following: conversation.historyTarget == nil ? $following : .constant(false)))
-            }
-            .onChange(of: conversation.revision, initial: true) {
-                if let target = conversation.historyTarget {
-                    proxy.scrollTo(target, anchor: .center)
-                }
-            }
+        TranscriptScrollView(project: project, conversation: conversation, revision: conversation.revision)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .task(id: readingLatest) {
-                if readingLatest && !Task.isCancelled { try? await project.client.markRead(Agent.mainID) }
+                if readingLatest && !Task.isCancelled { try? await project.client.markRead(project.agent.id) }
             }
             .overlay(alignment: .bottom) {
-                if !following || conversation.historyTarget != nil {
-                    Button {
-                        following = true
-                        if conversation.historyTarget != nil { project.show(agent.id) }
-                    } label: {
+                if !conversation.following || conversation.hasLater {
+                    Button { project.show(project.agent.id) } label: {
                         HStack(spacing: 5) {
                             Symbol("arrow.down", size: 12)
-                            if conversation.historyTarget != nil {
-                                Text("Latest").font(.callout)
-                                if agent.hasUnread { Circle().fill(Color.brand).frame(width: 7, height: 7) }
-                            }
+                            Text("Latest").font(.callout)
+                            if project.agent.hasUnread { Circle().fill(Color.brand).frame(width: 7, height: 7) }
                         }.padding(8).background(.regularMaterial, in: Capsule()).shadow(radius: 2, y: 1)
                     }.buttonStyle(.plain).padding(.bottom, 8).help("Jump to latest")
                 }
             }
-        }
     }
-}
-
-struct ScrollObserver: NSViewRepresentable {
-    @Binding var following: Bool
-    final class Observer: NSView {
-        var follow: Binding<Bool>?
-        weak var scroll: NSScrollView?
-        private var pending = false
-        private var wasFollowing = false
-
-        func update(_ binding: Binding<Bool>) {
-            follow = binding
-            if binding.wrappedValue && !wasFollowing { resized() }
-            wasFollowing = binding.wrappedValue
-        }
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            NotificationCenter.default.removeObserver(self)
-            scroll = nil
-            guard window != nil, let scroll = enclosingScrollView else { return }
-            observe(scroll)
-        }
-        func observe(_ scroll: NSScrollView) {
-            guard let document = scroll.documentView else { return }
-            self.scroll = scroll
-            document.postsFrameChangedNotifications = true
-            NotificationCenter.default.addObserver(self, selector: #selector(scrolled),
-                                                  name: NSScrollView.didLiveScrollNotification, object: scroll)
-            NotificationCenter.default.addObserver(self, selector: #selector(resized),
-                                                  name: NSView.frameDidChangeNotification, object: document)
-            scroll.contentView.postsFrameChangedNotifications = true
-            NotificationCenter.default.addObserver(self, selector: #selector(resized),
-                                                  name: NSView.frameDidChangeNotification, object: scroll.contentView)
-            resized()
-        }
-        @objc func scrolled() {
-            guard let scroll, let document = scroll.documentView else { return }
-            let distance = document.frame.height - scroll.documentVisibleRect.maxY
-            follow?.wrappedValue = distance < 38
-        }
-        @objc func resized() {
-            // Lazy rows and the composer can both change size in one layout pass.
-            // Read the final geometry once, including the transcript's bottom padding.
-            guard scroll != nil, follow?.wrappedValue == true, !pending else { return }
-            pending = true
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.pending = false
-                guard self.follow?.wrappedValue == true, let scroll = self.scroll,
-                      let doc = scroll.documentView else { return }
-                let clip = scroll.contentView
-                let offset = max(0, doc.frame.height - clip.bounds.height)
-                guard abs(clip.bounds.minY - offset) > 0.5 else { return }
-                clip.scroll(to: NSPoint(x: clip.bounds.minX, y: offset))
-                scroll.reflectScrolledClipView(clip)
-            }
-        }
-    }
-    func makeNSView(context: Context) -> Observer { Observer() }
-    func updateNSView(_ nsView: Observer, context: Context) { nsView.update($following) }
 }

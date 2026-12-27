@@ -20,7 +20,7 @@ private struct MobileCommand: Codable, Sendable {
     enum Action: Codable, Sendable {
         case start(String, UInt16, certificate: Data?, approvals: Bool)
         case status
-        case issuePairing
+        case issuePairing(duration: MobileSessionDuration?)
         case cancelPairing
         case revoke(UUID)
         case stop
@@ -85,8 +85,8 @@ public struct MobileClient: Sendable {
         return status
     }
 
-    public func issuePairing() async throws -> MobilePairing {
-        guard case .pairing(let pairing) = try await send(.issuePairing) else { throw MobileHTTPError.unavailable }
+    public func issuePairing(duration: MobileSessionDuration = .twelveHours) async throws -> MobilePairing {
+        guard case .pairing(let pairing) = try await send(.issuePairing(duration: duration)) else { throw MobileHTTPError.unavailable }
         return pairing
     }
 
@@ -178,7 +178,7 @@ final class ManagementMobile {
             do { try await validate(listener, project: project) }
             catch { return .status(.stopped) }
             return .status(listener.status)
-        case .issuePairing:
+        case .issuePairing(let duration):
             guard let listener = listeners[project], listener.server.isRunning, listener.issuing == nil else {
                 throw ConductorError("Start mobile control before pairing a phone.")
             }
@@ -189,7 +189,7 @@ final class ManagementMobile {
                 try await validate(listener, project: project)
                 _ = try await listener.send(.issue(session.id))
                 guard listeners[project] === listener, listener.issuing == session.id else { throw CancellationError() }
-                let pairing = try listener.server.issuePairing(for: session)
+                let pairing = try listener.server.issuePairing(for: session, duration: duration ?? .twelveHours)
                 listener.authorities.append(session)
                 await listener.flushRevocations()
                 return .pairing(pairing)

@@ -96,6 +96,9 @@ extension ProjectEngine {
         }
         guard multiplayer.status.mode == .hosting else { throw invalid }
         switch operation {
+        case let .humanChat(project, request):
+            guard project == state.hostedProject else { throw invalid }
+            return try hostHumanChat(request, from: machine, link: link).wireValue()
         case let .tasks(id, args):
             guard let peer = multiplayer.status.agent(id), peer.machineID == machine,
                   Self.remoteRole(peer.role) || peer.role == .subagent else { throw invalid }
@@ -128,13 +131,19 @@ extension ProjectEngine {
             let imported = peer.ref.map { "\nImported Git ref: " + $0 } ?? ""
             var message = DispatchMessage(label + result.summary.limited(24_576) + imported, origin: .result,
                                           from: job.agent, steer: true)
-            message.author = MessageAuthor(peer.agent, machine: machine)
+            let author = MessageAuthor(peer.agent, machine: machine)
+            message.author = author
             message.parentAssignmentID = job.parentAssignment
+            let lead = reportLead(for: job.agent)
+            let recipient = lead ?? job.parent
             state.remoteJobs?[job.agent] = nil
-            stageWorkerStop(MessageAuthor(peer.agent, machine: machine), ticket: job.ticket,
+            stageWorkerStop(author, ticket: job.ticket,
                             reason: (result.success ? "Completed. " : "Needs attention. ") + result.summary,
-                            alreadySentTo: job.parent)
-            do { try enqueue(message, to: job.parent) }
+                            lead: lead, alreadySentTo: recipient)
+            do {
+                try deliverResult(message, to: recipient, parent: job.parent,
+                                  status: label + (result.success ? "Completed." : "Needs attention."))
+            }
             catch { state.remoteJobs?[job.agent] = job; throw error }
             return "Delivered"
         default: throw invalid
@@ -149,15 +158,20 @@ extension ProjectEngine {
             ticket.status = .blocked
             try saveTasks([ticket])
         }
+        let lead = reportLead(for: job.agent)
+        let recipient = lead ?? job.parent
         state.remoteJobs?[job.agent] = nil
         var message = DispatchMessage("Remote assignment " + (job.ticket ?? job.agent) + " stopped. " + reason,
                                       origin: .result, from: job.agent, steer: true)
         message.parentAssignmentID = job.parentAssignment
-        if let peer = multiplayer.status.agent(job.agent) {
-            stageWorkerStop(MessageAuthor(peer.agent, machine: job.machine), ticket: job.ticket,
-                            reason: reason, alreadySentTo: job.parent)
-        }
-        do { try enqueue(message, to: job.parent) }
+        // A vanished worker still has a host-issued identity. Avoid attributing
+        // this result to /user when the directory is empty after a restart.
+        let peer = multiplayer.status.agent(job.agent)?.agent ?? Agent(
+            id: job.agent, name: job.agent, path: "/main/\(job.machine)/\(job.agent)", role: job.role)
+        let author = MessageAuthor(peer, machine: job.machine)
+        message.author = author
+        stageWorkerStop(author, ticket: job.ticket, reason: reason, lead: lead, alreadySentTo: recipient)
+        do { try deliverResult(message, to: recipient, parent: job.parent, status: message.text) }
         catch { state.remoteJobs?[job.agent] = job; throw error }
     }
 

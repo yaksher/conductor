@@ -57,6 +57,12 @@ Choose **Reply in This Chat** from a completed message’s context menu or click
 
 Open the inspector (⌥⌘I) to [browse files shared in chat](docs/artifacts.md), jump to a source message, or pin a local file, folder or app. A pinned build follows the same path across rebuilds.
 
+### Markdown and local commands
+
+The composer styles Markdown as you type and keeps the source editable. Paste a rectangular spreadsheet range to create a Markdown table with the first row as its header. Use **Copy table** to paste the cells back into a spreadsheet or **Copy** to copy a code block.
+
+On a connected local project or host, **Run** on a completed `sh`, `bash`, `zsh` or `shell` block opens a review sheet. Check every line and the working directory. An agent thread uses the selected worktree when available. [Multiplayer chat](docs/multiplayer.md#chat-with-people) uses the project root. **Run Locally** executes the command in `/bin/zsh` with your Mac permissions outside the Codex sandbox. **Cancel** dismisses the review. Once started, **Stop** interrupts the command. The sheet shows up to 64 KiB of combined output.
+
 ### Side chats
 
 Choose **Project → New Side Chat** (⌥⌘J) for a blank conversation. To ask about a specific message, click the two bubbles beside its Copy button or right-click and choose **Start Side Chat from Message**. Expand **Message context** to review the text before sending. Conductor includes up to 32 KiB of the selected text and marks any truncation. The side chat stays attached to the original conversation when you switch tabs. A side chat started from **For You** can read only that view of the main chat. A side chat started from **Full Stream** can also read internal messages. Switching views keeps the original scope.
@@ -92,7 +98,9 @@ In **Tickets** (⌘3), open **All statuses** to check any combination of statuse
 
 The **Worktrees** heading and the inspector’s **Delegated threads** heading show how many workers are running across the project. Starting workers count, as do workers with an active turn and queued follow-ups. Paused, stopping, idle and queued-only workers are excluded. Coordinators can occupy worker slots but are excluded from this count, as are the conductor and subagents. Filtering tickets leaves the inspector’s ticket and artifact lists unchanged.
 
-In **Project Settings → Worker stop messages**, choose Conductor or a coordinator to receive internal notifications when workers finish, pause, stop or fail. Conductor can also change the recipient. Assignment results still go to whoever assigned the work.
+In **Project Settings → Worker stop messages**, choose Conductor or a coordinator to receive internal notifications when workers finish, pause, stop or fail. Assignment results normally return to whoever assigned the work.
+
+You can ask Conductor to [send a thread’s or worktree’s reports to a coordinator](docs/tools.md#routing-reports). A thread rule takes priority over a worktree rule. The selected coordinator receives the assignment result once, including when the project has a different default for worker stop messages. A parent waiting on that work gets a short status update. Direct messages to you or Conductor keep their original destination.
 
 While there are unfinished tickets, Luna checks the project 30 seconds after Conductor goes idle and every five minutes thereafter. Each check uses your signed-in account and requires the enabled `gpt-6-luna` model. Luna can read ticket and agent details and send one internal message to wake Conductor. Pausing the project stops checks.
 

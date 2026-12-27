@@ -10,6 +10,7 @@ struct MobileControlSheet: View {
     @State private var address = ""
     @State private var port = "8787"
     @State private var direct = false
+    @State private var duration = MobileSessionDuration.twelveHours
     @State private var approvals = false
 
     @State private var includeCode = false
@@ -148,10 +149,16 @@ struct MobileControlSheet: View {
                 Text("Keep this code private. Switching apps or closing this sheet cancels it.")
             } else {
                 HStack {
-                    Text("Generate a private, single-use code when your phone is ready.")
+                    Picker("Session length", selection: $duration) {
+                        Text("12 hours").tag(MobileSessionDuration.twelveHours)
+                        Text("1 day").tag(MobileSessionDuration.oneDay)
+                        Text("3 days").tag(MobileSessionDuration.threeDays)
+                        Text("7 days").tag(MobileSessionDuration.sevenDays)
+                    }.fixedSize()
                     Spacer()
-                    Button("Pair a Phone") { mobile.beginPairing() }
+                    Button("Pair a Phone") { mobile.beginPairing(duration: duration) }
                 }
+                Text("The phone can renew for the same duration before expiry.")
             }
         }
         .font(.callout).padding(12).background(Color.tintPanel, in: RoundedRectangle(cornerRadius: 10))

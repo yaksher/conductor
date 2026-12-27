@@ -67,6 +67,18 @@ final class ProjectJournal {
                 CREATE TABLE IF NOT EXISTS session_posts (
                     post TEXT PRIMARY KEY, session TEXT NOT NULL, position INTEGER NOT NULL, UNIQUE(session, position)
                 );
+                CREATE TABLE IF NOT EXISTS human_channels (
+                    id TEXT PRIMARY KEY, name TEXT UNIQUE NOT NULL, shared INTEGER NOT NULL DEFAULT 0
+                );
+                INSERT OR IGNORE INTO human_channels(id,name) VALUES ('general','general');
+                CREATE TABLE IF NOT EXISTS human_messages (
+                    seq INTEGER NOT NULL, channel TEXT NOT NULL, sender TEXT NOT NULL, uuid TEXT NOT NULL,
+                    payload BLOB NOT NULL, publication TEXT UNIQUE, UNIQUE(sender,uuid), PRIMARY KEY(channel,seq)
+                );
+                CREATE INDEX IF NOT EXISTS human_unpublished ON human_messages(channel,seq) WHERE publication IS NULL;
+                CREATE TABLE IF NOT EXISTS human_contacts (
+                    owner TEXT NOT NULL, peer TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(owner,peer)
+                );
                 CREATE TABLE IF NOT EXISTS posts (
                     seq INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, payload BLOB NOT NULL, body TEXT NOT NULL
                 );
@@ -187,13 +199,33 @@ final class ProjectJournal {
             """, [.text(Agent.mainID), .int(sequence)])
     }
 
+    // A negative SQLite LIMIT means unlimited.
+    static func checkPageSize(_ limit: Int) throws {
+        guard (1...500).contains(limit) else { throw ConductorError("Choose a page size between 1 and 500.") }
+    }
+
     func history(_ agentID: String, before: Int64 = .max, limit: Int = 60,
                  forUserOnly: Bool = false) throws -> [TranscriptItem] {
+        try historyPage(agentID, cursor: before, forward: false, limit: limit, forUserOnly: forUserOnly).reversed()
+    }
+
+    func history(_ agentID: String, after: Int64, limit: Int = 60,
+                 forUserOnly: Bool = false) throws -> [TranscriptItem] {
+        try historyPage(agentID, cursor: after, forward: true, limit: limit, forUserOnly: forUserOnly)
+    }
+
+    // Seek from the exclusive cursor in agent_seq or user_entries. Other
+    // threads and hidden rows can leave arbitrarily large gaps in seq.
+    private func historyPage(_ agentID: String, cursor: Int64, forward: Bool, limit: Int,
+                             forUserOnly: Bool) throws -> [TranscriptItem] {
+        try Self.checkPageSize(limit)
         let filter = forUserOnly && agentID == Agent.mainID ? "AND " + Self.forUser : ""
-        let result = try entries("""
-            SELECT payload, seq FROM entries WHERE agent = ? AND seq < ? \(filter) ORDER BY seq DESC LIMIT ?
-            """, [.text(agentID), .int(before), .int(Int64(limit))])
-        return result.reversed()
+        let comparison = forward ? ">" : "<"
+        let order = forward ? "ASC" : "DESC"
+        return try entries("""
+            SELECT payload, seq FROM entries WHERE agent = ? AND seq \(comparison) ? \(filter)
+            ORDER BY seq \(order) LIMIT ?
+            """, [.text(agentID), .int(cursor), .int(Int64(limit))])
     }
 
     /// The sequence is global across conversations, so one cursor suffices.
@@ -306,5 +338,110 @@ final class ProjectJournal {
             result.append(post)
         }
         return result.reversed()
+    }
+}
+
+// Only the authoritative host stores human messages. The journal belongs to
+// one project. Joined projects never write into these tables.
+extension ProjectJournal {
+    func humanContacts(for owner: String) throws -> [HumanChatPerson] {
+        var people = [HumanChatPerson]()
+        try statement("SELECT peer,name FROM human_contacts WHERE owner=?", [.text(owner)]) {
+            people.append(HumanChatPerson(id: String(cString: sqlite3_column_text($0, 0)),
+                                          name: String(cString: sqlite3_column_text($0, 1)), connected: false))
+        }
+        return people
+    }
+
+    func humanChannels(for owner: String, people: [HumanChatPerson]) throws -> [HumanChatChannel] {
+        var channels = [HumanChatChannel]()
+        try statement("SELECT id,name,shared FROM human_channels ORDER BY rowid") {
+            channels.append(HumanChatChannel(id: String(cString: sqlite3_column_text($0, 0)),
+                                             name: String(cString: sqlite3_column_text($0, 1)), participantIDs: [],
+                                             allowsAgents: sqlite3_column_int($0, 2) != 0))
+        }
+        for peer in people where peer.id != owner {
+            let pair = [owner, peer.id].sorted()
+            channels.append(HumanChatChannel(id: "dm:" + pair.joined(separator: ":"), name: peer.name,
+                                             participantIDs: pair, allowsAgents: false))
+        }
+        for i in channels.indices {
+            let id = channels[i].id
+            try statement("SELECT max(seq) FROM human_messages WHERE channel=?", [.text(id)]) {
+                channels[i].lastSequence = sqlite3_column_int64($0, 0)
+            }
+        }
+        return channels
+    }
+
+    func createHumanChannel(_ channel: HumanChatChannel) throws {
+        try statement("INSERT INTO human_channels(id,name) VALUES(?,?)", [.text(channel.id), .text(channel.name)])
+    }
+
+    func humanMessages(_ channel: String, before: Int64, limit: Int) throws -> [HumanChatMessage] {
+        var page = [HumanChatMessage]()
+        try statement("SELECT payload,seq FROM human_messages WHERE channel=? AND seq<? ORDER BY seq DESC LIMIT ?",
+                      [.text(channel), .int(before), .int(Int64(min(50, max(1, limit))))]) {
+            var message = try decode(HumanChatMessage.self, from: $0)
+            message.sequence = sqlite3_column_int64($0, 1)
+            page.append(message)
+        }
+        return page.reversed()
+    }
+
+    func saveHumanMessage(_ draft: HumanChatMessage, contacts: [HumanChatPerson]) throws -> (HumanChatMessage, Bool) {
+        let key: [Parameter] = [.text(draft.senderID), .text(draft.id.uuidString)]
+        var existing: HumanChatMessage?
+        try statement("SELECT payload,seq FROM human_messages WHERE sender=? AND uuid=?", key) {
+            existing = try decode(HumanChatMessage.self, from: $0)
+            existing?.sequence = sqlite3_column_int64($0, 1)
+        }
+        if let existing {
+            guard existing.channelID == draft.channelID, existing.text == draft.text else {
+                throw ConductorError("This message ID was already used.")
+            }
+            return (existing, false)
+        }
+        for owner in contacts {
+            for peer in contacts where peer.id != owner.id {
+                try statement("INSERT OR REPLACE INTO human_contacts(owner,peer,name) VALUES(?,?,?)",
+                              [.text(owner.id), .text(peer.id), .text(peer.name)])
+            }
+        }
+        var saved = draft
+        // Per-channel cursors avoid revealing private activity through gaps in public history.
+        try statement("""
+            INSERT INTO human_messages(sender,uuid,channel,payload,seq)
+            VALUES(?,?,?,?,(SELECT coalesce(max(seq),0)+1 FROM human_messages WHERE channel=?)) RETURNING seq
+            """, key + [.text(draft.channelID), .data(try encoder.encode(draft)), .text(draft.channelID)]) {
+            saved.sequence = sqlite3_column_int64($0, 0)
+        }
+        return (saved, true)
+    }
+
+    func shareHumanChannel(_ id: String, enabled: Bool) throws {
+        try statement("UPDATE human_channels SET shared=? WHERE id=?", [.int(enabled ? 1 : 0), .text(id)])
+    }
+
+    // A unique publication UUID on the source row survives toggles and retries.
+    // Only named channels and general can satisfy the join. Run in the same
+    // transaction as the insert or sharing change, before notifying observers.
+    func publishHumanHistory(_ id: String) throws -> [BoardPost] {
+        var posts = [BoardPost]()
+        try statement("""
+            SELECT m.payload,m.seq,c.name FROM human_messages m JOIN human_channels c ON c.id=m.channel
+            WHERE m.channel=? AND c.shared=1 AND m.publication IS NULL ORDER BY m.seq
+            """, [.text(id)]) { row in
+            let message = try decode(HumanChatMessage.self, from: row)
+            let channel = String(cString: sqlite3_column_text(row, 2))
+            var publication = BoardPost(sender: "\(message.senderName) (\(message.senderID))",
+                                        tags: ["chat", channel], text: message.text)
+            publication.timestamp = message.date
+            publication.author = MessageAuthor(nil, machine: message.senderID)
+            posts.append(try post(publication))
+            try statement("UPDATE human_messages SET publication=? WHERE channel=? AND seq=?",
+                          [.text(publication.id), .text(id), .int(sqlite3_column_int64(row, 1))])
+        }
+        return posts
     }
 }

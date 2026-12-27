@@ -130,6 +130,7 @@ extension ProjectEngine {
     func closeMultiplayer(_ reason: String? = nil) {
         let previous = multiplayer
         multiplayer = .init()
+        humanChatRevision = 0
         try? journal.cache([MultiplayerAgent](), as: "agents")
         multiplayer.status.error = reason
         previous.connecting?.cancel()

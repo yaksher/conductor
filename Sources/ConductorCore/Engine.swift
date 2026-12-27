@@ -16,6 +16,7 @@ public struct ProjectSnapshot: Codable, Sendable {
     public var models: [ModelOption]
     public var allModels: [ModelOption]
     public var multiplayer = MultiplayerStatus()
+    public var humanChat: HumanChatStatus?
     public var approvals: [PendingApproval]
     public var sideChats: [SideChat] = []
     // Helpers with their own connection have no durable agent or run.
@@ -101,6 +102,7 @@ public actor ProjectEngine {
     var storageFailure: String?
     var closing = false
     var multiplayer = MultiplayerRuntime()
+    var humanChatRevision: Int64 = 0
 
     public static func open(_ location: ProjectLocation, initialPrompts: PromptLibrary = .defaults,
                             initialMaxWorkers: Int = ProjectSettings.defaultMaxWorkers,
@@ -185,6 +187,7 @@ public actor ProjectEngine {
         result.reservedSubagentCount = reservedSubagentSlots.count
         result.sideChats = sideChatSnapshot()
         result.multiplayer = multiplayer.status
+        result.humanChat = humanChatStatus
         return result
     }
 
@@ -384,17 +387,30 @@ public actor ProjectEngine {
     public func history(_ agentID: String, before: Int64 = .max, limit: Int = 60,
                         forUserOnly: Bool = false) throws -> [TranscriptItem] {
         let rows = try journal.history(agentID, before: before, limit: limit, forUserOnly: forUserOnly)
-        return rows.map { row in
-            if let live = streams[streamKey(agentID, row.id)] { return live }
-            if row.streaming {
-                var stopped = row
-                stopped.streaming = false
-                stopped.failed = true
-                if stopped.text.isEmpty { stopped.text = "Output was interrupted." }
-                return stopped
+        return resolveHistory(rows, in: agentID)
+    }
+
+    public func history(_ agentID: String, after: Int64, limit: Int = 60,
+                        forUserOnly: Bool = false) throws -> [TranscriptItem] {
+        let rows = try journal.history(agentID, after: after, limit: limit, forUserOnly: forUserOnly)
+        return resolveHistory(rows, in: agentID)
+    }
+
+    private func resolveHistory(_ rows: [TranscriptItem], in agentID: String) -> [TranscriptItem] {
+        // Reuse the journal's page unchanged when all its rows are complete.
+        var result = rows
+        for index in rows.indices where rows[index].streaming {
+            if var live = streams[streamKey(agentID, rows[index].id)] {
+                // The journal rechecks the quote's current visibility on read.
+                live.reply = rows[index].reply
+                result[index] = live
+            } else {
+                result[index].streaming = false
+                result[index].failed = true
+                if result[index].text.isEmpty { result[index].text = "Output was interrupted." }
             }
-            return row
         }
+        return result
     }
 
     public func search(_ text: String, agentID: String? = nil, forUserOnly: Bool = false) throws -> [TranscriptItem] {
