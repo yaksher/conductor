@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-ad2b15d0-b59",
   "createdAt" : "2026-12-27T04:34:46.696Z",
   "dependencies" : [
     "chat-core-v2"
@@ -11,5 +12,5 @@
   "parentID" : "chat",
   "status" : "todo",
   "title" : "Peer chat delivery",
-  "updatedAt" : "2026-12-27T04:57:05.117Z"
+  "updatedAt" : "2026-12-27T05:01:44.815Z"
 }
