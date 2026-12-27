@@ -6,7 +6,7 @@
     "mac-image-check",
     "assemble-chat"
   ],
-  "details" : "Apply /private/tmp/image-check.LNvKsYNF.patch, then ONLY /private/tmp/reply-phone-after-images.patch, plus /private/tmp/mac-image-check.ss4DHI/mac-image-check.patch (7f6f69d2). Preserve item.isForUser and history(forUserOnly:) server-side, quote lookup, submit and jump visibility. Verify paired image-only reply, invalid sources, replay, main and worker, drafts, Mac intake, upload and access failures.",
+  "details" : "Apply /private/tmp/image-check.LNvKsYNF.patch, then ONLY /private/tmp/reply-phone-after-images.patch, plus /private/tmp/mac-image-check.ss4DHI/mac-image-check.patch (7f6f69d2). Preserve item.isForUser and history(forUserOnly:) server-side, quote lookup, submit and jump visibility. Verify paired image-only reply, invalid sources, replay, main and worker, drafts, Mac intake, upload and access failures. Include /private/tmp/image-check.LNvKsYNF-combined-test.patch after the overlays. Rerun MobileImageReplyLandingTests with final audience checks.",
   "id" : "assemble-mobile",
   "labels" : [
     "P1"
@@ -14,5 +14,5 @@
   "parentID" : "combined-build",
   "status" : "todo",
   "title" : "Combine phone replies and images with Mac input tests",
-  "updatedAt" : "2026-12-27T02:31:10.544Z"
+  "updatedAt" : "2026-12-27T02:32:38.855Z"
 }
