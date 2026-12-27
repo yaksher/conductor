@@ -13,7 +13,7 @@
     "P1"
   ],
   "parentID" : "artifacts",
-  "status" : "todo",
+  "status" : "inProgress",
   "title" : "Verify artifact flows and integrate into combined build",
-  "updatedAt" : "2026-12-27T01:32:18.863Z"
+  "updatedAt" : "2026-12-27T01:41:42.410Z"
 }
