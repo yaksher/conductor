@@ -1,0 +1,16 @@
+{
+  "createdAt" : "2026-12-27T05:52:15.081Z",
+  "dependencies" : [
+    "quit-menu-recovery",
+    "composer-spaces"
+  ],
+  "details" : "Run combined tests and verify signed release bundle in separate staging location without disturbing running app.",
+  "id" : "desktop-fix-build",
+  "labels" : [
+
+  ],
+  "parentID" : "desktop-responsiveness",
+  "status" : "todo",
+  "title" : "P0 Verify and package desktop fixes",
+  "updatedAt" : "2026-12-27T05:52:15.082Z"
+}
