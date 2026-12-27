@@ -109,6 +109,7 @@ struct ComposerEditor: NSViewRepresentable {
             if !view.hasMarkedText() {
                 lastDraft = view.string
                 parent.draft.text = lastDraft
+                ComposerMarkdown.refresh(view)
             }
             resize()
         }
@@ -157,7 +158,7 @@ struct ComposerEditor: NSViewRepresentable {
         editor.isAutomaticDashSubstitutionEnabled = false
         editor.isAutomaticTextReplacementEnabled = false
         editor.isAutomaticSpellingCorrectionEnabled = false
-        editor.font = NSFont.systemFont(ofSize: 15)
+        editor.font = ComposerMarkdown.font
         editor.textColor = .labelColor
         editor.insertionPointColor = .labelColor
         editor.isHorizontallyResizable = false
@@ -187,6 +188,7 @@ struct ComposerEditor: NSViewRepresentable {
         if coordinator.lastDraft != draft.text, !editor.hasMarkedText() {
             coordinator.lastDraft = draft.text
             editor.string = draft.text
+            ComposerMarkdown.refresh(editor)
             editor.setSelectedRange(NSRange(location: (draft.text as NSString).length, length: 0))
             editor.undoManager?.removeAllActions(withTarget: editor)
             coordinator.resize()
