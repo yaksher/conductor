@@ -8,11 +8,14 @@ private struct TestNetwork {
         MultiplayerListener(invite: "private-test-value", connections: incoming.stream, close: { incoming.continuation.finish() })
     }
 
-    func connect(_ client: ProjectEngine, name: String = "Client", key: String = "client-key") async throws {
+    func connect(_ client: ProjectEngine, name: String = "Client", key: String = "client-key",
+                 observe: @escaping @Sendable (Data) async -> Bool = { _ in true }) async throws {
         let up = AsyncThrowingStream<Data, Error>.makeStream()
         let down = AsyncThrowingStream<Data, Error>.makeStream()
         let close: @Sendable () -> Void = { up.continuation.finish(); down.continuation.finish() }
-        let server = MultiplayerLink(peerID: key, frames: up.stream, send: { down.continuation.yield($0) }, close: close)
+        let server = MultiplayerLink(peerID: key, frames: up.stream, send: { data in
+            if await observe(data) { down.continuation.yield(data) } else { close() }
+        }, close: close)
         let remote = MultiplayerLink(peerID: "host-key", frames: down.stream, send: { up.continuation.yield($0) }, close: close)
         try await client.prepareJoin(name: name)
         incoming.continuation.yield(server)
@@ -545,5 +548,148 @@ final class MultiplayerEngineTests: XCTestCase {
         XCTAssertEqual(after.tickets.first(where: { $0.assignee == first.id })?.status, .cancelled)
         let turns = await remote.turns
         XCTAssertTrue(turns.isEmpty)
+    }
+}
+
+private actor ChatWireCapture {
+    var frames = [Data]()
+    func receive(_ data: Data) -> Bool {
+        frames.append(data)
+        return true
+    }
+    func clear() { frames.removeAll() }
+}
+
+extension MultiplayerEngineTests {
+    private func chatStatus(_ engine: ProjectEngine) async throws -> HumanChatStatus {
+        let status = await engine.snapshot().humanChat
+        return try XCTUnwrap(status)
+    }
+
+    private func denyChat<T>(_ operation: () async throws -> T) async {
+        do {
+            _ = try await operation()
+            XCTFail("Expected chat rejection")
+        } catch {}
+    }
+
+    func testChatPeerIsolationAndLostAcknowledgement() async throws {
+        let repo = try ProjectFixture()
+        let network = TestNetwork()
+        let (host, _) = try await project(repo)
+        let (alice, _) = try await project(try copy(of: repo))
+        let (bob, _) = try await project(try copy(of: repo))
+        let (carol, _) = try await project(try copy(of: repo))
+        try await host.startHosting(network.listener, name: "Host")
+        let lost = UUID()
+        try await network.connect(alice, name: "Twin", key: "A") { data in
+            // Simulate loss after commit, before the sender sees its acknowledgement.
+            guard case let .reply(_, value?, _) = try? JSONDecoder().decode(MultiplayerPacket.self, from: data),
+                  case let .message(message) = try? JSONDecoder().decode(HumanChatResponse.self, from: Data(value.utf8))
+            else { return true }
+            return message.id != lost
+        }
+        try await alice.resolveMultiplayerSettings(.keepLocal)
+        try await network.connect(bob, name: "Twin", key: "B")
+        try await bob.resolveMultiplayerSettings(.keepLocal)
+        let capture = ChatWireCapture()
+        try await network.connect(carol, name: "C", key: "C") { await capture.receive($0) }
+        try await carol.resolveMultiplayerSettings(.keepLocal)
+        try await eventually { await host.snapshot().multiplayer.peers.count == 3 }
+        let a = try await chatStatus(alice)
+        let b = try await chatStatus(bob)
+        let c = try await chatStatus(carol)
+        let h = try await chatStatus(host)
+        let directory = try await alice.humanChatDirectory(scope: a.scope)
+        let dm = try XCTUnwrap(directory.channels.first { $0.participantIDs.contains(b.machineID) })
+        let oldLink = await host.multiplayer.channels[a.machineID]?.id
+        let stale = try XCTUnwrap(oldLink)
+        let before = try await carol.humanChatDirectory(scope: c.scope)
+        await capture.clear()
+        let text = "participant-only sentinel"
+        await denyChat { try await alice.sendHumanChatMessage(scope: a.scope, channelID: dm.id, text: text, id: lost) }
+        try await eventually { await alice.snapshot().multiplayer.mode == .disconnected }
+        try await eventually { await host.snapshot().multiplayer.peers.contains { $0.id == a.machineID && !$0.connected } }
+        try await eventually { try await self.chatStatus(bob).revision > b.revision }
+        let received = try await bob.humanChatMessages(scope: b.scope, channelID: dm.id)
+        XCTAssertEqual(received.map(\.id), [lost])
+        XCTAssertEqual(received.first?.senderID, a.machineID)
+        XCTAssertEqual(received.first?.text, text)
+        await denyChat { try await carol.humanChatMessages(scope: c.scope, channelID: dm.id) }
+        await denyChat { try await carol.sendHumanChatMessage(scope: c.scope, channelID: dm.id, text: "guess") }
+        let after = try await carol.humanChatDirectory(scope: c.scope)
+        XCTAssertEqual(before.channels, after.channels)
+        let third = try await chatStatus(carol)
+        XCTAssertEqual(third.revision, c.revision)
+        let hostStatus = try await chatStatus(host)
+        XCTAssertEqual(hostStatus.revision, h.revision)
+        let frames = await capture.frames
+        for bytes in frames {
+            let frame = String(decoding: bytes, as: UTF8.self)
+            XCTAssertFalse(frame.contains(text) || frame.contains(dm.id) || frame.contains(lost.uuidString))
+            XCTAssertFalse(frame.contains("humanChatChanged"))
+        }
+        for index in 2...56 {
+            _ = try await bob.sendHumanChatMessage(scope: b.scope, channelID: dm.id, text: "offline \(index)")
+        }
+        try await network.connect(alice, name: "Twin", key: "A")
+        let rejoined = try await chatStatus(alice)
+        XCTAssertNotEqual(a.scope, rejoined.scope)
+        await denyChat { try await alice.humanChatDirectory(scope: a.scope) }
+        await denyChat { try await host.hostHumanChat(.directory, from: a.machineID, link: stale) }
+        let retry = try await alice.sendHumanChatMessage(scope: rejoined.scope, channelID: dm.id, text: text, id: lost)
+        XCTAssertEqual(retry, received.first)
+        let newest = try await alice.humanChatMessages(scope: rejoined.scope, channelID: dm.id, limit: 500)
+        XCTAssertEqual(newest.count, 50)
+        let cursor = try XCTUnwrap(newest.first?.sequence)
+        let older = try await alice.humanChatMessages(scope: rejoined.scope, channelID: dm.id, before: cursor)
+        XCTAssertEqual((older + newest).map(\.sequence), Array(Int64(1)...56))
+        let channel = try await alice.createHumanChatChannel(scope: rejoined.scope, name: "team")
+        await denyChat {
+            try await bob.setHumanChatSharing(scope: b.scope, channelID: channel.id, enabled: true, confirmed: true)
+        }
+        _ = try await host.setHumanChatSharing(scope: h.scope, channelID: channel.id, enabled: true, confirmed: true)
+        _ = try await bob.sendHumanChatMessage(scope: b.scope, channelID: channel.id, text: "published")
+        try await eventually { try await carol.posts().map(\.text) == ["published"] }
+        let publicDirectory = try await carol.humanChatDirectory(scope: c.scope)
+        XCTAssertTrue(publicDirectory.channels.contains { $0.id == channel.id && $0.allowsAgents && $0.lastSequence == 1 })
+        let foreign = MultiplayerRequest.humanChat(project: UUID().uuidString, request: .send(
+            channelID: "general", text: "wrong project", id: UUID()))
+        await denyChat { try await alice.request(foreign, from: "host") }
+        let general = try await host.humanChatMessages(scope: h.scope, channelID: "general")
+        XCTAssertTrue(general.isEmpty)
+
+        // Same client and host identities, different project. Neither a cached
+        // directory nor a stale scope may bring the old conversations along.
+        await alice.leaveMultiplayer()
+        let second = TestNetwork()
+        let (otherHost, _) = try await project(try copy(of: repo))
+        try await otherHost.startHosting(second.listener, name: "Host")
+        try await second.connect(alice, name: "Twin", key: "A")
+        try await alice.resolveMultiplayerSettings(.keepLocal)
+        let switched = try await chatStatus(alice)
+        XCTAssertEqual(switched.machineID, rejoined.machineID)
+        XCTAssertNotEqual(switched.scope, rejoined.scope)
+        await denyChat { try await alice.humanChatDirectory(scope: rejoined.scope) }
+        await denyChat { try await alice.humanChatMessages(scope: switched.scope, channelID: dm.id) }
+        let fresh = try await alice.humanChatDirectory(scope: switched.scope)
+        XCTAssertEqual(fresh.channels.filter { !$0.isDirect }.map(\.id), ["general"])
+        XCTAssertTrue(fresh.channels.allSatisfy { $0.lastSequence == 0 })
+    }
+
+    func testChatEscapedPageFitsTransportFrame() throws {
+        let text = String(repeating: "\u{1}", count: 16_384)
+        let rows = (1...50).map {
+            HumanChatMessage(id: UUID(), channelID: "general", senderID: "host", senderName: "Host",
+                             text: text, date: Date(), sequence: Int64($0))
+        }
+        let value = try HumanChatResponse.messages(rows).wireValue()
+        let packet = try JSONEncoder().encode(MultiplayerPacket.reply(UUID(), value: value, error: nil))
+        XCTAssertLessThanOrEqual(packet.count, MultiplayerTransport.maxFrame)
+        guard case let .messages(page) = try JSONDecoder().decode(HumanChatResponse.self, from: Data(value.utf8))
+        else { return XCTFail() }
+        XCTAssertFalse(page.isEmpty)
+        XCTAssertLessThan(page.count, rows.count)
+        XCTAssertEqual(page, Array(rows.suffix(page.count)))
     }
 }
