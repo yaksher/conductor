@@ -1,0 +1,82 @@
+# Conductor
+
+A native Mac workspace for running a team of local Codex threads. Talk to the conductor, check the resulting tickets and steer individual workers without leaving the project.
+
+![A coordinator and a one-shot reviewer replying in the conductor chat](docs/images/reports.png)
+
+*The screenshots show the native app with a sample project named Orbit.*
+
+**Developing Conductor with Conductor?** Open this repository with ⌘O. In the main chat, send “Read [HANDOFF.md](HANDOFF.md) in this checkout and follow it as my project handoff.” You can append a specific request. Without one, the prompt runs a bounded read-only check.
+
+## Get started
+
+1. Open [Conductor.app](dist/Conductor.app) on the Mac that built it. To build from source, run the commands below.
+2. Choose **File → Open Project…** (⌘O) for an existing folder, or **New Project…** (⇧⌘N) to create one. Conductor asks before initializing Git or making a first commit. In a regular folder, use **Choose files to include…** to give workers a starting snapshot. The default first commit is empty. Configure a Git name and email for local commits.
+3. Check the account in the lower left. Sign in with ChatGPT if asked. Codex handles the browser login and credentials. Conductor requires a ChatGPT session and requests the OpenAI provider. It refuses API-key sessions.
+4. Open **Project Settings** (⌘,) to choose a concurrency limit, model defaults, role prompts and worker permissions. The initial limit is four simultaneous delegated turns plus a dedicated conductor slot. **Global Settings** controls appearance and the starting limit for new projects.
+5. Start in **Conductor** (⌘1). Try a request like the one below.
+
+> Plan CSV export for this app. Write parent and child tickets with acceptance criteria. Use one worker for the encoder and another for the UI. Have a read-only subagent review edge cases and report directly here. Show me the diffs and test results before integration.
+
+**Ticket edits make local Git commits automatically** under `.conductor/tasks/` on the primary checkout’s current branch. Each ticket has its own JSON file. Keep secrets out of tickets, assignments, shared notes, board messages and prompts. Model calls use your ChatGPT account allowance. Local execution still sends model inputs and tool results to Codex.
+
+## Working with the team
+
+| Role | How it works |
+| --- | --- |
+| Conductor | Your main chat, with a read-only shell and tools to plan, delegate, review and steer work. |
+| Coordinator | Supervises a group of tasks across worktrees from a read-only shell. Can send a message directly to you in the main chat. |
+| Worker | A reusable coding thread. Starts on an isolated branch by default. Choose **Share** in the worktree picker to collaborate in an existing checkout. |
+| Subagent | A one-shot helper. A worker’s helper shares the worker’s checkout and permissions. A conductor’s helper reads the main checkout or a selected worktree and replies in the main chat with its name and model. |
+
+Choose **Spawn Subagent…** in the thread menu to run a focused check. Open its name in the chat or inspector to see its own transcript. The conductor can dispatch these checks itself. Subagents cannot delegate further.
+
+Every message between agents carries the sender’s identity, role and path. Addressed messages are **public on the project board**. They steer the active turn or queue a turn for an idle recipient. A coordinator or direct conductor helper can use `project_message_user` for an immediate main-chat update without posting to the board or waking the conductor.
+
+Agents have [direct project tools and a shell interface](docs/tools.md). They are instructed to batch work, run independent jobs in the background and use a script when a batch is a poor fit. `project_batch` supports ordered and parallel calls.
+
+### Prompts
+
+In **Project Settings → Prompts**, select a role and create or select a named prompt. Use the role checkboxes to share it. Move it up or down to change its order for the selected role. Edits to shared text apply to all checked roles. Duplicate a prompt to customize a separate copy.
+
+![Prompt library with independent role assignments and ordering](docs/images/prompts.png)
+
+**Preview prompt** shows the text joined with blank lines, followed by standing instructions. Use **Context → Move to role…** to turn existing all-role text into a single-role prompt. Save a library as the default for new projects if desired. Existing projects keep their own copies.
+
+Conductor supplies the concatenated role text at Codex’s developer-instruction level alongside thread identity and tool guidance. Changes take effect on the next turn. The provider retains its own built-in instructions and permission enforcement. **Context** also holds shared file paths and project memory that agents can append to.
+
+### Controls
+
+| Shortcut | Action |
+| --- | --- |
+| Return / ⇧Return / ⌘Return | Send or steer / insert a line break / queue a separate turn |
+| ⌘1 / ⌘2 / ⌘3 / ⌘4 | Conductor / overview / tickets / board |
+| ⌘K | Search the project and open a matching message |
+| ⌘N / ⌘T | Create a worker / ticket |
+| ⇧⌘P | Pause or resume the project |
+| ⌥⌘I / ⌃⌘S | Toggle inspector / sidebar |
+
+Pause stops new dispatches and requests interruption of active turns. Review any partial work before resuming. Closing the window keeps open projects running. Quitting stops the local servers. Interrupted threads require explicit review and resume after restart. Schedules run while the project is open and the Mac is awake, with missed runs coalesced.
+
+Use the branch name in the title bar to review changes. A worker finishing typically moves its ticket to **Review**. Marking a prerequisite **Done** releases its dependents. Code integration is a separate decision. Inspect and commit the worker’s code before merging or cherry-picking its branch. Removing a clean managed worktree retains its branch and thread history.
+
+## Build and check
+
+The deployment target is macOS 14 or later. Use a recent Xcode toolchain with SwiftPM’s `swiftbuild` build system, Git and a local Codex CLI or supported desktop installation. The development machine used Swift 6.4, Xcode 27 and Codex CLI 0.178.0. SwiftMath is pinned in [Package.resolved](Package.resolved).
+
+```sh
+scripts/build-app.sh release
+open dist/Conductor.app
+dist/Conductor.app/Contents/MacOS/conductorctl doctor
+swift test
+swift test -c release
+```
+
+The build script produces an ad-hoc signed app for local use. The doctor command checks account type and available models without starting a turn. Standard tests use temporary Git repositories, simulated provider events and native rendering checks. [Live integration tests](docs/architecture.md#verification) require explicit opt-in.
+
+## Boundaries
+
+- Codex owns shell sandboxing and approval decisions. Conductor provides native review cards for supported app-server requests. **Full access** removes the worker sandbox. Managed Codex policies can apply additional restrictions. Project tools have their own role checks and can commit tickets or dispatch workers even from a read-only coordinator.
+- Chat, tickets, settings, queues and worktrees have [different storage and recovery rules](docs/architecture.md). Conductor stores local state in the current Mac user account. It does not host a remote control server. The documented [ChatGPT remote connection setup](https://learn.chatgpt.com/docs/remote-connections) does not describe registering an individual third-party conductor as a mobile chat.
+- The UI uses SwiftUI, AppKit and native Markdown and math layouts. Unsupported formulas fall back to source. An offline WebKit preview runs HTML demos with local assets in the demo’s folder. Ask for `Demos/<name>/index.html` and open its link or use **Project → Preview HTML…**.
+- Codex saves the tools available when a session starts. On an older idle thread, use **New Codex Session…** to get the current tools. Earlier messages remain in local history. The new model context starts with project settings, without replaying the previous chat.

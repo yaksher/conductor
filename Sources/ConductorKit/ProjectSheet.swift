@@ -1,0 +1,318 @@
+import AppKit
+import ConductorCore
+import SwiftUI
+
+struct ProjectSheet: View {
+    let sheet: Sheet
+    let project: ProjectWindow
+    var body: some View {
+        switch sheet {
+        case .dispatch(let role, let parent, let tree, let ticket):
+            DispatchSheet(project: project, role: role, parentID: parent, treeID: tree, ticketID: ticket)
+        case .ticket(let ticket): TicketSheet(project: project, ticket: ticket)
+        case .settings(let page): SettingsSheet(project: project, page: page)
+        case .search: SearchSheet(project: project)
+        case .schedule(let schedule): ScheduleSheet(project: project, existing: schedule)
+        case .preview(let file, let root): HTMLPreview(file: file, root: root)
+        case .diff(let workspace): ChangesSheet(project: project, workspace: workspace)
+        case .message(let to): PostSheet(project: project, targetID: to)
+        case .freshSession(let agent):
+            SheetForm(title: "Start a new Codex session?", submit: "Start New Session",
+                      allowed: agent.canStartFreshSession, action: {
+                if let thread = agent.threadID {
+                    try await project.engine.startFreshSession(agent.id, replacing: thread)
+                }
+            }) {
+                Text("The next message to \(agent.name) will use a new Codex context with the latest project tools, prompts and shared memory.")
+                Text("Previous messages stay in this chat. The model can look them up, but they won’t be replayed. Your worktree and tickets stay in place.")
+                    .foregroundStyle(Color.mutedInk)
+            }
+        case .remove(let tree): RemoveSheet(project: project, tree: tree)
+        }
+    }
+}
+
+struct SheetForm<Content: View>: View {
+    var title: String
+    var submit: String
+    var allowed: Bool
+    var danger: Bool = false
+    var action: @MainActor () async throws -> Void
+    @ViewBuilder var content: () -> Content
+    @State private var busy = false
+    @State private var problem: String?
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 17) {
+            Text(title).font(.system(size: 19, weight: .semibold))
+            content().disabled(busy)
+            if let problem {
+                Text(problem).font(.callout).foregroundStyle(Color.trouble).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 9) {
+                if busy { ProgressView().controlSize(.small) }
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                    .buttonStyle(FilledStyle(prominent: false)).disabled(busy)
+                Button(submit) {
+                    busy = true
+                    problem = nil
+                    Task { @MainActor in
+                        defer { busy = false }
+                        do { try await action(); dismiss() }
+                        catch { problem = error.localizedDescription }
+                    }
+                }.keyboardShortcut(.defaultAction)
+                    .buttonStyle(FilledStyle(danger: danger)).disabled(!allowed || busy)
+            }
+        }
+        .padding(24).frame(width: 515)
+        .background(Color.canvas)
+        .interactiveDismissDisabled(busy)
+    }
+}
+
+struct Labeled<Content: View>: View {
+    let title: String
+    @ViewBuilder var content: () -> Content
+    init(_ title: String, @ViewBuilder content: @escaping () -> Content) {
+        self.title = title
+        self.content = content
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(Color.mutedInk)
+            content()
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct MultilineEditor: View {
+    @Binding var text: String
+    var height: CGFloat
+    var body: some View {
+        PlainTextEditor(text: $text)
+            .padding(6).frame(height: height)
+            .background(Color.raised)
+            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.strongStroke, lineWidth: 1))
+    }
+}
+
+struct ModelFields: View {
+    var models: [ModelOption]
+    @Binding var selection: ModelSelection
+    var fallback = "Codex default"
+    var selected: ModelOption? { models.first { $0.id == selection.model } }
+    var body: some View {
+        HStack(spacing: 12) {
+            Labeled("Model") {
+                Picker("Model", selection: Binding(get: { selection.model }, set: { id in
+                    selection = ModelSelection(model: id)
+                })) {
+                    Text(fallback).tag(String?.none)
+                    ForEach(models) { item in Text(item.name).tag(Optional(item.id)) }
+                    if let value = selection.model, selected == nil { Text(value).tag(Optional(value)) }
+                }.labelsHidden().frame(maxWidth: .infinity)
+            }
+            Labeled("Effort") {
+                Picker("Effort", selection: $selection.effort) {
+                    Text("Default").tag(String?.none)
+                    ForEach(selected?.efforts ?? [], id: \.self) { effort in
+                        Text(effort.readableEffort).tag(Optional(effort))
+                    }
+                }.labelsHidden().disabled(selected == nil)
+            }.frame(maxWidth: 160)
+        }
+    }
+}
+
+private struct DispatchSheet: View {
+    let project: ProjectWindow
+    let role: AgentRole
+    let parentID: String
+    @State var treeID: String?
+    @State var ticketID: String?
+    @State private var name = ""
+    @State private var prompt = ""
+    @State private var target: String?
+    @State private var model = ModelSelection()
+    private var work: Ticket? { project.tickets.first { $0.id == ticketID } }
+    private var parent: String { project.state.agents[parentID]?.name ?? "Conductor" }
+    private var title: String {
+        if work != nil { return "Assign ticket" }
+        return "New \(role.rawValue)"
+    }
+    private var allowed: Bool {
+        (target != nil || !name.clean.isEmpty || work != nil) && (role != .subagent || !prompt.clean.isEmpty)
+    }
+
+    var body: some View {
+        SheetForm(title: title, submit: target != nil ? "Assign" : "Create \(role.rawValue)", allowed: allowed, action: {
+            if let target, let ticketID {
+                try await project.engine.assign(ticketID: ticketID, to: target, prompt: prompt, from: parentID)
+                project.show(target)
+            } else {
+                let title = name.clean.isEmpty ? String((work?.title ?? "").prefix(100)) : name
+                let assignment = Assignment(name: title, prompt: prompt, role: role, parentID: parentID,
+                                            workspaceID: treeID, ticketID: ticketID, model: model)
+                let worker = try await project.engine.delegate(assignment)
+                if role == .subagent && parentID == Agent.mainID {
+                    project.show(parentID)
+                    project.toast("Dispatched " + worker.name)
+                } else { project.show(worker.id) }
+            }
+        }) {
+            if let work {
+                Labeled("Ticket") { Text(work.title).fontWeight(.medium).lineLimit(2) }
+                Labeled("Assign to") {
+                    Picker("Assign to", selection: $target) {
+                        Text("New worker").tag(String?.none)
+                        ForEach(project.state.orderedAgents.filter { $0.role == .worker && !$0.retired }) {
+                            Text($0.name).tag(Optional($0.id))
+                        }
+                    }.labelsHidden()
+                }
+            }
+            if target == nil {
+                Labeled("Name") {
+                    TextField(work?.title ?? "\(role.title) name", text: $name).textFieldStyle(.roundedBorder)
+                }
+                if role == .worker {
+                    Labeled("Worktree") {
+                        Picker("Worktree", selection: $treeID) {
+                            Text("New isolated branch from HEAD").tag(String?.none)
+                            ForEach(project.state.workspaces) { tree in
+                                Text("Share · \(tree.name)").tag(Optional(tree.id))
+                            }
+                        }.labelsHidden()
+                    }
+                } else if role == .subagent && parentID == Agent.mainID {
+                    Labeled("Inspect") {
+                        Picker("Inspect", selection: $treeID) {
+                            Text("Main checkout").tag(String?.none)
+                            ForEach(project.state.workspaces) { tree in
+                                Text(tree.name).tag(Optional(tree.id))
+                            }
+                        }.labelsHidden()
+                    }
+                    Label("Read-only task. The answer appears in the main chat with its model name.", systemImage: role.symbol)
+                        .font(.callout).foregroundStyle(Color.mutedInk).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Label(role == .subagent ? "One task in \(parent)’s worktree. The result returns to \(parent)." :
+                              "Read-only Codex shell with access to all project threads.", systemImage: role.symbol)
+                        .font(.callout).foregroundStyle(Color.mutedInk)
+                }
+                let preferred = project.state.settings.selection(for: role, models: project.snapshot.models)
+                let name = project.snapshot.models.first(where: { $0.id == preferred.model })?.name
+                ModelFields(models: project.snapshot.models, selection: $model,
+                            fallback: name.map { "Default · " + $0 } ?? "Project default")
+            }
+            Labeled(work == nil ? (role == .subagent ? "Task" : "Initial task (optional)") : "Additional instructions (optional)") {
+                MultilineEditor(text: $prompt, height: 106)
+            }
+            if role == .worker {
+                Text("Workers start from committed files. Assignments create or update a Git ticket in the main checkout.")
+                    .font(.callout).foregroundStyle(Color.mutedInk).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+private struct TicketSheet: View {
+    let project: ProjectWindow
+    @State var ticket: Ticket
+    @State private var dependencies = ""
+    @State private var tags = ""
+    @State private var ready = false
+    private var isNew: Bool { !project.tickets.contains { $0.id == ticket.id } }
+
+    var body: some View {
+        SheetForm(title: isNew ? "New ticket" : "Edit ticket", submit: "Save & commit", allowed: !ticket.title.clean.isEmpty, action: {
+            ticket.dependencies = split(dependencies)
+            ticket.labels = split(tags)
+            try await project.engine.saveTickets([ticket])
+            project.toast("Ticket committed")
+        }) {
+            Labeled("Title") { TextField("What needs to change?", text: $ticket.title).textFieldStyle(.roundedBorder) }
+            HStack {
+                Labeled("ID") {
+                    TextField("Ticket ID", text: $ticket.id).font(.callout.monospaced())
+                        .textFieldStyle(.roundedBorder).disabled(!isNew)
+                }
+                Labeled("Status") {
+                    Picker("Status", selection: $ticket.status) {
+                        ForEach(TicketStatus.allCases, id: \.self) { state in Text(state.title).tag(state) }
+                    }.labelsHidden()
+                }.frame(maxWidth: 184)
+            }
+            Labeled("Details and acceptance criteria") { MultilineEditor(text: $ticket.details, height: 107) }
+            Labeled("Parent") {
+                Picker("Parent", selection: $ticket.parentID) {
+                    Text("Top-level ticket").tag(String?.none)
+                    ForEach(project.tickets.filter { $0.id != ticket.id }) { task in
+                        Text("\(task.title) · \(task.id)").tag(Optional(task.id))
+                    }
+                }.labelsHidden()
+            }
+            HStack {
+                Labeled("Depends on") {
+                    TextField("Ticket IDs, comma separated", text: $dependencies).textFieldStyle(.roundedBorder)
+                }
+                Labeled("Labels") { TextField("ui, tests", text: $tags).textFieldStyle(.roundedBorder) }
+            }
+            Text("Saves .conductor/tasks/\(ticket.id).json on \(project.branch.isEmpty ? "the current branch" : project.branch).")
+                .font(.callout).foregroundStyle(Color.mutedInk).lineLimit(2).truncationMode(.middle)
+        }.onAppear {
+            guard !ready else { return }
+            dependencies = ticket.dependencies.joined(separator: ", ")
+            tags = ticket.labels.joined(separator: ", ")
+            ready = true
+        }
+    }
+
+    private func split(_ value: String) -> [String] {
+        value.split(separator: ",").map { String($0).clean }.filter { !$0.isEmpty }
+    }
+}
+
+private struct PostSheet: View {
+    var project: ProjectWindow
+    @State var targetID: String?
+    @State private var text = ""
+    @State private var tags = ""
+    var body: some View {
+        SheetForm(title: "Post to the board", submit: targetID == nil ? "Post" : "Post and steer", allowed: !text.clean.isEmpty,
+                  action: { try await project.engine.post(text, tags: tags.split { $0 == "," || $0.isWhitespace }.map(String.init),
+                                                         recipient: targetID) }) {
+            Labeled("Recipient") {
+                Picker("Recipient", selection: $targetID) {
+                    Text("Everyone · post only").tag(String?.none)
+                    ForEach(project.state.orderedAgents.filter { !$0.retired }) {
+                        Text("\($0.name) · \($0.role.title)").tag(Optional($0.id))
+                    }
+                }.labelsHidden()
+            }
+            Labeled("Message") { MultilineEditor(text: $text, height: 124) }
+            Labeled("Tags") { TextField("build, release", text: $tags).textFieldStyle(.roundedBorder) }
+            Text("Posts are visible to all project agents. Choosing a recipient also steers their current turn or queues a message.")
+                .font(.callout).foregroundStyle(Color.mutedInk).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+private struct RemoveSheet: View {
+    let project: ProjectWindow
+    let tree: Workspace
+    var body: some View {
+        SheetForm(title: "Remove \(tree.name)?", submit: "Remove worktree", allowed: true, danger: true, action: {
+            try await project.engine.removeWorkspace(tree.id)
+            project.show(Agent.mainID)
+        }) {
+            Text("This removes the clean checkout and ends its threads. The Git branch and local message history will remain available. Any local changes or untracked files will prevent removal.")
+                .fixedSize(horizontal: false, vertical: true)
+            Text(tree.git.path.path).font(.callout.monospaced()).textSelection(.enabled)
+        }
+    }
+}

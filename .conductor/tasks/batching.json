@@ -1,0 +1,16 @@
+{
+  "createdAt" : "2026-12-27T00:51:42.894Z",
+  "dependencies" : [
+    "tickets",
+    "messaging"
+  ],
+  "details" : "Support ordered and parallel calls using the original role and turn. Recommend batching, background work and scripts in the shared tool instructions. Verified with a live parallel ticket and board read.",
+  "id" : "batching",
+  "labels" : [
+
+  ],
+  "parentID" : "orchestration",
+  "status" : "done",
+  "title" : "Batch project tools and delegate independent work",
+  "updatedAt" : "2026-12-27T00:51:42.895Z"
+}

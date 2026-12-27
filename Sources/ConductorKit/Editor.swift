@@ -1,0 +1,147 @@
+import AppKit
+import SwiftUI
+
+/// Keep the macOS text system (IME, undo, Services, spell checking, selection)
+/// in charge of the draft. A streaming event never reassigns the text storage.
+struct ComposerEditor: NSViewRepresentable {
+    var draft: Draft
+    var placeholder: String
+    @Binding var height: CGFloat
+    let submit: (Bool) -> Void
+
+    class Editor: NSTextView {
+        var submit: ((Bool) -> Void)?
+        var hint = "" { didSet { if oldValue != hint { needsDisplay = true } } }
+        var onResize: (() -> Void)?
+
+        override func keyDown(with event: NSEvent) {
+            guard (event.keyCode == 36 || event.keyCode == 76), !hasMarkedText() else {
+                super.keyDown(with: event)
+                return
+            }
+            if event.modifierFlags.intersection([.shift, .option, .control]).isEmpty {
+                submit?(!event.modifierFlags.contains(.command))
+            } else { insertNewline(nil) }
+        }
+
+        override func draw(_ dirtyRect: NSRect) {
+            super.draw(dirtyRect)
+            guard textStorage?.length == 0 else { return }
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: font ?? NSFont.systemFont(ofSize: 15), .foregroundColor: NSColor.secondaryLabelColor
+            ]
+            let x = textContainerInset.width + (textContainer?.lineFragmentPadding ?? 0)
+            (hint as NSString).draw(in: CGRect(x: x, y: textContainerInset.height, width: max(0, bounds.width - x * 2),
+                                              height: bounds.height), withAttributes: attributes)
+        }
+
+        override func setFrameSize(_ newSize: NSSize) {
+            let widthChanged = abs(bounds.width - newSize.width) > 0.5
+            super.setFrameSize(newSize)
+            if widthChanged { onResize?() }
+        }
+    }
+
+    @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: ComposerEditor
+        weak var view: Editor?
+        var focusRequest = -1
+        var resizing = false
+        var lastDraft = ""
+
+        init(_ parent: ComposerEditor) { self.parent = parent }
+
+        func textDidChange(_ notification: Notification) {
+            guard let view else { return }
+            if !view.hasMarkedText() {
+                lastDraft = view.string
+                parent.draft.text = lastDraft
+            }
+            resize()
+        }
+
+        func resize() {
+            guard !resizing else { return }
+            resizing = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let view = self.view else { return }
+                self.resizing = false
+                guard let manager = view.layoutManager, let container = view.textContainer, view.bounds.width > 0 else { return }
+                // The composer stops growing at 200 pt. Do not lay out a
+                // multi-megabyte paste just to measure its first lines.
+                manager.ensureLayout(forBoundingRect: NSRect(x: 0, y: 0, width: view.bounds.width, height: 212),
+                                     in: container)
+                let full = max(manager.usedRect(for: container).maxY, manager.extraLineFragmentRect.maxY)
+                let desired = max(45, min(200, ceil(full) + view.textContainerInset.height * 2 + 2))
+                if self.parent.height != desired { self.parent.height = desired }
+                let overflow = (view.textStorage?.length ?? 0) > 0 && ceil(full) + view.textContainerInset.height * 2 > desired
+                if let scroll = view.enclosingScrollView, scroll.hasVerticalScroller != overflow {
+                    scroll.hasVerticalScroller = overflow
+                }
+            }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSScrollView()
+        scroll.drawsBackground = false
+        scroll.hasHorizontalScroller = false
+        scroll.hasVerticalScroller = false
+        scroll.autohidesScrollers = true
+        scroll.borderType = .noBorder
+        let editor = Editor(frame: .zero)
+        editor.textContainerInset = NSSize(width: 2, height: 3)
+        editor.textContainer?.lineFragmentPadding = 0
+        editor.isRichText = false
+        editor.isEditable = true
+        editor.isSelectable = true
+        editor.drawsBackground = false
+        editor.allowsUndo = true
+        editor.isAutomaticQuoteSubstitutionEnabled = false
+        editor.isAutomaticDashSubstitutionEnabled = false
+        editor.isAutomaticTextReplacementEnabled = false
+        editor.isAutomaticSpellingCorrectionEnabled = false
+        editor.font = NSFont.systemFont(ofSize: 15)
+        editor.textColor = .labelColor
+        editor.insertionPointColor = .labelColor
+        editor.isHorizontallyResizable = false
+        editor.isVerticallyResizable = true
+        editor.layoutManager?.allowsNonContiguousLayout = true
+        editor.autoresizingMask = [.width]
+        editor.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        editor.minSize = NSSize(width: 0, height: 42)
+        editor.textContainer?.containerSize = NSSize(width: scroll.contentSize.width, height: CGFloat.greatestFiniteMagnitude)
+        editor.textContainer?.widthTracksTextView = true
+        editor.setAccessibilityLabel("Message")
+        context.coordinator.view = editor
+        editor.delegate = context.coordinator
+        editor.onResize = { [weak delegate = context.coordinator] in delegate?.resize() }
+        scroll.documentView = editor
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        guard let editor = scroll.documentView as? Editor else { return }
+        let coordinator = context.coordinator
+        coordinator.parent = self
+        editor.hint = placeholder
+        editor.setAccessibilityPlaceholderValue(placeholder)
+        editor.submit = submit
+        if coordinator.lastDraft != draft.text, !editor.hasMarkedText() {
+            coordinator.lastDraft = draft.text
+            editor.string = draft.text
+            editor.setSelectedRange(NSRange(location: (draft.text as NSString).length, length: 0))
+            editor.undoManager?.removeAllActions(withTarget: editor)
+            coordinator.resize()
+        }
+        if coordinator.focusRequest != draft.focusRequest {
+            coordinator.focusRequest = draft.focusRequest
+            DispatchQueue.main.async { [weak editor] in
+                guard let editor, let window = editor.window, window.attachedSheet == nil else { return }
+                window.makeFirstResponder(editor)
+            }
+        }
+    }
+}

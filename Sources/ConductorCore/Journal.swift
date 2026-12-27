@@ -1,0 +1,210 @@
+import Darwin
+import Foundation
+import SQLite3
+
+/// Serialized by ProjectEngine. A shell reader gets a separate read-only handle.
+/// Chats stay on disk. The view requests bounded pages and gets only changed rows.
+final class ProjectJournal {
+    private let db: OpaquePointer
+    private let fileLock: Int32
+    private let encoder = JSONEncoder()
+    private let decoder = JSONDecoder()
+
+    init(storage: URL, readOnly: Bool = false) throws {
+        var lock: Int32 = -1
+        if !readOnly {
+            try FileManager.default.createDirectory(at: storage, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+            lock = open(storage.appendingPathComponent("writer.lock").path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+            guard lock >= 0 else { throw ConductorError("Cannot open the project lock at \(storage.path).") }
+            guard flock(lock, LOCK_EX | LOCK_NB) == 0 else {
+                close(lock)
+                throw ConductorError("This project is already running in another Conductor window.")
+            }
+        }
+        var pointer: OpaquePointer?
+        let flags = (readOnly ? SQLITE_OPEN_READONLY : (SQLITE_OPEN_CREATE | SQLITE_OPEN_READWRITE)) | SQLITE_OPEN_NOMUTEX
+        let path = storage.appendingPathComponent("conductor.sqlite").path
+        guard sqlite3_open_v2(path, &pointer, flags, nil) == SQLITE_OK, let pointer else {
+            sqlite3_close(pointer)
+            if lock >= 0 { close(lock) }
+            throw ConductorError("Cannot open the project database at \(path).")
+        }
+        db = pointer
+        fileLock = lock
+        sqlite3_busy_timeout(db, 2000)
+        if !readOnly {
+            try execute("""
+                PRAGMA journal_mode=WAL;
+                PRAGMA synchronous=NORMAL;
+                CREATE TABLE IF NOT EXISTS project (id INTEGER PRIMARY KEY CHECK (id = 1), payload BLOB NOT NULL);
+                CREATE TABLE IF NOT EXISTS entries (
+                    seq INTEGER PRIMARY KEY, agent TEXT NOT NULL, item TEXT NOT NULL, payload BLOB NOT NULL,
+                    UNIQUE(agent, item)
+                );
+                CREATE INDEX IF NOT EXISTS agent_seq ON entries(agent, seq);
+                CREATE VIRTUAL TABLE IF NOT EXISTS entry_search USING fts5(body, tokenize='unicode61');
+                CREATE TABLE IF NOT EXISTS posts (
+                    seq INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, payload BLOB NOT NULL, body TEXT NOT NULL
+                );
+                """)
+        }
+    }
+
+    deinit {
+        sqlite3_close(db)
+        if fileLock >= 0 { close(fileLock) }
+    }
+
+    private var failure: ConductorError {
+        ConductorError("Project database error. " + String(cString: sqlite3_errmsg(db)))
+    }
+
+    private func execute(_ sql: String) throws {
+        guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else { throw failure }
+    }
+
+    func transaction<T>(_ operation: () throws -> T) throws -> T {
+        try execute("BEGIN IMMEDIATE")
+        do {
+            let result = try operation()
+            try execute("COMMIT")
+            return result
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
+    }
+
+    private enum Parameter { case text(String), int(Int64), data(Data) }
+
+    private func statement(_ sql: String, _ params: [Parameter] = [],
+                           row: (OpaquePointer) throws -> Void = { _ in }) throws {
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { throw failure }
+        defer { sqlite3_finalize(stmt) }
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        for (offset, value) in params.enumerated() {
+            let index = Int32(offset + 1)
+            let result: Int32
+            switch value {
+            case .text(let text):
+                result = text.withCString { sqlite3_bind_text(stmt, index, $0, Int32(text.utf8.count), transient) }
+            case .int(let n): result = sqlite3_bind_int64(stmt, index, n)
+            case .data(let data):
+                result = data.withUnsafeBytes {
+                    sqlite3_bind_blob(stmt, index, $0.baseAddress, Int32($0.count), transient)
+                }
+            }
+            guard result == SQLITE_OK else { throw failure }
+        }
+        while true {
+            switch sqlite3_step(stmt) {
+            case SQLITE_DONE: return
+            case SQLITE_ROW: try row(stmt)
+            default: throw failure
+            }
+        }
+    }
+
+    private func decode<T: Decodable>(_ type: T.Type, from stmt: OpaquePointer) throws -> T {
+        guard let bytes = sqlite3_column_blob(stmt, 0) else { throw failure }
+        return try decoder.decode(T.self, from: Data(bytes: bytes, count: Int(sqlite3_column_bytes(stmt, 0))))
+    }
+
+    func load(initialPrompts: PromptLibrary = .defaults,
+              initialMaxWorkers: Int = ProjectSettings.defaultMaxWorkers) throws -> ProjectState {
+        var state: ProjectState?
+        try statement("SELECT payload FROM project WHERE id = 1") { state = try decode(ProjectState.self, from: $0) }
+        if let state { return state }
+        try initialPrompts.validate()
+        var initial = ProjectState()
+        initial.settings.prompts = initialPrompts
+        if ProjectSettings.workerLimitRange.contains(initialMaxWorkers) {
+            initial.settings.maxWorkers = initialMaxWorkers
+        }
+        return initial
+    }
+
+    func save(_ state: ProjectState) throws {
+        try statement("INSERT OR REPLACE INTO project(id, payload) VALUES(1, ?)", [.data(try encoder.encode(state))])
+    }
+
+    /// Stable row IDs let completion events replace in-flight output in place.
+    @discardableResult func put(_ item: TranscriptItem) throws -> TranscriptItem {
+        var saved = item
+        try statement("""
+            INSERT INTO entries (agent, item, payload) VALUES (?, ?, ?)
+            ON CONFLICT(agent, item) DO UPDATE SET payload=excluded.payload RETURNING seq
+            """, [.text(item.agentID), .text(item.id), .data(try encoder.encode(item))]) {
+            saved.sequence = sqlite3_column_int64($0, 0)
+        }
+        if !item.streaming {
+            let identity = [item.author?.name, item.author?.role, item.author?.id, item.author?.model].compactMap { $0 }
+            let searchable = ([item.text, item.detail ?? ""] + identity + (item.tags ?? [])).joined(separator: "\n")
+            try statement("INSERT OR REPLACE INTO entry_search(rowid, body) VALUES(?, ?)",
+                          [.int(saved.sequence), .text(searchable)])
+        }
+        return saved
+    }
+
+    func history(_ agentID: String, before: Int64 = .max, limit: Int = 60) throws -> [TranscriptItem] {
+        let result = try entries("""
+            SELECT payload, seq FROM entries WHERE agent = ? AND seq < ? ORDER BY seq DESC LIMIT ?
+            """, [.text(agentID), .int(before), .int(Int64(limit))])
+        return result.reversed()
+    }
+
+    func search(_ text: String, agentID: String? = nil, limit: Int = 35) throws -> [TranscriptItem] {
+        let tokens = text.prefix(400).split { !$0.isLetter && !$0.isNumber }.prefix(12)
+        guard !tokens.isEmpty else { return [] }
+        let query = tokens.map { "\"\($0)\"*" }.joined(separator: " AND ")
+        var params: [Parameter] = [.text(query)]
+        if let agentID { params.append(.text(agentID)) }
+        params.append(.int(Int64(limit)))
+        // Drive the query from the full-text index in reverse rowid order.
+        // Sorting by the joined entries.seq fetches every matching payload
+        // before LIMIT, which is costly for common prefixes in large projects.
+        return try entries("""
+            SELECT e.payload, f.rowid FROM entry_search f CROSS JOIN entries e ON f.rowid = e.seq
+            WHERE entry_search MATCH ? \(agentID == nil ? "" : "AND e.agent = ?") ORDER BY f.rowid DESC LIMIT ?
+            """, params)
+    }
+
+    private func entries(_ sql: String, _ params: [Parameter]) throws -> [TranscriptItem] {
+        var items: [TranscriptItem] = []
+        try statement(sql, params) { stmt in
+            var item = try decode(TranscriptItem.self, from: stmt)
+            item.sequence = sqlite3_column_int64(stmt, 1)
+            items.append(item)
+        }
+        return items
+    }
+
+    func post(_ post: BoardPost) throws -> BoardPost {
+        var saved = post
+        let identity = [post.author?.id, post.author?.name, post.author?.role].compactMap { $0 }
+        let body = ([post.sender, post.recipient ?? "", post.text] + identity + post.tags.map { "#" + $0 }).joined(separator: " ")
+        try statement("INSERT INTO posts(id, payload, body) VALUES(?, ?, ?) RETURNING seq",
+                      [.text(post.id), .data(try encoder.encode(post)), .text(body)]) {
+            saved.sequence = sqlite3_column_int64($0, 0)
+        }
+        return saved
+    }
+
+    func posts(before: Int64 = .max, limit: Int = 100, query: String = "") throws -> [BoardPost] {
+        var result: [BoardPost] = []
+        var params: [Parameter] = [.int(before)]
+        if !query.isEmpty { params.append(.text(query)) }
+        params.append(.int(Int64(limit)))
+        try statement("""
+            SELECT payload, seq FROM posts WHERE seq < ?
+            \(query.isEmpty ? "" : "AND instr(lower(body), lower(?)) > 0") ORDER BY seq DESC LIMIT ?
+            """, params) { stmt in
+            var post = try decode(BoardPost.self, from: stmt)
+            post.sequence = sqlite3_column_int64(stmt, 1)
+            result.append(post)
+        }
+        return result.reversed()
+    }
+}

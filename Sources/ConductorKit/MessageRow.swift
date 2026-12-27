@@ -1,0 +1,234 @@
+import AppKit
+import ConductorCore
+import SwiftUI
+
+struct MessageRow: View {
+    var project: ProjectWindow
+    var row: TranscriptItem
+    @State private var expanded = false
+    @State private var hover = false
+    var body: some View {
+        Group {
+            switch row.kind {
+            case .user: user
+            case .assistant, .update: response
+            case .problem: problem
+            case .plan: plan
+            case .report: attributedResponse
+            case .result:
+                if source?.role == .subagent { attributedResponse }
+                else { delivery }
+            case .direct, .assignment: delivery
+            case .command, .changes, .tool, .review, .notice: operation
+            }
+        }
+        .onHover { hover = $0 }
+        .contextMenu {
+            Button("Copy Text") { project.copy(row.text) }
+            if let detail = row.detail { Button("Copy Details") { project.copy(detail) } }
+            if let linked = row.linkedAgent { Button("Go to Thread") { project.show(linked) } }
+            if let path = row.author?.path { Button("Copy Sender Path") { project.copy(path) } }
+        }
+    }
+
+    private var source: Agent? {
+        row.linkedAgent.flatMap { project.state.agents[$0] }
+    }
+
+    private var attributedResponse: some View {
+        let model = row.producingModel ?? source?.actualModel ?? source?.model.model ?? "Codex"
+        let root = source.flatMap { project.state.workspace(for: $0) }?.git.path ?? project.directory
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 7) {
+                if let source {
+                    Button { project.show(source.id) } label: {
+                        HStack(spacing: 5) {
+                            Symbol(source.role.symbol, size: 13)
+                            Text(row.author?.name ?? source.name).fontWeight(.semibold).lineLimit(1)
+                            Symbol("arrow.up.right", size: 9)
+                        }.padding(.vertical, 3)
+                    }.buttonStyle(HoverStyle()).help("Open \(source.path)")
+                }
+                Text(verbatim: model).font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                    .lineLimit(1).truncationMode(.middle).padding(.horizontal, 7).padding(.vertical, 3)
+                    .background(Color.brandSurface, in: Capsule()).help(model)
+                if row.kind == .report {
+                    Text("to you").foregroundStyle(Color.mutedInk).lineLimit(1).fixedSize()
+                }
+                Spacer(minLength: 0)
+            }
+            .font(.system(size: 12.5)).foregroundStyle(Color.brand)
+            TranscriptMarkdown(text: row.text) { path in project.follow(path, in: root) }
+            copyStrip.opacity(hover ? 1 : 0.72)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, 14).padding(.vertical, 4)
+        .overlay(alignment: .leading) {
+            Capsule().fill(Color.brand.opacity(0.33)).frame(width: 2)
+        }
+    }
+
+    private var user: some View {
+        HStack(alignment: .top) {
+            Spacer(minLength: 38)
+            VStack(alignment: .trailing, spacing: 6) {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(row.files, id: \.self) { file in
+                        Label(file.lastPathComponent, systemImage: "paperclip").font(.callout)
+                            .foregroundStyle(Color.mutedInk).lineLimit(1).truncationMode(.middle)
+                    }
+                    if !row.text.isEmpty {
+                        Text(verbatim: row.text).font(.system(size: 14)).lineSpacing(3)
+                            .multilineTextAlignment(.leading).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.horizontal, 15).padding(.vertical, 11)
+                .background(Color.messageSurface, in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+                copyStrip.opacity(hover ? 1 : 0)
+            }
+        }.padding(.top, 13)
+    }
+
+    private var response: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            TranscriptMarkdown(text: row.text, streaming: row.streaming) { path in
+                project.follow(path, in: project.directory)
+            }
+            if row.kind == .assistant && !row.streaming {
+                copyStrip.opacity(hover ? 1 : 0.72)
+            }
+        }
+    }
+
+    private var copyStrip: some View {
+        HStack(spacing: 6) {
+            if row.kind == .user { Text(row.timestamp, style: .time) }
+            IconButton("doc.on.doc", "Copy", size: 12) { project.copy(row.text) }
+            if row.kind != .user { Text(row.timestamp, style: .time) }
+        }.font(.system(size: 11)).foregroundStyle(Color.faintInk).frame(height: 18)
+    }
+
+    private var delivery: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Symbol(row.kind == .result ? "arrow.turn.up.left" : "arrow.down.right", size: 13)
+                Text(row.kind == .direct ? "Direct message" : row.kind == .assignment ? "Assignment" : "Result")
+                    .fontWeight(.medium)
+                if let agent = source {
+                    Text("from")
+                    Button(row.author?.name ?? agent.name) { project.show(agent.id) }
+                        .buttonStyle(.borderless).lineLimit(1)
+                        .help("\(agent.role.title) · \(row.author?.path ?? agent.path)")
+                } else if row.author?.role == "user" {
+                    Text("from you")
+                } else if let sender = row.detail { Text(sender).lineLimit(1) }
+                if let model = row.producingModel { Text(verbatim: model).lineLimit(1).truncationMode(.middle) }
+                Spacer()
+                if row.kind == .direct, let source, !source.retired {
+                    Button("Reply") { project.sheet = .message(to: source.id) }.buttonStyle(.borderless)
+                        .help("Send a public direct message on the board")
+                }
+                Text(row.timestamp, style: .time)
+            }
+            .font(.system(size: 12)).foregroundStyle(Color.mutedInk)
+            if let tags = row.tags, !tags.isEmpty {
+                Text(tags.map { "#" + $0 }.joined(separator: " ")).font(.callout).foregroundStyle(Color.brand)
+            }
+            if row.text.count < 2_400 || expanded {
+                TranscriptMarkdown(text: row.text) { path in
+                    let root = row.linkedAgent.flatMap { project.state.agents[$0] }.flatMap { project.state.workspace(for: $0) }?.git.path
+                    project.follow(path, in: root ?? project.directory)
+                }
+            } else {
+                Text(verbatim: String(row.text.prefix(500)) + "…").lineLimit(5).textSelection(.enabled)
+                Button("Read full message") { expanded = true }.buttonStyle(.borderless)
+            }
+        }
+        .padding(13).background(Color.tintPanel, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private var problem: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle")
+            Text(verbatim: row.text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        }
+        .foregroundStyle(Color.trouble).font(.callout)
+    }
+
+    private var plan: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Label("Plan", systemImage: "checklist").fontWeight(.medium)
+            if let detail = row.detail { Text(detail).foregroundStyle(Color.mutedInk).textSelection(.enabled) }
+            TranscriptMarkdown(text: row.text, streaming: row.streaming)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading).padding(13)
+        .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(Color.stroke))
+    }
+
+    private var icon: String {
+        switch row.kind {
+        case .command: "terminal"
+        case .changes: "doc.text"
+        case .tool: "wrench.and.screwdriver"
+        case .review: "shield.lefthalf.filled"
+        case .notice: row.linkedAgent != nil ? "arrow.turn.down.right" : "info.circle"
+        default: "gear"
+        }
+    }
+
+    private var operation: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                if let linked = row.linkedAgent { project.show(linked) }
+                else { expanded.toggle() }
+            } label: {
+                HStack(spacing: 7) {
+                    if row.streaming { ProgressView().controlSize(.mini).frame(width: 16) }
+                    else { Symbol(row.failed ? "xmark.circle" : icon, size: 13) }
+                    Text(verbatim: row.text.isEmpty ? "Working…" : row.text)
+                        .font(row.kind == .command ? .system(size: 12, design: .monospaced) : .system(size: 13))
+                        .lineLimit(1).truncationMode(.middle)
+                    if let id = row.linkedAgent, let linked = project.state.agents[id] {
+                        StateMark(agent: linked, approval: project.snapshot.approvals.contains { $0.agentID == id })
+                        Symbol("arrow.up.right", size: 10)
+                    } else if row.detail != nil || row.text.count > 50 {
+                        Symbol(expanded ? "chevron.down" : "chevron.right", size: 9)
+                    }
+                    Spacer()
+                }
+                .foregroundStyle(row.failed ? Color.trouble : Color.mutedInk)
+                .padding(.horizontal, 5).frame(height: 23)
+            }.buttonStyle(HoverStyle()).disabled(row.linkedAgent == nil && row.detail == nil && row.text.count <= 50)
+            if expanded {
+                OverflowScrollView([.horizontal, .vertical]) {
+                    Text(verbatim: row.text + (row.detail.map { "\n\n" + $0 } ?? ""))
+                        .font(.system(size: 12, design: .monospaced))
+                        .textSelection(.enabled).lineSpacing(3).padding(10)
+                }.frame(maxHeight: 220)
+                    .background(Color.tintPanel, in: RoundedRectangle(cornerRadius: 9))
+            }
+        }
+    }
+}
+
+struct SubagentsRow: View {
+    let project: ProjectWindow
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            GroupHeading("Subagents")
+            ForEach(project.children.filter { $0.role == .subagent }) { agent in
+                Button { project.show(agent.id) } label: {
+                    HStack(spacing: 7) {
+                        Symbol("arrow.turn.down.right", size: 12)
+                        Text(agent.name).fontWeight(.medium).lineLimit(1)
+                        Spacer()
+                        Text(agent.status).foregroundStyle(Color.mutedInk)
+                        StateMark(agent: agent, approval: project.snapshot.approvals.contains { $0.agentID == agent.id })
+                        Symbol("chevron.right", size: 10)
+                    }.padding(7)
+                }.buttonStyle(HoverStyle())
+            }
+        }
+        .padding(11).background(Color.tintPanel, in: RoundedRectangle(cornerRadius: 12))
+    }
+}

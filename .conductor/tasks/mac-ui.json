@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T00:51:42.894Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Use AppKit text editing, paged history, indexed search, selectable Markdown, native LaTeX and offline HTML previews. Check overflow indicators on empty, short, long and cleared editors. Covered by the native UI suite.",
+  "id" : "mac-ui",
+  "labels" : [
+
+  ],
+  "parentID" : "conductor",
+  "status" : "done",
+  "title" : "Render and search native conversations",
+  "updatedAt" : "2026-12-27T00:51:42.895Z"
+}

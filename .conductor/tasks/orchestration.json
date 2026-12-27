@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T00:51:42.894Z",
+  "dependencies" : [
+    "codex"
+  ],
+  "details" : "Preserve distinct agent and turn identities, enforce the worker cap, hold paused work and return nested results to the current delegator. Covered by dispatcher and coordinator pause tests.",
+  "id" : "orchestration",
+  "labels" : [
+
+  ],
+  "parentID" : "conductor",
+  "status" : "done",
+  "title" : "Coordinate long-lived workers and short-lived helpers",
+  "updatedAt" : "2026-12-27T00:51:42.895Z"
+}

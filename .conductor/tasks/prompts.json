@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T00:51:42.894Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Edit and reorder shared prompts separately for conductor, coordinator, worker and subagent. Preserve standing instructions and apply changes to the next turn. Covered by prompt, draft and live delegation tests.",
+  "id" : "prompts",
+  "labels" : [
+
+  ],
+  "parentID" : "conductor",
+  "status" : "done",
+  "title" : "Compose shared instruction prompts per role",
+  "updatedAt" : "2026-12-27T00:51:42.895Z"
+}

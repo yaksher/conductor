@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T00:51:42.894Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Support tagged board posts, shell filtering and exact-turn direct messages. Store stable sender metadata. Put coordinator reports and conductor helper answers into the main chat with their producing models.",
+  "id" : "messaging",
+  "labels" : [
+
+  ],
+  "parentID" : "orchestration",
+  "status" : "done",
+  "title" : "Identify senders and steer peers through the board",
+  "updatedAt" : "2026-12-27T00:51:42.895Z"
+}

@@ -1,0 +1,372 @@
+import Foundation
+
+public enum Connection: Equatable, Sendable {
+    case offline, connecting, signedOut, signingIn, ready, failed(String)
+}
+
+public struct AccountSummary: Equatable, Sendable {
+    public var email: String?
+    public var plan: String?
+    public var workspace: String?
+    public var windows: [UsageWindow] = []
+
+    public init(email: String? = nil, plan: String? = nil, workspace: String? = nil) {
+        self.email = email
+        self.plan = plan
+        self.workspace = workspace
+    }
+
+    public struct UsageWindow: Hashable, Sendable {
+        public var used: Int
+        public var duration: Int?
+        public var resets: Date?
+    }
+}
+
+struct ThreadConfiguration: Sendable {
+    var agent: Agent
+    var directory: URL
+    var instructions: String
+    var permissions: PermissionSettings
+    var tools: [ToolDefinition]
+    var environment: [String: String]
+    var systemPrompt: String? = nil
+}
+
+struct ThreadSession: Sendable, Equatable {
+    var id: String
+    var model: String?
+}
+
+struct ToolDefinition: Sendable {
+    let name: String
+    let description: String
+    let schema: JSONValue
+}
+
+struct ToolCall: Sendable {
+    var id: JSONValue
+    var threadID: String
+    var turnID: String
+    var name: String
+    var arguments: JSONValue
+}
+
+enum TurnOutcome: Equatable, Sendable { case success, interrupted, failure(String) }
+
+enum ProviderEvent: Sendable {
+    case accountChanged
+    case loginEnded(error: String?)
+    case limits([AccountSummary.UsageWindow])
+    case threadClosed(String)
+    case started(thread: String, turn: String)
+    case rerouted(thread: String, turn: String, model: String)
+    case ended(thread: String, turn: String, outcome: TurnOutcome)
+    case item(thread: String, item: TranscriptItem)
+    case append(thread: String, turn: String, id: String, kind: TranscriptItem.Kind, text: String)
+    case usage(thread: String, turn: String, tokens: Int)
+    case approval(Approval)
+    case resolved(JSONValue)
+    case tool(ToolCall)
+    case disconnected(String)
+}
+
+/// The dispatcher knows how to run and steer an agent, but never owns credentials
+/// or interprets a provider's raw notification stream.
+protocol InferenceProvider: Actor {
+    nonisolated var events: AsyncStream<ProviderEvent> { get }
+    func connect() async throws
+    func account() async throws -> AccountSummary?
+    func limits() async throws -> [AccountSummary.UsageWindow]
+    func models() async throws -> [ModelOption]
+    func login() async throws -> URL
+    func cancelLogin() async throws
+    func open(_ config: ThreadConfiguration) async throws -> ThreadSession
+    func start(thread: String, message: DispatchMessage, prompt: String, config: ThreadConfiguration) async throws -> String
+    func steer(thread: String, turn: String, message: DispatchMessage, prompt: String) async throws
+    func interrupt(thread: String, turn: String) async throws
+    func respond(_ request: JSONValue, result: JSONValue) async throws
+    func finish(_ call: ToolCall, text: String, success: Bool) async throws
+    /// Drop the live subscription, keeping the same durable conversation for the next open.
+    func suspend(thread: String) async
+    func release(thread: String) async
+    func stop() async
+}
+
+extension PermissionSettings {
+    var approvalPolicy: JSONValue {
+        switch mode {
+        case .ask, .autoReview: "on-request"
+        case .never: "never"
+        case .granular:
+            ["granular": [
+                "sandbox_approval": .bool(sandboxApproval), "rules": .bool(rules), "skill_approval": .bool(skills),
+                "request_permissions": .bool(requestPermissions), "mcp_elicitations": .bool(mcpElicitations)
+            ]]
+        }
+    }
+    var reviewer: JSONValue { mode == .autoReview || (mode == .granular && autoReviewCustom) ? "auto_review" : "user" }
+}
+
+actor CodexProvider: InferenceProvider {
+    nonisolated let events: AsyncStream<ProviderEvent>
+    private let sink: AsyncStream<ProviderEvent>.Continuation
+    private let transport: CodexTransport
+    private let ephemeralSessions: Bool
+    private var relay: Task<Void, Never>?
+    private var loginID: String?
+    private var decoder = CodexEventDecoder()
+    private var loaded: [String: ThreadSession] = [:]
+    private var installedPrompts: [String: String] = [:]
+
+    init(transport: CodexTransport = CodexTransport(), ephemeralSessions: Bool = false) {
+        (events, sink) = AsyncStream.makeStream()
+        self.transport = transport
+        self.ephemeralSessions = ephemeralSessions
+    }
+
+    deinit {
+        relay?.cancel()
+        sink.finish()
+    }
+
+    func connect() async throws {
+        try await transport.start()
+        relay = Task { [weak self, stream = transport.events] in
+            for await event in stream {
+                guard let self, !Task.isCancelled else { break }
+                await self.accept(event)
+            }
+        }
+    }
+
+    private func accept(_ event: RPCEvent) async {
+        switch event {
+        case .request(let id, let method, let params):
+            if let request = decoder.request(id, method, params) {
+                sink.yield(request)
+            } else {
+                try? await transport.reject(id: id, message: "Unsupported Conductor request: \(method)")
+            }
+        case .notification(let method, let params):
+            if let event = decoder.notification(method, params) {
+                if case .threadClosed(let id) = event, loaded.removeValue(forKey: id) != nil {
+                    installedPrompts.removeValue(forKey: id)
+                }
+                if case .loginEnded = event { loginID = nil }
+                sink.yield(event)
+            }
+        case .disconnected(let reason):
+            sink.yield(.disconnected(reason))
+            sink.finish()
+        }
+    }
+
+    func account() async throws -> AccountSummary? {
+        let result = try await transport.call("account/read", params: ["refreshToken": false])
+        let account = result["account"]
+        guard account["type"] == "chatgpt" else { return nil }
+        return AccountSummary(email: account["email"].string, plan: account["planType"].string,
+                              workspace: account["workspaceName"].string)
+    }
+
+    private func requireChatGPT() async throws {
+        guard try await account() != nil else {
+            throw ConductorError("Sign in with ChatGPT to continue. Conductor does not run turns with an API key.")
+        }
+    }
+
+    func limits() async throws -> [AccountSummary.UsageWindow] {
+        let response = try await transport.call("account/rateLimits/read", params: [:], timeout: 15)
+        return CodexEventDecoder.windows(response["rateLimits"])
+    }
+
+    func models() async throws -> [ModelOption] {
+        var params: JSONValue = ["modelProvider": "openai", "includeHidden": false]
+        var options: [ModelOption] = []
+        var seen = Set<String>()
+        repeat {
+            let result = try await transport.call("model/list", params: params)
+            for value in result["data"].array ?? [] {
+                guard let id = value["model"].string ?? value["id"].string, seen.insert(id).inserted else { continue }
+                let efforts = value["supportedReasoningEfforts"].array?.compactMap { $0["reasoningEffort"].string }
+                options.append(ModelOption(id: id, name: value["displayName"].string ?? id,
+                                           efforts: efforts ?? [], defaultEffort: value["defaultReasoningEffort"].string,
+                                           isDefault: value["isDefault"].bool ?? false))
+            }
+            guard let cursor = result["nextCursor"].string, !cursor.isEmpty, params["cursor"] != .string(cursor) else { break }
+            params["cursor"] = .string(cursor)
+        } while options.count < 1_000
+        return options
+    }
+
+    func login() async throws -> URL {
+        let result = try await transport.call("account/login/start", params: ["type": "chatgpt"])
+        guard result["type"] == "chatgpt", let id = result["loginId"].string,
+              let address = result["authUrl"].string, let url = URL(string: address),
+              url.scheme == "https", let host = url.host?.lowercased(),
+              ["auth.openai.com", "auth0.openai.com", "chatgpt.com"].contains(host) else {
+            throw ConductorError("Codex did not return a recognized ChatGPT sign-in URL.")
+        }
+        loginID = id
+        return url
+    }
+
+    func cancelLogin() async throws {
+        guard let loginID else { return }
+        _ = try await transport.call("account/login/cancel", params: ["loginId": .string(loginID)])
+        self.loginID = nil
+    }
+
+    static func openParams(_ config: ThreadConfiguration) -> JSONValue {
+        let agent = config.agent
+        let settings = config.permissions
+        var params: JSONValue = [
+            "modelProvider": "openai",
+            "cwd": .string(config.directory.path),
+            "approvalPolicy": settings.approvalPolicy,
+            "approvalsReviewer": settings.reviewer,
+            "sandbox": .string(settings.sandbox(for: agent).rawValue),
+            "developerInstructions": .string([config.instructions, config.systemPrompt]
+                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")),
+            "config": [
+                "features": ["multi_agent": false],
+                "shell_environment_policy": ["set": .object(config.environment.mapValues(JSONValue.string))]
+            ]
+        ]
+        if let model = agent.model.model { params["model"] = .string(model) }
+        if let id = agent.threadID {
+            params["threadId"] = .string(id)
+            params["excludeTurns"] = true
+        } else {
+            params["ephemeral"] = .bool(agent.role == .subagent)
+            params["dynamicTools"] = .array(config.tools.map {
+                ["type": "function", "name": .string($0.name), "description": .string($0.description),
+                 "inputSchema": $0.schema, "deferLoading": false]
+            })
+        }
+        return params
+    }
+
+    func open(_ config: ThreadConfiguration) async throws -> ThreadSession {
+        let agent = config.agent
+        if let id = agent.threadID, let existing = loaded[id] { return existing }
+        try await requireChatGPT()
+        var params = Self.openParams(config)
+        if ephemeralSessions && agent.threadID == nil { params["ephemeral"] = true }
+        let response = try await transport.call(agent.threadID == nil ? "thread/start" : "thread/resume",
+                                                params: params, timeout: 120)
+        guard response["modelProvider"] == "openai", let id = response["thread"]["id"].string,
+              agent.threadID == nil || agent.threadID == id else {
+            throw ConductorError("Codex did not open the expected OpenAI thread. No message was sent.")
+        }
+        guard let cwd = response["cwd"].string,
+              URL(fileURLWithPath: cwd).resolvingSymlinksInPath().path == config.directory.resolvingSymlinksInPath().path else {
+            throw ConductorError("Codex returned a different working directory. Check the worktree before retrying.")
+        }
+        let session = ThreadSession(id: id, model: response["model"].string)
+        loaded[id] = session
+        if agent.threadID == nil { installedPrompts[id] = config.systemPrompt }
+        if !ephemeralSessions, agent.threadID == nil, agent.role != .subagent {
+            let title = agent.role == .conductor ? "Conductor · \(config.directory.lastPathComponent)" : agent.name
+            _ = try? await transport.call("thread/name/set", params: ["threadId": .string(id), "name": .string(title)], timeout: 5)
+        }
+        return session
+    }
+
+    private static func input(_ message: DispatchMessage, prompt: String) -> JSONValue {
+        var input: [JSONValue] = [["type": "text", "text": .string(prompt), "text_elements": []]]
+        for file in message.files where ["png", "jpg", "jpeg", "webp", "gif"].contains(file.pathExtension.lowercased()) {
+            input.append(["type": "localImage", "path": .string(file.path)])
+        }
+        return .array(input)
+    }
+
+    static func turnParams(thread: String, message: DispatchMessage, prompt: String, config: ThreadConfiguration) -> JSONValue {
+        let settings = config.permissions
+        let sandbox: JSONValue
+        switch settings.sandbox(for: config.agent) {
+        case .readOnly: sandbox = ["type": "readOnly", "networkAccess": false]
+        case .workspace:
+            sandbox = ["type": "workspaceWrite", "writableRoots": [], "networkAccess": false,
+                       "excludeTmpdirEnvVar": false, "excludeSlashTmp": false]
+        case .full: sandbox = ["type": "dangerFullAccess"]
+        }
+        var params: JSONValue = [
+            "threadId": .string(thread), "clientUserMessageId": .string(message.id),
+            "input": input(message, prompt: prompt), "cwd": .string(config.directory.path),
+            "approvalPolicy": settings.approvalPolicy, "approvalsReviewer": settings.reviewer,
+            "sandboxPolicy": sandbox
+        ]
+        if let model = config.agent.model.model { params["model"] = .string(model) }
+        if let effort = config.agent.model.effort { params["effort"] = .string(effort) }
+        return params
+    }
+
+    static func promptUpdate(thread: String, prompt: String) -> JSONValue {
+        let text = "The project owner replaced this role’s instructions. Supersede all prior Conductor role prompts and standing instructions with the following. The thread identity, tools and access controls still apply.\n\n" +
+            (prompt.isEmpty ? "No custom role instructions." : prompt)
+        return ["threadId": .string(thread), "items": [
+            ["type": "message", "role": "developer", "content": [["type": "input_text", "text": .string(text)]]]
+        ]]
+    }
+
+    func start(thread: String, message: DispatchMessage, prompt: String, config: ThreadConfiguration) async throws -> String {
+        try await requireChatGPT()
+        if let rolePrompt = config.systemPrompt, installedPrompts[thread] != rolePrompt {
+            // A live thread keeps its original instructions. Deliver a replacement
+            // as a developer message before accepting another user turn.
+            _ = try await transport.call("thread/inject_items", params: Self.promptUpdate(thread: thread, prompt: rolePrompt))
+            installedPrompts[thread] = rolePrompt
+        }
+        let params = Self.turnParams(thread: thread, message: message, prompt: prompt, config: config)
+        let result = try await transport.call("turn/start", params: params)
+        guard let id = result["turn"]["id"].string else { throw ConductorError("Missing Codex turn ID.") }
+        return id
+    }
+
+    func steer(thread: String, turn: String, message: DispatchMessage, prompt: String) async throws {
+        let response = try await transport.call("turn/steer", params: [
+            "threadId": .string(thread), "expectedTurnId": .string(turn), "clientUserMessageId": .string(message.id),
+            "input": Self.input(message, prompt: prompt)
+        ])
+        guard response["turnId"].string == turn else { throw ConductorError("The target turn changed during delivery.") }
+    }
+
+    func interrupt(thread: String, turn: String) async throws {
+        _ = try await transport.call("turn/interrupt", params: ["threadId": .string(thread), "turnId": .string(turn)])
+    }
+
+    func suspend(thread: String) async {
+        // A persistent coordinator resumes the same Codex thread. Retain the
+        // prompt comparison so waking it does not inject identical instructions.
+        guard !ephemeralSessions, loaded.removeValue(forKey: thread) != nil else { return }
+        _ = try? await transport.call("thread/unsubscribe", params: ["threadId": .string(thread)], timeout: 10)
+    }
+
+    func release(thread: String) async {
+        installedPrompts.removeValue(forKey: thread)
+        guard loaded.removeValue(forKey: thread) != nil else { return }
+        _ = try? await transport.call("thread/unsubscribe", params: ["threadId": .string(thread)], timeout: 10)
+    }
+
+    func respond(_ request: JSONValue, result: JSONValue) async throws {
+        try await transport.reply(id: request, result: result)
+    }
+
+    func finish(_ call: ToolCall, text: String, success: Bool) async throws {
+        try await respond(call.id, result: [
+            "success": .bool(success),
+            "contentItems": [["type": "inputText", "text": .string(text)]]
+        ])
+    }
+
+    func stop() async {
+        relay?.cancel()
+        relay = nil
+        loaded.removeAll()
+        installedPrompts.removeAll()
+        sink.finish()
+        await transport.stop()
+    }
+}

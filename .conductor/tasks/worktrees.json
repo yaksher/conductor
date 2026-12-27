@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T00:51:42.894Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Branch from committed HEAD, clone eligible files copy-on-write and support safe change review. Retain branches when clean worktrees are removed. Covered by GitWorktrees tests.",
+  "id" : "worktrees",
+  "labels" : [
+
+  ],
+  "parentID" : "orchestration",
+  "status" : "done",
+  "title" : "Create isolated or shared worker checkouts",
+  "updatedAt" : "2026-12-27T00:51:42.895Z"
+}

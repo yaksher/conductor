@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T00:51:42.894Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Use the local Codex app server for account access and sandbox policy. Verify the signed-in account, reject API-key sessions and route approval requests to their active threads. Covered by transport, approval and live account checks.",
+  "id" : "codex",
+  "labels" : [
+
+  ],
+  "parentID" : "conductor",
+  "status" : "done",
+  "title" : "Use ChatGPT sign-in and Codex approvals",
+  "updatedAt" : "2026-12-27T00:51:42.895Z"
+}

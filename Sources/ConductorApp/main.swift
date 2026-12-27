@@ -1,0 +1,3 @@
+import ConductorKit
+
+ConductorApplication.main()

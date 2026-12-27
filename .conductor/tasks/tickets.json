@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T00:51:42.894Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Validate parent links, dependencies and concurrent edits. Commit one file per ticket in the primary checkout while preserving unrelated staged changes. Covered by TicketStore tests.",
+  "id" : "tickets",
+  "labels" : [
+
+  ],
+  "parentID" : "orchestration",
+  "status" : "done",
+  "title" : "Store the shared task hierarchy in Git",
+  "updatedAt" : "2026-12-27T00:51:42.895Z"
+}

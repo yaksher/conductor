@@ -1,0 +1,79 @@
+import AppKit
+import ConductorCore
+import SwiftUI
+
+struct ProjectBar: View {
+    let studio: Studio
+    let project: ProjectWindow
+    private var title: String {
+        switch project.page {
+        case .conversation: project.agent.name
+        case .overview: "Overview"
+        case .tickets: "Tickets"
+        case .board: "Message board"
+        }
+    }
+    private var branch: String { project.workspace?.git.branch ?? project.branch }
+    var body: some View {
+        HStack(spacing: 8) {
+            if !studio.sidebarVisible {
+                IconButton("sidebar.left", "Show sidebar (⌃⌘S)") { studio.sidebarVisible = true }
+            }
+            if let parent = project.agent.parentID, project.selectedID != nil {
+                IconButton("chevron.left", "Go to parent") { project.show(parent) }
+            }
+            Text(title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                .truncationMode(.middle).frame(minWidth: 45, alignment: .leading)
+            if project.selectedID != nil {
+                Menu {
+                    AgentMenu(project: project, agent: project.agent)
+                    Divider()
+                    Button("Preview HTML…") { project.chooseDemo() }
+                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([project.directory]) }
+                } label: { Symbol("chevron.down", size: 10) }
+                    .discreetMenu().foregroundStyle(Color.mutedInk).accessibilityLabel("Thread actions")
+                if !branch.isEmpty {
+                    Line(vertical: true).frame(height: 15).padding(.horizontal, 3)
+                    Button { project.sheet = .diff(workspace: project.agent.workspaceID) } label: {
+                        HStack(spacing: 5) {
+                            Symbol("arrow.triangle.branch", size: 12)
+                            Text(branch).lineLimit(1).truncationMode(.middle).font(.system(size: 12))
+                        }.padding(4)
+                    }.buttonStyle(HoverStyle()).foregroundStyle(Color.mutedInk).help("Show changes on \(branch)")
+                }
+            }
+            Spacer(minLength: 3)
+            if project.state.activeCount > 0 {
+                Button { project.select(.overview) } label: {
+                    HStack(spacing: 6) {
+                        Circle().fill(Color.success).frame(width: 6, height: 6)
+                        Text("\(project.state.activeCount) active").monospacedDigit().font(.system(size: 12))
+                    }.padding(5)
+                }.buttonStyle(HoverStyle()).foregroundStyle(Color.mutedInk)
+            }
+            HStack(spacing: 6) {
+                IconButton(project.state.paused ? "play" : "pause", project.state.paused ? "Resume project" : "Pause project", size: 13) {
+                    project.togglePause()
+                }
+                if project.selectedID != nil {
+                    IconButton("doc.text.magnifyingglass", "Review changes", size: 14) {
+                        project.sheet = .diff(workspace: project.agent.workspaceID)
+                    }
+                    IconButton("sidebar.right", "Toggle inspector (⌥⌘I)", size: 15) {
+                        project.inspectorVisible.toggle()
+                    }.foregroundStyle(project.inspectorVisible ? Color.brand : Color.mutedInk)
+                } else {
+                    IconButton("arrow.clockwise", "Refresh") {
+                        project.refreshBranch()
+                        if project.page == .board { project.loadBoard() }
+                        else { project.run { try await project.engine.refreshTickets() } }
+                    }
+                }
+            }.foregroundStyle(Color.mutedInk)
+        }
+        .padding(.leading, studio.sidebarVisible ? 21 : 83)
+        .padding(.trailing, 16)
+        .frame(height: 49)
+        .background(TitlebarBackground())
+    }
+}

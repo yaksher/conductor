@@ -1,0 +1,331 @@
+import Foundation
+
+public struct PendingApproval: Identifiable, Hashable, Sendable {
+    public var agentID: String
+    public var request: Approval
+    public var id: JSONValue { request.id }
+}
+
+public struct ProjectSnapshot: Sendable {
+    public var state: ProjectState
+    public var tickets: [Ticket]
+    public var connection: Connection
+    public var account: AccountSummary?
+    public var models: [ModelOption]
+    public var approvals: [PendingApproval]
+    public init(state: ProjectState = .init(), tickets: [Ticket] = [], connection: Connection = .offline,
+                account: AccountSummary? = nil, models: [ModelOption] = [], approvals: [PendingApproval] = []) {
+        self.state = state
+        self.tickets = tickets
+        self.connection = connection
+        self.account = account
+        self.models = models
+        self.approvals = approvals
+    }
+}
+
+public enum ProjectEvent: Sendable {
+    case snapshot(ProjectSnapshot)
+    case items([TranscriptItem])
+    case post(BoardPost)
+    case issue(String)
+}
+
+public enum AgentControl: Sendable { case pause, resume, stop }
+
+/// One serialized dispatcher owns a project's durable state. Every provider wait
+/// may be interleaved with pause, message delivery, turn completion and shutdown.
+public actor ProjectEngine {
+    public nonisolated let location: ProjectLocation
+    public nonisolated let events: AsyncStream<ProjectEvent>
+    let output: AsyncStream<ProjectEvent>.Continuation
+    let providerFactory: @Sendable () -> any InferenceProvider
+    let journal: ProjectJournal
+    let ticketStore: TicketStore
+    let worktrees: GitWorktrees
+    let mailbox: ShellMailbox
+    var state: ProjectState
+    var tickets: [Ticket]
+    var ticketByID: [String: Ticket]
+    var connection: Connection = .offline
+    var account: AccountSummary?
+    var models = [ModelOption]()
+    var approvals = [PendingApproval]()
+    var provider: (any InferenceProvider)?
+    var listener: Task<Void, Never>?
+    var clock: Task<Void, Never>?
+    var mailboxSource: DispatchSourceFileSystemObject?
+    var streamFlush: Task<Void, Never>?
+    var streams: [String: TranscriptItem] = [:]
+    var changed = Set<String>()
+    var pendingEnds: [String: TurnOutcome] = [:]
+    var responsesInFlight = Set<JSONValue>()
+    var threadMap: [String: String] = [:]
+    var suspendingCoordinatorThreads = Set<String>()
+    var blockedWorkspaces = Set<String>()
+    var turnAnswers: [String: String] = [:]
+    var lastReports: [String: String] = [:]
+    var starting = Set<String>()
+    var completedTurns = [String: [String]]()
+    var storageFailure: String?
+    var closing = false
+
+    public static func open(_ location: ProjectLocation, initialPrompts: PromptLibrary = .defaults,
+                            initialMaxWorkers: Int = ProjectSettings.defaultMaxWorkers) async throws -> ProjectEngine {
+        try await Task.detached(priority: .userInitiated) {
+            try ProjectEngine(location: location, initialPrompts: initialPrompts, initialMaxWorkers: initialMaxWorkers,
+                              provider: { CodexProvider() })
+        }.value
+    }
+
+    init(location: ProjectLocation, initialPrompts: PromptLibrary = .defaults,
+         initialMaxWorkers: Int = ProjectSettings.defaultMaxWorkers,
+         provider: @Sendable @escaping () -> any InferenceProvider) throws {
+        let trees = GitWorktrees(root: location.root, storage: location.worktrees)
+        try trees.validate()
+        self.location = location
+        worktrees = trees
+        providerFactory = provider
+        (events, output) = AsyncStream.makeStream()
+        journal = try ProjectJournal(storage: location.storage)
+        ticketStore = TicketStore(root: location.root)
+        tickets = try ticketStore.load()
+        ticketByID = Dictionary(uniqueKeysWithValues: tickets.map { ($0.id, $0) })
+        mailbox = try ShellMailbox()
+        var recovered = try journal.load(initialPrompts: initialPrompts, initialMaxWorkers: initialMaxWorkers)
+        for var agent in recovered.agents.values {
+            if let run = agent.run {
+                // An unacknowledged start may have been accepted. Never silently
+                // repeat an interrupted command after the process restarts.
+                agent.paused = true
+                agent.failure = "The previous session stopped mid-turn. Review the worktree before resuming."
+                if let steering = run.steering { agent.queue.insert(steering, at: 0) }
+                agent.queue.insert(Self.continuation(run), at: 0)
+                agent.run = nil
+                recovered.agents[agent.id] = agent
+            }
+            if agent.role == .subagent {
+                // An ephemeral provider thread cannot be resumed in a new server.
+                agent.threadID = nil
+                recovered.agents[agent.id] = agent
+            } else if let thread = agent.threadID, !agent.retired, agent.role != .coordinator { threadMap[thread] = agent.id }
+        }
+        guard recovered.agents[Agent.mainID]?.role == .conductor else {
+            throw ConductorError("The saved project is missing its conductor.")
+        }
+        state = recovered
+        try journal.save(recovered)
+    }
+
+    deinit {
+        listener?.cancel()
+        clock?.cancel()
+        mailboxSource?.cancel()
+        streamFlush?.cancel()
+        output.finish()
+    }
+
+    public func snapshot() -> ProjectSnapshot {
+        ProjectSnapshot(state: state, tickets: tickets, connection: connection, account: account,
+                        models: models, approvals: approvals)
+    }
+
+    func publish() { output.yield(.snapshot(snapshot())) }
+    func issue(_ message: String) { output.yield(.issue(message)) }
+
+    /// If durability fails, stop dispatching. Recovery requires reopening the
+    /// project rather than continuing to edit behind an out-of-date journal.
+    @discardableResult func checkpoint() -> Bool {
+        guard storageFailure == nil else { return false }
+        do { try journal.save(state); publish(); return true }
+        catch { failStorage(error); return false }
+    }
+
+    func failStorage(_ error: Error) {
+        if storageFailure == nil { issue(error.localizedDescription) }
+        storageFailure = error.localizedDescription
+        state.paused = true
+        publish()
+    }
+
+    func writable() throws {
+        if let storageFailure { throw ConductorError(storageFailure) }
+        if closing { throw ConductorError("The project is closing.") }
+    }
+
+
+    public func connect() async {
+        guard !closing, connection != .connecting, provider == nil else { return }
+        reconcileTicketQueues()
+        if mailboxSource == nil { startLocalServices() }
+        let client = providerFactory()
+        provider = client
+        connection = .connecting
+        publish()
+        do {
+            try await client.connect()
+            guard provider === client else { await client.stop(); return }
+            listener = Task { [weak self] in
+                for await event in client.events {
+                    guard !Task.isCancelled else { break }
+                    await self?.handle(event, from: client)
+                }
+            }
+            try await refreshAccount()
+        } catch {
+            guard provider === client else { return }
+            await disconnect(error.localizedDescription)
+        }
+    }
+
+    public func refreshAccount() async throws {
+        guard let provider else { throw ConductorError("Connect Codex first.") }
+        let summary = try await provider.account()
+        guard self.provider === provider else { return }
+        guard let summary else {
+            account = nil
+            models = []
+            if connection != .signingIn { connection = .signedOut }
+            publish()
+            return
+        }
+        let available = try await provider.models()
+        guard self.provider === provider else { return }
+        account = summary
+        connection = .ready
+        models = available
+        publish()
+        pump()
+        if let status = try? await provider.limits(), self.provider === provider, connection == .ready {
+            account?.windows = status
+            publish()
+        }
+    }
+
+    public func beginLogin() async throws -> URL {
+        guard let provider, connection == .signedOut else { throw ConductorError("Connect Codex first.") }
+        connection = .signingIn
+        publish()
+        do { return try await provider.login() }
+        catch {
+            connection = .signedOut
+            publish()
+            throw error
+        }
+    }
+
+    public func cancelLogin() async throws {
+        guard connection == .signingIn else { return }
+        defer { connection = .signedOut; publish() }
+        try await provider?.cancelLogin()
+    }
+
+    func disconnect(_ reason: String) async {
+        let client = provider
+        provider = nil
+        listener?.cancel()
+        listener = nil
+        connection = .failed(reason)
+        account = nil
+        approvals.removeAll()
+        responsesInFlight.removeAll()
+        for id in state.agents.keys where state.agents[id]?.run != nil {
+            failRun(id, error: "Codex disconnected. Inspect the thread before resuming.")
+        }
+        publish()
+        await client?.stop()
+    }
+
+    public func shutdown() async {
+        guard !closing else { return }
+        connection = .offline
+        mailboxSource?.cancel()
+        clock?.cancel()
+        streamFlush?.cancel()
+        consumeShell()
+        closing = true
+        flushStreams()
+        for agent in state.agents.values where agent.run != nil { finishStreams(agent.id, turn: agent.run?.turnID) }
+        // Leave active runs marked in storage. On the next launch they require
+        // explicit review and resume, including unconfirmed in-flight starts.
+        listener?.cancel()
+        let client = provider
+        provider = nil
+        for approval in approvals {
+            try? await client?.respond(approval.id, result: approval.request.denial)
+        }
+        await client?.stop()
+        output.finish()
+    }
+
+    /// A new provider session is opt-in. Old Codex rollouts and local transcripts
+    /// remain intact, and no user messages or actions are automatically replayed.
+    public func startFreshSession(_ id: String, replacing thread: String) throws {
+        try writable()
+        guard var agent = state.agents[id], agent.threadID == thread, agent.canStartFreshSession else {
+            throw ConductorError("Wait for the thread to become idle and clear its queue before starting a session.")
+        }
+        agent.threadID = nil
+        agent.toolsetVersion = nil
+        agent.actualModel = nil
+        agent.lastTokenCount = nil
+        var next = state
+        next.agents[id] = agent
+        do {
+            let row = try journal.transaction {
+                try journal.save(next)
+                return try journal.put(TranscriptItem(agentID: id, kind: .notice, text: "New Codex context on next message",
+                                                       detail: "Previous Codex thread ID · \(thread)"))
+            }
+            state = next
+            threadMap.removeValue(forKey: thread)
+            completedTurns[id] = nil
+            output.yield(.items([row]))
+            publish()
+            Task { [provider] in await provider?.release(thread: thread) }
+        } catch {
+            failStorage(error)
+            throw error
+        }
+    }
+
+    public func history(_ agentID: String, before: Int64 = .max, limit: Int = 60) throws -> [TranscriptItem] {
+        let rows = try journal.history(agentID, before: before, limit: limit)
+        return rows.map { row in
+            if let live = streams[streamKey(agentID, row.id)] { return live }
+            if row.streaming {
+                var stopped = row
+                stopped.streaming = false
+                stopped.failed = true
+                if stopped.text.isEmpty { stopped.text = "Output was interrupted." }
+                return stopped
+            }
+            return row
+        }
+    }
+
+    public func search(_ text: String, agentID: String? = nil) throws -> [TranscriptItem] {
+        try Task.checkCancellation()
+        return try journal.search(text, agentID: agentID)
+    }
+
+    public func posts(before: Int64 = .max, limit: Int = 100, query: String = "") throws -> [BoardPost] {
+        try journal.posts(before: before, limit: limit, query: query)
+    }
+
+    public func inspect(workspaceID: String?, includeUntrackedContents: Bool = false) async throws -> GitInspection {
+        let workspace = state.workspaces.first(where: { $0.id == workspaceID })
+        guard workspaceID == nil || workspace != nil else { throw ConductorError("This worktree no longer exists.") }
+        let path = workspace?.git.path ?? location.root
+        return try await Task.detached(priority: .utility) { [worktrees] in
+            try worktrees.inspect(path: path, includeUntrackedContents: includeUntrackedContents)
+        }.value
+    }
+
+    public func markRead(_ id: String) {
+        if state.agents[id]?.hasUnread == true {
+            state.agents[id]?.hasUnread = false
+            checkpoint()
+        }
+    }
+}
