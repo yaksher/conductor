@@ -1,0 +1,17 @@
+{
+  "createdAt" : "2026-12-27T01:17:36.005Z",
+  "dependencies" : [
+    "combined-mp",
+    "context-tool",
+    "usage-meter"
+  ],
+  "details" : "Ensure local-only usage and settings query cover enabled models, both slot limits and multiplayer. Verify session resets and tool versions.",
+  "id" : "combined-context",
+  "labels" : [
+
+  ],
+  "parentID" : "combined-build",
+  "status" : "todo",
+  "title" : "Integrate prompt updates and account usage display",
+  "updatedAt" : "2026-12-27T01:17:36.006Z"
+}

@@ -1,0 +1,14 @@
+{
+  "createdAt" : "2026-12-27T01:17:36.005Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Per-session context deduplication and read-only project_settings tool",
+  "id" : "prompt-context",
+  "labels" : [
+    "P1"
+  ],
+  "status" : "inProgress",
+  "title" : "Send project context only when changed",
+  "updatedAt" : "2026-12-27T01:17:36.006Z"
+}
