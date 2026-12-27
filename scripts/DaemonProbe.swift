@@ -71,6 +71,10 @@ import Foundation
         try await receive(post, in: first)
         try await receive(post, in: second)
         try await startMobile()
+        // Simulate leaving with the pairing sheet open. Never display or use its code.
+        let mobile = MobileClient(projectID: project.id)
+        _ = try await mobile.issuePairing()
+        try require(try await mobile.status().pairingExpiresAt != nil, "No pending pairing before app exit")
         try checkWriter(held: true)
         let menu = Process()
         menu.executableURL = ConductorInstallation.executable("ConductorManagement")
@@ -99,6 +103,8 @@ import Foundation
         if reconnecting {
             try require(status.running && !status.allowsApprovals && status.origin == "https://smoke.example.invalid",
                         "Mobile listener did not survive app exit")
+            try require(status.pairingExpiresAt == nil && status.devices.isEmpty,
+                        "Pending pairing outlived the last app client")
             try require(state.multiplayer.mode == .hosting && state.multiplayer.invite != nil,
                         "Zero-peer multiplayer session ended on detach")
             try Data().write(to: home.appending(path: "stop-menu"))
