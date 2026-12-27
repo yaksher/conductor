@@ -48,6 +48,20 @@ import Foundation
         throw ConductorError("Client event stream ended before the board post arrived")
     }
 
+    // Proxy mode binds only to IPv4 loopback. No phone, proxy or TLS identity is needed.
+    static func startMobile() async throws {
+        let mobile = MobileClient(projectID: project.id)
+        try require(try await !mobile.status().running, "Unexpected mobile listener before setup")
+        for attempt in 1...3 {
+            do {
+                let status = try await mobile.start(origin: "https://smoke.example.invalid",
+                    port: .random(in: 49152...65535), identity: nil, approvals: false)
+                try require(status.running, "Mobile listener failed to start")
+                return
+            } catch where attempt < 3 { continue } // Another local app may have the port.
+        }
+    }
+
     static func host(_ pids: [Int32]) async throws {
         let first = try await ProjectClient.open(project)
         let second = try await ProjectClient.open(project)
@@ -56,12 +70,14 @@ import Foundation
         let post = try await first.post("Before detach")
         try await receive(post, in: first)
         try await receive(post, in: second)
+        try await startMobile()
         try checkWriter(held: true)
         let menu = Process()
         menu.executableURL = ConductorInstallation.executable("ConductorManagement")
         menu.arguments = ["--menu"]
         try menu.run()
         try require(try await services(menu: true) == pids, "Menu replaced running services")
+        try require(await DaemonRuntime.menuConnected(), "Menu readiness check failed before app quit")
         try JSONEncoder().encode(pids).write(to: pidFile)
     }
 
@@ -77,17 +93,26 @@ import Foundation
         defer { client.detach() }
         let state = try await client.snapshot()
         let posts = try await client.posts()
+        let mobile = MobileClient(projectID: project.id)
+        let status = try await mobile.status()
         try require(posts.map(\.text) == ["Before detach"], "Missing or duplicated board post")
         if reconnecting {
+            try require(status.running && !status.allowsApprovals && status.origin == "https://smoke.example.invalid",
+                        "Mobile listener did not survive app exit")
             try require(state.multiplayer.mode == .hosting && state.multiplayer.invite != nil,
                         "Zero-peer multiplayer session ended on detach")
             try Data().write(to: home.appending(path: "stop-menu"))
             try require(try await services(menu: false) == pids, "Menu exit restarted a service")
             try await Task.sleep(for: .seconds(7))
             try require(try await services(menu: false) == pids, "App lease lost after menu exit")
+            try require(await !DaemonRuntime.menuConnected(), "Stale menu readiness after menu exit")
+            try require(try await mobile.status().running, "Removing the menu stopped mobile control")
+            try await mobile.stop()
+            try require(try await !mobile.status().running, "Mobile listener stayed active after stop")
             try require(try await client.snapshot().multiplayer.invite == state.multiplayer.invite,
                         "Hosting changed when the menu closed")
         } else {
+            try require(!status.running, "Cold start restored a stale mobile listener")
             try require(state.multiplayer.mode == .solo, "Cold start restored a stale session")
         }
         try checkWriter(held: true)
