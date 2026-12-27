@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T05:00:49.629Z",
+  "dependencies" : [
+    "phone-renew-v2"
+  ],
+  "details" : "P0. Include b648bdb, 0901aee and 1f4d927. Verify code signature, mobile and background tests without changing live services.",
+  "id" : "phone-build",
+  "labels" : [
+
+  ],
+  "parentID" : "phone-extension",
+  "status" : "todo",
+  "title" : "Stage combined phone and menu recovery build",
+  "updatedAt" : "2026-12-27T05:00:49.630Z"
+}
