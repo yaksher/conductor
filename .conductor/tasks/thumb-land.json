@@ -6,7 +6,7 @@
     "thumb-ui",
     "assemble-mobile"
   ],
-  "details" : "Combine reviewed intake and UI patches on candidate after mobile. Run targeted native and offline checks, verify preview in a hosted window, include thumbnail captures and app build. Keep main and installed app unchanged.",
+  "details" : "Apply /private/tmp/thumb-ui.zMIkjg/thumb-ui.patch (1db20738) and reviewed intake patch. Verify thumbnail captures, Remove and actual preview with prior key window NSHostingController fixture. Verify paste, drop, file picker, image-only delivery and failed retry, retain existing replies and mobile.",
   "id" : "thumb-land",
   "labels" : [
     "P1"
@@ -14,5 +14,5 @@
   "parentID" : "chat-thumbs",
   "status" : "todo",
   "title" : "Integrate and verify thumbnails in the candidate",
-  "updatedAt" : "2026-12-27T02:42:13.618Z"
+  "updatedAt" : "2026-12-27T02:48:11.903Z"
 }
