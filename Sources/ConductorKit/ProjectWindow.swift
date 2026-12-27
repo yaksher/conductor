@@ -18,17 +18,18 @@ final class Draft {
     var files = [URL]()
     var reply: ReplyReference?
     var focusRequest = 0
-    var canSend: Bool { hasText || !files.isEmpty }
+    var pendingAttachments = 0
+    var canSend: Bool { pendingAttachments == 0 && (hasText || !files.isEmpty) }
     func setReply(_ reference: ReplyReference?) { reply = reference; focus() }
     func focus() { focusRequest &+= 1 }
     func insert(_ suggestion: String) { text = suggestion; focus() }
-    func attach() {
+    func attach(in project: ProjectWindow) {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = true
         panel.prompt = "Attach"
         if panel.runModal() == .OK {
-            addAttachments(panel.urls)
+            receiveAttachments(panel.urls, in: project)
         }
         focus()
     }
@@ -223,7 +224,7 @@ final class ProjectWindow {
     var myTickets: [Ticket] { tickets.filter { $0.assignee == lastConversation } }
     var connected: Bool { snapshot.connection == .ready }
     var unsentDraftCount: Int {
-        drafts.values.lazy.filter { $0.canSend || $0.reply != nil }.count
+        drafts.values.lazy.filter { $0.canSend || $0.pendingAttachments > 0 || $0.reply != nil }.count
             + sideChats.drafts.values.lazy.filter(\.canSend).count
     }
 

@@ -19,7 +19,7 @@ struct ComposerEditor: NSViewRepresentable {
         var pasteAttachment: ((NSPasteboard) -> Bool)?
 
         private var attachmentTypes: [NSPasteboard.PasteboardType] {
-            pasteAttachment == nil ? [] : [.fileURL, .png, .tiff]
+            pasteAttachment == nil ? [] : [.fileURL] + AttachmentIntake.imageTypes
         }
 
         override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
@@ -30,9 +30,41 @@ struct ComposerEditor: NSViewRepresentable {
             attachmentTypes + super.acceptableDragTypes
         }
 
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            // TextKit registers its defaults before the composer opts in.
+            if window != nil, pasteAttachment != nil { registerForDraggedTypes(acceptableDragTypes) }
+        }
+
+        private var plainTextOnly = false
+
+        override func pasteAsPlainText(_ sender: Any?) {
+            plainTextOnly = true
+            defer { plainTextOnly = false }
+            super.pasteAsPlainText(sender)
+        }
+
         override func readSelection(from board: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
-            if attachmentTypes.contains(type), pasteAttachment?(board) == true { return true }
+            // AppKit may select a legacy type such as NSStringPboardType even
+            // when a screenshot offers modern representations on the board.
+            if !plainTextOnly, pasteAttachment?(board) == true { return true }
             return super.readSelection(from: board, type: type)
+        }
+
+        override func dragOperation(for sender: NSDraggingInfo, type: NSPasteboard.PasteboardType) -> NSDragOperation {
+            if attachmentTypes.contains(type) {
+                return sender.draggingSourceOperationMask.intersection(.copy)
+            }
+            return super.dragOperation(for: sender, type: type)
+        }
+
+        override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+            if sender.draggingSource as? NSTextView !== self,
+               pasteAttachment?(sender.draggingPasteboard) == true { return true }
+            // Text moves within this editor and ordinary text drops stay native.
+            plainTextOnly = true
+            defer { plainTextOnly = false }
+            return super.performDragOperation(sender)
         }
 
         override func keyDown(with event: NSEvent) {

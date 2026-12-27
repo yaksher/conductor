@@ -6,7 +6,7 @@ Pin a shared item with the pin button, or use the **+** pin button to pick a loc
 
 ## Opening a file or app
 
-Click a local Markdown link, an attachment or an artifact. Documents open in the default macOS app. To see the file on disk instead, use **Show in Finder** in its context menu or the folder button on an attachment. Chat and inspector media keep their built-in preview controls. Use **Open in Default App** in the menu to open a media file separately. HTML demos stay in the offline viewer.
+Click a local Markdown link, an attachment or an artifact. Documents open in the default macOS app. Use **Show in Finder** in the attachment’s context menu, folder button or image actions menu to find the file on disk. Chat and inspector media keep their built-in preview controls. Use **Open in Default App** in the menu to open a media file separately. HTML demos stay in the offline viewer.
 
 For apps, review the full path and choose **Open App** only if you trust that build. Conductor asks macOS to launch a different build of itself separately and leaves the current app running. A project already open in one instance stays locked to that instance.
 
@@ -29,3 +29,9 @@ Chat previews raster images up to 64 MiB and 80 megapixels. It preserves pasted 
 Pins live in `artifact-pins.json` beside the project's SQLite journal, outside the repository. The index reads journal entries in batches of 32 on a separate read-only connection. It loads about 40 new paths at a time and merges incoming shares by journal sequence. It keeps a bounded live list until you request more history. It considers up to 64 items per message and parses Markdown in messages up to 128 KiB. Attachments are handled separately from Markdown.
 
 Automatic indexing of chat links stays inside the project or one of its managed worktrees, outside hidden files and folders. Explicit local user selections and provider image outputs have separate access rules. An absolute link elsewhere can be followed manually without adding it to the index. Conductor rejects remote URLs, traversal, symbolic links, hard-linked files and special files for previews. Image thumbnails read a bounded amount from a checked descriptor. Media playback restricts external references. HTML files outside project checkouts are available through Finder only.
+
+## Image thumbnails
+
+The composer shows attached images as thumbnails. Click a thumbnail to preview the full image or use its **Remove** button to take it out of the draft. Scroll the attachment strip to review longer selections. If an image has no preview, the composer shows its filename and the reason.
+
+Chat groups adjacent image thumbnails and wraps them when space is tight. Click a thumbnail to expand it. Its **Image actions** menu offers **Pin**, **Show in Finder**, and **Copy Path**. Files without previews still show their names and available actions.

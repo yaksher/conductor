@@ -89,21 +89,29 @@ final class MacImageIntakeTests: XCTestCase {
         let keep = try fixture.image(named: "Keep this.png")
         let remove = try fixture.image(named: "Remove this.png")
         let host = fixture.host(Composer(project: project))
-        fixture.window.orderFront(nil)
+        fixture.window.makeKeyAndOrderFront(nil)
         do {
             try await fixture.wait { !(host.accessibilityChildren() ?? []).isEmpty }
         } catch is ConductorError {
             throw XCTSkip("SwiftUI accessibility tree is unavailable in this session")
         }
         XCTAssertTrue(project.draft.addAttachments([keep, remove]))
+        let expandLabel = "Expand \(remove.lastPathComponent)"
         try await fixture.wait {
             host.layoutSubtreeIfNeeded()
-            return fixture.element(named: remove.lastPathComponent, in: host)?.isAccessibilityEnabled() == true
+            return fixture.element(named: expandLabel, in: host)?.isAccessibilityEnabled() == true
         }
-        let preview = try XCTUnwrap(fixture.element(named: remove.lastPathComponent, in: host))
+        let preview = try XCTUnwrap(fixture.element(named: expandLabel, in: host))
         XCTAssertTrue(preview.accessibilityPerformPress())
-        try await fixture.wait { !fixture.window.sheets.isEmpty }
-        fixture.window.endSheet(try XCTUnwrap(fixture.window.sheets.first))
+        try await fixture.wait {
+            guard let sheet = fixture.window.attachedSheet else { return false }
+            return sheet.isVisible && sheet.sheetParent === fixture.window
+        }
+        let sheet = try XCTUnwrap(fixture.window.attachedSheet)
+        let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: sheet.windowNumber,
+            context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
+        sheet.sendEvent(escape)
         try await fixture.wait { fixture.window.sheets.isEmpty }
         let removeButton = try XCTUnwrap(fixture.element(named: "Remove \(remove.lastPathComponent)", in: host))
         XCTAssertTrue(removeButton.accessibilityPerformPress())
