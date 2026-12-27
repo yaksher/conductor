@@ -13,6 +13,7 @@ public struct ConductorApplication: App {
         Window("Conductor", id: "project") {
             StudioView(studio: studio)
                 .frame(minWidth: 800, minHeight: 580)
+                .background(StudioWindowLifecycle())
                 .task {
                     lifecycle.studio = studio
                     studio.restore()
@@ -24,61 +25,9 @@ public struct ConductorApplication: App {
         .commands { StudioCommands(studio: studio) }
 
         Settings {
-            GlobalSettingsView()
+            GlobalSettingsView(background: lifecycle.background)
         }
     }
-}
-
-@MainActor
-private final class AppLifecycle: NSObject, NSApplicationDelegate {
-    weak var studio: Studio?
-
-    func applicationWillFinishLaunching(_ notification: Notification) {
-        let saved = UserDefaults.standard.string(forKey: AppAppearance.preferenceKey)
-        let appearance = saved.flatMap(AppAppearance.init(rawValue:)) ?? .system
-        NSApplication.shared.appearance = appearance.nativeAppearance
-    }
-
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApplication.shared.setActivationPolicy(.regular)
-        NSApplication.shared.activate(ignoringOtherApps: true)
-        NSWindow.allowsAutomaticWindowTabbing = false
-    }
-
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
-
-    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let studio, !studio.projects.isEmpty else { return .terminateNow }
-        let projects = studio.projects.values
-        if let summary = quitWarning(active: projects.reduce(0) { $0 + $1.snapshot.activeCount },
-                                     drafts: projects.reduce(0) { $0 + $1.unsentDraftCount },
-                                     settings: projects.contains { $0.settingsDraft?.isProtected == true }) {
-            let warning = NSAlert()
-            warning.messageText = "Quit with work in progress?"
-            warning.informativeText = summary
-            warning.addButton(withTitle: "Keep Running")
-            warning.addButton(withTitle: "Quit")
-            guard warning.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
-        }
-        for project in projects { project.mobile.stop() }
-        Task {
-            for project in studio.projects.values { await project.engine.shutdown() }
-            sender.reply(toApplicationShouldTerminate: true)
-        }
-        return .terminateLater
-    }
-}
-
-func quitWarning(active: Int, drafts: Int, settings: Bool) -> String? {
-    var reasons = [String]()
-    if active > 0 {
-        reasons.append("Quitting interrupts \(active) active turn\(active == 1 ? "" : "s"). Close the window to keep working in the background.")
-    }
-    if drafts > 0 {
-        reasons.append("\(drafts) unsent draft\(drafts == 1 ? "" : "s") will be lost.")
-    }
-    if settings { reasons.append("Unsaved project settings, including any role prompt edits, will be lost.") }
-    return reasons.isEmpty ? nil : reasons.joined(separator: "\n\n")
 }
 
 @MainActor @Observable
