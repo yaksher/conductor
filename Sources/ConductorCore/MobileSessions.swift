@@ -1,6 +1,15 @@
 import CryptoKit
 import Foundation
 
+public enum MobileSessionDuration: Int, Codable, CaseIterable, Sendable {
+    case twelveHours = 12
+    case oneDay = 24
+    case threeDays = 72
+    case sevenDays = 168
+
+    var seconds: Int { rawValue * 3600 }
+}
+
 public struct MobilePairing: Codable, Sendable {
     public let code: String
     public let expiresAt: Date
@@ -10,7 +19,8 @@ public struct MobileDevice: Codable, Identifiable, Sendable, Equatable {
     public let id: UUID
     public let name: String
     public let pairedAt: Date
-    public let expiresAt: Date
+    public let duration: MobileSessionDuration
+    public fileprivate(set) var expiresAt: Date
     public fileprivate(set) var lastSeen: Date
 }
 
@@ -36,6 +46,7 @@ final class MobileSessions {
         let control: any MobileAuthority
         let digest: SHA256.Digest
         let expiresAt: Date
+        let duration: MobileSessionDuration
         var attempts = 10
         var checking = false
     }
@@ -57,7 +68,6 @@ final class MobileSessions {
         }
     }
 
-    private static let lifetime = 12 * 60 * 60
     private let makeSession: (@MainActor () -> MobileControlSession)?
     private let now: () -> Date
     private var pending: Challenge?
@@ -83,7 +93,7 @@ final class MobileSessions {
         return pending?.expiresAt
     }
 
-    func issuePairing(for remote: (any MobileAuthority)? = nil) throws -> MobilePairing {
+    func issuePairing(for remote: (any MobileAuthority)? = nil, duration: MobileSessionDuration = .twelveHours) throws -> MobilePairing {
         expire()
         guard sessions.count < 8 else { throw ConductorError("Revoke a device before pairing another phone.") }
         let alphabet = Array("0123456789ABCDEFGHJKMNPQRSTVWXYZ")
@@ -94,7 +104,8 @@ final class MobileSessions {
         guard let control = remote ?? makeSession?(), control.valid else {
             throw ConductorError("Mobile control is unavailable for this project.")
         }
-        pending = Challenge(control: control, digest: SHA256.hash(data: Data(code.utf8)), expiresAt: expiry)
+        pending = Challenge(control: control, digest: SHA256.hash(data: Data(code.utf8)), expiresAt: expiry,
+                            duration: duration)
         var display = code
         for index in [20, 15, 10, 5] {
             display.insert("-", at: display.index(display.startIndex, offsetBy: index))
@@ -156,25 +167,32 @@ final class MobileSessions {
         pending = nil
         let token = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0).base64EncodedString() }
         let date = now()
-        let device = MobileDevice(id: UUID(), name: name, pairedAt: date,
-                                  expiresAt: date.addingTimeInterval(Double(Self.lifetime)), lastSeen: date)
+        let device = MobileDevice(id: UUID(), name: name, pairedAt: date, duration: challenge.duration,
+                                  expiresAt: date.addingTimeInterval(Double(challenge.duration.seconds)), lastSeen: date)
         let session = Session(device: device, control: challenge.control)
         guard session.control.valid else {
             session.invalidate()
             throw MobileHTTPError.unavailable
         }
         sessions[SHA256.hash(data: Data(token.utf8))] = session
+        return grant(session, token: token)
+    }
+
+    private func grant(_ session: Session, token: String) -> MobileHTTPResponse {
+        let device = session.device
+        let seconds = device.duration.seconds
+        session.expiry?.cancel()
         session.expiry = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(Self.lifetime))
+            try? await Task.sleep(for: .seconds(seconds))
             if !Task.isCancelled { self?.revoke(device.id) }
         }
         var response = Self.info(device)
-        response.setCookie = Self.cookie(token, seconds: Self.lifetime)
+        response.setCookie = Self.cookie(token, seconds: seconds)
         return response
     }
 
     private static func info(_ device: MobileDevice) -> MobileHTTPResponse {
-        let data = #"{"deviceID":"\#(device.id)","expiresAt":\#(Int(device.expiresAt.timeIntervalSince1970))}"#
+        let data = #"{"deviceID":"\#(device.id)","durationHours":\#(device.duration.rawValue),"expiresAt":\#(Int(device.expiresAt.timeIntervalSince1970))}"#
         return .init(body: Data(data.utf8))
     }
 
@@ -204,11 +222,11 @@ final class MobileSessions {
         expire()
         if request.path == "/pair" { return try await pair(request) }
         let images = request.path == MobileHTTPRequest.imagePath
-        guard images || ["/session", "/logout", "/api"].contains(request.path) else { throw MobileHTTPError.missing }
+        guard images || ["/session", "/renew", "/logout", "/api"].contains(request.path) else { throw MobileHTTPError.missing }
         let (key, session, requestID) = try authenticated(request)
-        // Never evict older IDs and reopen a replay window. Bound state even
-        // for an authenticated client making more than three calls per second.
-        guard session.requests.count < 131_072 else {
+        // Never evict older IDs and reopen a replay window. Allow a full week
+        // of snapshot + history polling every three seconds (403,200 calls).
+        guard session.requests.count < 524_288 else {
             revoke(session.device.id)
             throw MobileHTTPError.limited
         }
@@ -222,6 +240,14 @@ final class MobileSessions {
         case "/logout":
             revoke(session.device.id)
             return .init(body: Data("{}".utf8), setCookie: Self.cookie("", seconds: 0))
+        case "/renew":
+            guard let token = request.token, request.headers["x-mobile-device"] == session.device.id.uuidString,
+                  await session.control.canPair() else { throw MobileHTTPError.unauthorized }
+            // The host check suspends. A revoke, stop or expiry may have won the race.
+            expire()
+            guard sessions[key] === session, !Task.isCancelled else { throw MobileHTTPError.unauthorized }
+            session.device.expiresAt = now().addingTimeInterval(Double(session.device.duration.seconds))
+            return grant(session, token: token)
         case "/session":
             return Self.info(session.device)
         default:

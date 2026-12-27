@@ -89,6 +89,48 @@ final class MobileServerTests: XCTestCase {
     }
 
     @MainActor
+    func testExplicitSessionRenewal() async throws {
+        let fixture = try ProjectFixture()
+        let engine = try ProjectEngine(location: fixture.location, provider: { TestProvider() })
+        var now = Date(timeIntervalSince1970: 1_800_000_000)
+        let sessions = MobileSessions(now: { now }) { MobileControlSession(engine: engine) }
+        for duration in MobileSessionDuration.allCases {
+            let pairing = try sessions.issuePairing(duration: duration)
+            let response = try await sessions.respond(parse(raw("/pair", body: pairBody(pairing.code))))
+            let cookie = try XCTUnwrap(response.setCookie?.components(separatedBy: ";").first)
+            let device = try XCTUnwrap(sessions.devices.first)
+            XCTAssertEqual(device.expiresAt.timeIntervalSince(now), Double(duration.seconds))
+            XCTAssertTrue(response.setCookie?.hasSuffix("Max-Age=\(duration.seconds)") == true)
+            func renewal() throws -> MobileHTTPRequest {
+                try parse(raw("/renew", cookie: cookie).replacingOccurrences(
+                    of: "Cookie:", with: "X-Mobile-Device: \(device.id)\r\nCookie:"))
+            }
+            now = device.expiresAt.addingTimeInterval(-1)
+            let read = try parse(raw("/session", cookie: cookie))
+            let info = try await sessions.respond(read)
+            XCTAssertNil(info.setCookie)
+            XCTAssertEqual(sessions.devices.first?.expiresAt, device.expiresAt)
+            let request = try renewal()
+            let renewed = try await sessions.respond(request)
+            XCTAssertEqual(renewed.setCookie, response.setCookie)
+            now.addTimeInterval(1)
+            let updated = try XCTUnwrap(sessions.devices.first)
+            XCTAssertEqual(updated.id, device.id)
+            XCTAssertEqual(updated.expiresAt, device.expiresAt.addingTimeInterval(Double(duration.seconds - 1)))
+            for replay in [read, request] {
+                do { _ = try await sessions.respond(replay); XCTFail("Accepted replay") }
+                catch { XCTAssertEqual(error as? MobileHTTPError, .replay) }
+            }
+            if duration == .sevenDays { sessions.revoke(device.id) }
+            else { now = updated.expiresAt }
+            do { _ = try await sessions.respond(renewal()); XCTFail("Renewed ended session") }
+            catch { XCTAssertEqual(error as? MobileHTTPError, .unauthorized) }
+        }
+        await engine.shutdown()
+        withExtendedLifetime(fixture) {}
+    }
+
+    @MainActor
     func testCodesAndDeviceLifetime() async throws {
         let fixture = try ProjectFixture()
         let engine = try ProjectEngine(location: fixture.location, provider: { TestProvider() })
@@ -134,6 +176,7 @@ final class MobileServerTests: XCTestCase {
         controls.removeAll()
 
         let first = try await pair()
+        XCTAssertEqual(sessions.devices.first?.expiresAt.timeIntervalSince(now), 43_200)
         let firstDevice = try XCTUnwrap(sessions.devices.first?.id)
         let second = try await pair()
         XCTAssertEqual(sessions.devices.count, 2)
@@ -265,7 +308,7 @@ final class MobileServerTests: XCTestCase {
             return response
         }
         _ = try await send(raw(), 401)
-        let code = try await client.issuePairing()
+        let code = try await client.issuePairing(duration: .sevenDays)
         let response = try await send(raw("/pair", body: pairBody(code.code)), 200)
         let field = try XCTUnwrap(response.components(separatedBy: "\r\n").first { $0.hasPrefix("Set-Cookie: ") })
         let cookie = String(field.dropFirst("Set-Cookie: ".count).prefix { $0 != ";" })
@@ -277,6 +320,15 @@ final class MobileServerTests: XCTestCase {
         XCTAssertTrue(state.running)
         XCTAssertNil(state.pairingExpiresAt)
         XCTAssertEqual(state.devices.count, 1)
+        let paired = try XCTUnwrap(state.devices.first)
+        XCTAssertEqual(paired.duration, .sevenDays)
+        XCTAssertTrue(field.hasSuffix("Max-Age=604800"))
+        let renew = raw("/renew", cookie: cookie).replacingOccurrences(
+            of: "Cookie:", with: "X-Mobile-Device: \(paired.id)\r\nCookie:")
+        let renewed = try await send(renew, 200)
+        XCTAssertTrue(renewed.contains(field))
+        let refreshed = try await attached.status()
+        XCTAssertGreaterThan(try XCTUnwrap(refreshed.devices.first?.expiresAt), paired.expiresAt)
         let snapshot = try await send(raw(body: #"{"id":"read","action":"snapshot"}"#, cookie: cookie), 200)
         let json = try XCTUnwrap(snapshot.components(separatedBy: "\r\n\r\n").last)
         let body = try JSONDecoder().decode(MobileResponse.self, from: Data(json.utf8))

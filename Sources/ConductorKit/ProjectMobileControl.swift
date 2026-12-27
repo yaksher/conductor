@@ -78,12 +78,12 @@ final class ProjectMobileControl {
     }
 
     @discardableResult
-    func beginPairing() -> Task<Void, Never>? {
+    func beginPairing(duration: MobileSessionDuration = .twelveHours) -> Task<Void, Never>? {
         guard running, !busy, !detached else { return nil }
         requestingCode = true
         return perform { [self] in
             defer { requestingCode = false }
-            let code = try await client.issuePairing()
+            let code = try await client.issuePairing(duration: duration)
             if requestingCode { pairing = code }
         }
     }
