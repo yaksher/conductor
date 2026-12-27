@@ -1,0 +1,17 @@
+{
+  "createdAt" : "2026-12-27T01:13:50.747Z",
+  "dependencies" : [
+    "combined-ui",
+    "slot-explanations",
+    "mp-check"
+  ],
+  "details" : "Verify remote client model and capacity enforcement, review flow and side chats.",
+  "id" : "combined-mp",
+  "labels" : [
+
+  ],
+  "parentID" : "combined-build",
+  "status" : "todo",
+  "title" : "Integrate multiplayer with local models and capacity settings",
+  "updatedAt" : "2026-12-27T01:13:50.748Z"
+}

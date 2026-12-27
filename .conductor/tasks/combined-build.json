@@ -1,0 +1,14 @@
+{
+  "createdAt" : "2026-12-27T01:13:50.747Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Combine reviewed feature changes, preserve main and current app while verifying cross-feature behavior.",
+  "id" : "combined-build",
+  "labels" : [
+    "P1"
+  ],
+  "status" : "inProgress",
+  "title" : "Integrate requested features in one candidate checkout",
+  "updatedAt" : "2026-12-27T01:13:50.748Z"
+}

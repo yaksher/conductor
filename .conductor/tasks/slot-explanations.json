@@ -2,9 +2,10 @@
   "createdAt" : "2026-12-27T01:08:36.464Z",
   "dependencies" : [
     "slot-check",
-    "command-check"
+    "command-check",
+    "combined-ui"
   ],
-  "details" : "After approved integration, verify each active side chat consumes one slot, idle chats none. Test busy/retry, cancellation and release including approval explanations.",
+  "details" : "Combine slot and side chat changes in candidate worktree, wire accounting, test cancellation, busy/retry and active-only usage.",
   "id" : "slot-explanations",
   "labels" : [
     "P1"
@@ -12,5 +13,5 @@
   "parentID" : "slot-pools",
   "status" : "todo",
   "title" : "Connect all active side chat responses to one-off slot accounting",
-  "updatedAt" : "2026-12-27T01:09:23.362Z"
+  "updatedAt" : "2026-12-27T01:13:50.747Z"
 }

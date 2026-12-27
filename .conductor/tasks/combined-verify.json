@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T01:13:50.747Z",
+  "dependencies" : [
+    "combined-mp"
+  ],
+  "details" : "Debug and release checks, explain baseline failures, validate bundle.",
+  "id" : "combined-verify",
+  "labels" : [
+
+  ],
+  "parentID" : "combined-build",
+  "status" : "todo",
+  "title" : "Run combined tests and build one usable candidate",
+  "updatedAt" : "2026-12-27T01:13:50.748Z"
+}
