@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T01:07:48.811Z",
+  "dependencies" : [
+    "slot-implementation"
+  ],
+  "details" : "Run debug/release tests, verify capacity and settings regressions and build isolated candidate.",
+  "id" : "slot-check",
+  "labels" : [
+    "P2"
+  ],
+  "parentID" : "slot-pools",
+  "status" : "todo",
+  "title" : "Verify pool behavior and release build",
+  "updatedAt" : "2026-12-27T01:07:48.812Z"
+}

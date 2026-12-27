@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T01:07:48.811Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Persist independent limits for worker/coordinator and subagent pools. Keep existing worker limit and default helpers to four. Expose global/project controls, usage and prompt. Verify saturation in either direction, queue fairness and migrations.",
+  "id" : "slot-implementation",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "slot-pools",
+  "status" : "todo",
+  "title" : "Split dispatcher limits, settings and counts",
+  "updatedAt" : "2026-12-27T01:07:48.812Z"
+}

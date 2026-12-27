@@ -1,0 +1,14 @@
+{
+  "createdAt" : "2026-12-27T01:07:48.811Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Independent local limits and usage, with dedicated conductor slot preserved.",
+  "id" : "slot-pools",
+  "labels" : [
+    "P1"
+  ],
+  "status" : "inProgress",
+  "title" : "Separate one-off subagent slots from worker and coordinator slots",
+  "updatedAt" : "2026-12-27T01:07:48.812Z"
+}
