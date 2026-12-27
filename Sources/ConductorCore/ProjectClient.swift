@@ -58,7 +58,8 @@ public final class ProjectClient: Sendable {
 
     private func dispatch(_ request: ProjectRPC) async throws -> ProjectReply {
         switch request {
-        case .snapshot, .history, .search, .replySource, .posts, .inspect, .markRead, .refreshUsage, .refreshDailyUsage:
+        case .snapshot, .history, .historyAfter, .search, .replySource, .posts, .inspect,
+             .markRead, .refreshUsage, .refreshDailyUsage:
             return try await invoke(request)
         default:
             pending.withLock { $0 += 1 }
@@ -91,15 +92,24 @@ public final class ProjectClient: Sendable {
         try await perform(.startFreshSession(agentID: id, replacing: thread))
     }
 
+    /// The nearest rows strictly before the sequence, oldest first.
     public func history(_ agentID: String, before: Int64 = .max, limit: Int = 60,
                         forUserOnly: Bool = false) async throws -> [TranscriptItem] {
-        let request = ProjectRPC.history(agentID: agentID, before: before, limit: limit, forUserOnly: forUserOnly)
-        guard case .items(let items) = try await dispatch(request) else { throw Self.invalidReply }
-        return items
+        try await transcript(.history(agentID: agentID, before: before, limit: limit, forUserOnly: forUserOnly))
+    }
+
+    /// The nearest rows strictly after the sequence, oldest first. Pass the
+    /// last returned sequence unchanged to continue towards the live edge.
+    public func history(_ agentID: String, after: Int64, limit: Int = 60,
+                        forUserOnly: Bool = false) async throws -> [TranscriptItem] {
+        try await transcript(.historyAfter(agentID: agentID, after: after, limit: limit, forUserOnly: forUserOnly))
     }
 
     public func search(_ text: String, agentID: String? = nil, forUserOnly: Bool = false) async throws -> [TranscriptItem] {
-        let request = ProjectRPC.search(text: text, agentID: agentID, forUserOnly: forUserOnly)
+        try await transcript(.search(text: text, agentID: agentID, forUserOnly: forUserOnly))
+    }
+
+    private func transcript(_ request: ProjectRPC) async throws -> [TranscriptItem] {
         guard case .items(let items) = try await dispatch(request) else { throw Self.invalidReply }
         return items
     }

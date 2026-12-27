@@ -187,13 +187,33 @@ final class ProjectJournal {
             """, [.text(Agent.mainID), .int(sequence)])
     }
 
+    // A negative SQLite LIMIT means unlimited.
+    static func checkPageSize(_ limit: Int) throws {
+        guard (1...500).contains(limit) else { throw ConductorError("Choose a page size between 1 and 500.") }
+    }
+
     func history(_ agentID: String, before: Int64 = .max, limit: Int = 60,
                  forUserOnly: Bool = false) throws -> [TranscriptItem] {
+        try historyPage(agentID, cursor: before, forward: false, limit: limit, forUserOnly: forUserOnly).reversed()
+    }
+
+    func history(_ agentID: String, after: Int64, limit: Int = 60,
+                 forUserOnly: Bool = false) throws -> [TranscriptItem] {
+        try historyPage(agentID, cursor: after, forward: true, limit: limit, forUserOnly: forUserOnly)
+    }
+
+    // Seek from the exclusive cursor in agent_seq or user_entries. Other
+    // threads and hidden rows can leave arbitrarily large gaps in seq.
+    private func historyPage(_ agentID: String, cursor: Int64, forward: Bool, limit: Int,
+                             forUserOnly: Bool) throws -> [TranscriptItem] {
+        try Self.checkPageSize(limit)
         let filter = forUserOnly && agentID == Agent.mainID ? "AND " + Self.forUser : ""
-        let result = try entries("""
-            SELECT payload, seq FROM entries WHERE agent = ? AND seq < ? \(filter) ORDER BY seq DESC LIMIT ?
-            """, [.text(agentID), .int(before), .int(Int64(limit))])
-        return result.reversed()
+        let comparison = forward ? ">" : "<"
+        let order = forward ? "ASC" : "DESC"
+        return try entries("""
+            SELECT payload, seq FROM entries WHERE agent = ? AND seq \(comparison) ? \(filter)
+            ORDER BY seq \(order) LIMIT ?
+            """, [.text(agentID), .int(cursor), .int(Int64(limit))])
     }
 
     /// The sequence is global across conversations, so one cursor suffices.
