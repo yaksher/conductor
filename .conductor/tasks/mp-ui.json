@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T01:01:02.831Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Host/join/leave, connection and agent status, assignment targeting and Git controls, clear trust and sync semantics.",
+  "id" : "mp-ui",
+  "labels" : [
+    "P2"
+  ],
+  "parentID" : "multiplayer",
+  "status" : "todo",
+  "title" : "Expose multiplayer in native app and document operation",
+  "updatedAt" : "2026-12-27T01:01:02.832Z"
+}

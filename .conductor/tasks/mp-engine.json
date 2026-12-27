@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T01:01:02.831Z",
+  "dependencies" : [
+
+  ],
+  "details" : "One conductor, client-local workers/coordinators, authenticated machine identities, synchronized board, cross-machine DMs, results, lifecycle, Git and connection integration. Test simulated end-to-end.",
+  "id" : "mp-engine",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "multiplayer",
+  "status" : "todo",
+  "title" : "Implement host and client orchestration, board and remote routing",
+  "updatedAt" : "2026-12-27T01:01:02.832Z"
+}

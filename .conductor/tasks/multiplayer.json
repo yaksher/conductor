@@ -1,0 +1,14 @@
+{
+  "createdAt" : "2026-12-27T01:01:02.831Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Host controls assignments and shared state. Client accounts and approvals stay local. Direct secure Git and agent messaging.",
+  "id" : "multiplayer",
+  "labels" : [
+    "P1"
+  ],
+  "status" : "inProgress",
+  "title" : "Run one host conductor with remote Codex teams",
+  "updatedAt" : "2026-12-27T01:01:02.832Z"
+}

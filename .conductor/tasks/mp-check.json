@@ -1,0 +1,18 @@
+{
+  "createdAt" : "2026-12-27T01:01:02.831Z",
+  "dependencies" : [
+    "mp-engine",
+    "mp-link",
+    "mp-git",
+    "mp-ui"
+  ],
+  "details" : "Exercise two or more local peers, offline regression, both test configurations and candidate build. Document limits.",
+  "id" : "mp-check",
+  "labels" : [
+    "P2"
+  ],
+  "parentID" : "multiplayer",
+  "status" : "todo",
+  "title" : "Verify multiplayer integration and candidate",
+  "updatedAt" : "2026-12-27T01:01:02.832Z"
+}

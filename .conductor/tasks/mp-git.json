@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T01:01:02.831Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Bounded direct incremental Git exchange without external host, validate objects/refs, protect dirty state, isolated refs, test two repos and conflicts.",
+  "id" : "mp-git",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "multiplayer",
+  "status" : "todo",
+  "title" : "Transfer Git commits over the session",
+  "updatedAt" : "2026-12-27T01:01:02.832Z"
+}

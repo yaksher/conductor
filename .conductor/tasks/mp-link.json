@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T01:01:02.831Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Opt-in host/join, peer authentication, bounded frames, cancellation, no plaintext network fallback. Test loopback and authentication failure.",
+  "id" : "mp-link",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "multiplayer",
+  "status" : "todo",
+  "title" : "Build authenticated TLS and SSH session transport",
+  "updatedAt" : "2026-12-27T01:01:02.832Z"
+}
