@@ -8,7 +8,7 @@
   "labels" : [
     "P1"
   ],
-  "status" : "inProgress",
+  "status" : "done",
   "title" : "Automatically retire completed workers and remove merged worktrees",
-  "updatedAt" : "2026-12-27T01:45:44.332Z"
+  "updatedAt" : "2026-12-27T01:47:49.578Z"
 }
