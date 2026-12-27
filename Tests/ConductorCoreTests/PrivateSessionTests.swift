@@ -3,6 +3,61 @@ import XCTest
 @testable import ConductorCore
 
 final class PrivateSessionTests: XCTestCase {
+    func testOnlyDurableAgentIDsSurviveJournalCheckpoints() throws {
+        let fixture = try ProjectFixture()
+        let journal = try ProjectJournal(storage: fixture.location.storage)
+        var state = ProjectState()
+        for role in AgentRole.allCases {
+            let id = role == .conductor ? Agent.mainID : role.rawValue
+            var agent = Agent(id: id, name: id, path: "/main/" + id, role: role)
+            agent.threadID = "session-" + id
+            agent.toolsetVersion = Agent.currentToolset
+            state.agents[id] = agent
+        }
+        try journal.save(state)
+        let recovered = try journal.load()
+        for agent in state.agents.values {
+            let saved = try XCTUnwrap(recovered.agents[agent.id])
+            XCTAssertNotNil(agent.threadID)
+            switch agent.role {
+            case .conductor, .subagent:
+                XCTAssertNil(saved.threadID)
+                XCTAssertNil(saved.toolsetVersion)
+            case .coordinator, .worker:
+                XCTAssertEqual(saved.threadID, agent.threadID)
+                XCTAssertEqual(saved.toolsetVersion, agent.toolsetVersion)
+            }
+        }
+        withExtendedLifetime(fixture) {}
+    }
+
+    func testRestoreUsesOnlyUserAudienceAndNeverDuplicatesUndeliveredReports() async throws {
+        let fixture = try ProjectFixture()
+        defer { withExtendedLifetime(fixture) {} }
+        let engine = try ProjectEngine(location: fixture.location, provider: { TestProvider() })
+        var main = Agent.main
+        var hidden = TranscriptItem(agentID: main.id, kind: .assistant, text: "internal-coordination")
+        hidden.audience = .coordination
+        await engine.record(hidden)
+        for (author, text) in [("worker", "prior-report"), ("main", "own-report"), ("worker", "new-report")] {
+            var report = TranscriptItem(agentID: main.id, kind: .report, text: text)
+            report.linkedAgent = author
+            report.audience = .user
+            await engine.record(report)
+        }
+        let rows = try await engine.history(main.id)
+        main.deliveredReport = try XCTUnwrap(rows.first { $0.text == "prior-report" }).sequence
+        let restored = try await engine.restoredContext(for: main)
+        XCTAssertTrue(restored.contains("prior-report"))
+        XCTAssertTrue(restored.contains("own-report"))
+        XCTAssertFalse(restored.contains("new-report"))
+        XCTAssertFalse(restored.contains("internal-coordination"))
+        main.contextStartSequence = rows.last?.sequence
+        let reset = try await engine.restoredContext(for: main)
+        XCTAssertTrue(reset.isEmpty)
+        await engine.shutdown()
+    }
+
     func testProviderRequiresEphemeralConfirmationAndKeepsWorkerDurable() async throws {
         // This app-server double uses the real transport without an account.
         let script = #"""

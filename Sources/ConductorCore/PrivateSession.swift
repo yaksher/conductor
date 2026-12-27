@@ -42,14 +42,23 @@ extension ProjectEngine {
     func restoredContext(for agent: Agent) throws -> String {
         guard agent.role == .conductor, completedTurns[agent.id] == nil else { return "" }
         let confirmed = Set(agent.confirmedUserInputs ?? [])
-        let rows = try journal.history(agent.id, limit: 64)
+        let rows = try journal.history(agent.id, limit: 64, forUserOnly: true)
         var excerpts = [String]()
         var remaining = 16_384
         for row in rows.reversed() {
             guard row.sequence > (agent.contextStartSequence ?? 0), excerpts.count < 12 else { break }
-            guard !row.streaming, !row.failed, !row.text.isEmpty,
-                  row.kind == .assistant || (row.kind == .user && confirmed.contains(row.id)) else { continue }
-            let excerpt = JSONValue.object(["role": .string(row.kind.rawValue), "text": .string(row.text.limited(4_096))]).compact
+            guard !row.streaming, !row.failed, !row.text.isEmpty else { continue }
+            let role: String
+            switch row.kind {
+            case .user where confirmed.contains(row.id): role = "user"
+            case .assistant: role = "assistant"
+            case .report where row.linkedAgent == agent.id: role = "assistant"
+            // Pending reports have their own delivery path and cursor.
+            case .report where row.sequence <= (agent.deliveredReport ?? 0):
+                role = "peer report from " + (row.linkedAgent ?? "agent")
+            default: continue
+            }
+            let excerpt = JSONValue.object(["role": .string(role), "text": .string(row.text.limited(4_096))]).compact
             remaining -= excerpt.utf8.count + 1
             guard remaining >= 0 else { break }
             excerpts.append(excerpt)
