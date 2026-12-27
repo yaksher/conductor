@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-70091bb0-6ff",
   "createdAt" : "2026-12-27T01:01:02.831Z",
   "dependencies" : [
     "mp-engine",
@@ -14,5 +15,5 @@
   "parentID" : "multiplayer",
   "status" : "todo",
   "title" : "Verify multiplayer integration and candidate",
-  "updatedAt" : "2026-12-27T01:05:07.159Z"
+  "updatedAt" : "2026-12-27T01:08:02.775Z"
 }
