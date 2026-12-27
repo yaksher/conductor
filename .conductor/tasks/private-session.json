@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T01:32:01.921Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Preserve local transcript, continuity, approvals, normal worker behavior and history.",
+  "id" : "private-session",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "audiences",
+  "status" : "todo",
+  "title" : "Keep main conductor out of visible Codex chats",
+  "updatedAt" : "2026-12-27T01:32:01.923Z"
+}

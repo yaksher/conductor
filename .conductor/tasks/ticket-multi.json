@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T01:32:01.921Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Independent status toggles, all/none, hierarchy and search; sidebar count of running workers excluding helpers and coordinator.",
+  "id" : "ticket-multi",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "artifacts",
+  "status" : "todo",
+  "title" : "Enable multi-status filters and show running worker count",
+  "updatedAt" : "2026-12-27T01:32:01.923Z"
+}

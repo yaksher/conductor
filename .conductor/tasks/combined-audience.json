@@ -1,0 +1,19 @@
+{
+  "createdAt" : "2026-12-27T01:32:01.921Z",
+  "dependencies" : [
+    "mobile-check",
+    "audience-core",
+    "audience-ui",
+    "private-session",
+    "ticket-multi"
+  ],
+  "details" : "Reconcile mobile, multiplayer, prompt delivery, tools and private artifacts. Run cross-feature tests.",
+  "id" : "combined-audience",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "audiences",
+  "status" : "todo",
+  "title" : "Integrate message audiences, session visibility, ticket filters and counts",
+  "updatedAt" : "2026-12-27T01:32:01.923Z"
+}

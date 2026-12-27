@@ -1,0 +1,14 @@
+{
+  "createdAt" : "2026-12-27T01:32:01.921Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Default For You, optional Full Stream. Avoid visible external Codex chat.",
+  "id" : "audiences",
+  "labels" : [
+    "P1"
+  ],
+  "status" : "inProgress",
+  "title" : "Separate user-facing and internal conductor messages",
+  "updatedAt" : "2026-12-27T01:32:01.923Z"
+}
