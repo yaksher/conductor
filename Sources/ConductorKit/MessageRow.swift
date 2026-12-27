@@ -2,6 +2,31 @@ import AppKit
 import ConductorCore
 import SwiftUI
 
+struct ReplyPreview: View {
+    let project: ProjectWindow
+    let reply: ReplyReference
+    var composing = false
+
+    var body: some View {
+        Button { project.showOriginal(reply) } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 5) {
+                    Symbol("arrowshape.turn.up.left", size: 11)
+                    Text(verbatim: (composing ? "Replying to " : "") + (reply.kind == .user ? "You" : reply.authorName))
+                        .fontWeight(.semibold).lineLimit(1)
+                }.foregroundStyle(Color.brand)
+                Text(verbatim: reply.excerpt.split(whereSeparator: \.isWhitespace).joined(separator: " "))
+                    .lineLimit(2).foregroundStyle(Color.mutedInk)
+            }
+            .font(.callout).multilineTextAlignment(.leading)
+            .padding(.leading, 9).padding(.vertical, 2)
+            .overlay(alignment: .leading) { Capsule().fill(Color.brand).frame(width: 2) }
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain).help("Jump to original message")
+            .accessibilityHint("Jump to original message")
+    }
+}
+
 struct MessageRow: View {
     var project: ProjectWindow
     var row: TranscriptItem
@@ -24,11 +49,18 @@ struct MessageRow: View {
         }
         .onHover { hover = $0 }
         .contextMenu {
+            if canReply { Button("Reply in This Chat") { project.reply(to: row) } }
             Button("Copy Text") { project.copy(row.text) }
             if let detail = row.detail { Button("Copy Details") { project.copy(detail) } }
             if let linked = row.linkedAgent { Button("Go to Thread") { project.show(linked) } }
             if let path = row.author?.path { Button("Copy Sender Path") { project.copy(path) } }
         }
+    }
+
+    private var canReply: Bool { !project.agent.retired && row.canReply }
+
+    private var replyButton: some View {
+        IconButton("arrowshape.turn.up.left", "Reply in this chat", size: 12) { project.reply(to: row) }
     }
 
     private var source: Agent? {
@@ -73,6 +105,7 @@ struct MessageRow: View {
             Spacer(minLength: 38)
             VStack(alignment: .trailing, spacing: 6) {
                 VStack(alignment: .leading, spacing: 6) {
+                    if let reply = row.reply { ReplyPreview(project: project, reply: reply) }
                     ForEach(row.files, id: \.self) { file in
                         Label(file.lastPathComponent, systemImage: "paperclip").font(.callout)
                             .foregroundStyle(Color.mutedInk).lineLimit(1).truncationMode(.middle)
@@ -94,7 +127,7 @@ struct MessageRow: View {
             TranscriptMarkdown(text: row.text, streaming: row.streaming) { path in
                 project.follow(path, in: project.directory)
             }
-            if row.kind == .assistant && !row.streaming {
+            if !row.streaming && (row.kind == .assistant || canReply) {
                 copyStrip.opacity(hover ? 1 : 0.72)
             }
         }
@@ -103,6 +136,7 @@ struct MessageRow: View {
     private var copyStrip: some View {
         HStack(spacing: 6) {
             if row.kind == .user { Text(row.timestamp, style: .time) }
+            if canReply { replyButton }
             IconButton("doc.on.doc", "Copy", size: 12) { project.copy(row.text) }
             if row.kind != .user { Text(row.timestamp, style: .time) }
         }.font(.system(size: 11)).foregroundStyle(Color.faintInk).frame(height: 18)
@@ -125,9 +159,10 @@ struct MessageRow: View {
                 if let model = row.producingModel { Text(verbatim: model).lineLimit(1).truncationMode(.middle) }
                 Spacer()
                 if row.kind == .direct, let source, !source.retired {
-                    Button("Reply") { project.sheet = .message(to: source.id) }.buttonStyle(.borderless)
+                    Button("Board DM…") { project.sheet = .message(to: source.id) }.buttonStyle(.borderless)
                         .help("Send a public direct message on the board")
                 }
+                if canReply { replyButton }
                 Text(row.timestamp, style: .time)
             }
             .font(.system(size: 12)).foregroundStyle(Color.mutedInk)

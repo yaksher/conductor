@@ -16,8 +16,10 @@ final class Draft {
     }
     private var hasText = false
     var files = [URL]()
+    var reply: ReplyReference?
     var focusRequest = 0
     var canSend: Bool { hasText || !files.isEmpty }
+    func setReply(_ reference: ReplyReference?) { reply = reference; focus() }
     func focus() { focusRequest &+= 1 }
     func insert(_ suggestion: String) { text = suggestion; focus() }
     func attach() {
@@ -41,7 +43,7 @@ final class Conversation {
     var revision = 0
     var historyTarget: String?
     @ObservationIgnored private var index: [String: Int] = [:]
-    private var request = UUID()
+    private(set) var request = UUID()
 
     func reset(to target: String? = nil) {
         request = UUID()
@@ -154,7 +156,7 @@ final class ProjectWindow {
     var children: [Agent] { state.orderedAgents.filter { $0.parentID == agent.id } }
     var myTickets: [Ticket] { tickets.filter { $0.assignee == lastConversation } }
     var connected: Bool { snapshot.connection == .ready }
-    var unsentDraftCount: Int { drafts.values.lazy.filter(\.canSend).count }
+    var unsentDraftCount: Int { drafts.values.lazy.filter { $0.canSend || $0.reply != nil }.count }
 
     func start() {
         guard !initialized else { return }
@@ -203,8 +205,9 @@ final class ProjectWindow {
             draft = input
             if let tree = state.agents[id]?.workspaceID { collapsedTrees.remove(tree) }
             conversation.reset(to: target?.id)
+            let request = conversation.request
             run { [engine, conversation] in
-                guard self.selectedID == id else { return }
+                guard self.selectedID == id, conversation.request == request else { return }
                 try await conversation.load(id, engine: engine, endingAt: target?.sequence)
                 await engine.markRead(id)
             }
@@ -215,6 +218,22 @@ final class ProjectWindow {
     }
 
     func show(_ id: String) { select(.conversation(id)) }
+
+    func reply(to row: TranscriptItem) {
+        guard selectedID == row.agentID, !agent.retired, row.canReply else { return }
+        draft.setReply(ReplyReference(row, in: agent))
+    }
+
+    func showOriginal(_ reply: ReplyReference) {
+        guard let id = selectedID else { return }
+        let request = conversation.request
+        run {
+            let source = try await self.engine.replySource(reply.itemID, in: id)
+            guard self.selectedID == id, self.conversation.request == request else { return }
+            self.select(.conversation(id), target: source)
+        }
+    }
+
     func earlier() {
         run { try await self.conversation.load(self.lastConversation, engine: self.engine, more: true) }
     }
@@ -245,16 +264,17 @@ final class ProjectWindow {
         let id = lastConversation
         let input = draft
         guard input.canSend else { return }
-        let text = input.text, files = input.files
+        let text = input.text, files = input.files, reply = input.reply
         if conversation.historyTarget != nil { show(id) }
         input.text = ""
         input.files = []
-        input.focus()
+        input.setReply(nil)
         run {
-            do { try await self.engine.submit(text, to: id, files: files, steer: steer) }
+            do { try await self.engine.submit(text, to: id, files: files, steer: steer, replyingTo: reply?.itemID) }
             catch {
                 input.text = text + input.text
                 input.files.append(contentsOf: files)
+                if input.reply == nil { input.reply = reply }
                 throw error
             }
         }

@@ -22,6 +22,14 @@ struct Composer: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             if !project.connected { ConnectionBanner(project: project) }
+            if let reply = draft.reply {
+                HStack(alignment: .top) {
+                    ReplyPreview(project: project, reply: reply, composing: true)
+                    Spacer(minLength: 4)
+                    IconButton("xmark", "Cancel reply", size: 12) { draft.setReply(nil) }
+                }
+                .padding(8).background(Color.tintPanel, in: RoundedRectangle(cornerRadius: 9))
+            }
             if !draft.files.isEmpty { attachments }
             ComposerEditor(draft: draft, placeholder: placeholder, height: $height) { steer in
                 if canSend { project.submit(steer: steer) }

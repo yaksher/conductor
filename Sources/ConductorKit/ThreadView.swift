@@ -165,6 +165,11 @@ private struct TranscriptView: View {
                     }
                     ForEach(conversation.rows) { row in
                         MessageRow(project: project, row: row)
+                            .background {
+                                if row.id == conversation.historyTarget {
+                                    RoundedRectangle(cornerRadius: 12).fill(Color.brandSurface).padding(-5)
+                                }
+                            }
                             .id(row.id)
                     }
                     if let run = agent.run, project.pending.isEmpty, conversation.historyTarget == nil {

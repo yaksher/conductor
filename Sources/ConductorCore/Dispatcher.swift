@@ -225,6 +225,7 @@ extension ProjectEngine {
         retry.parentAssignmentID = run.message.parentAssignmentID
         retry.author = run.message.author
         retry.tags = run.message.tags
+        retry.reply = run.message.reply
         return retry
     }
 

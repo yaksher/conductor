@@ -193,6 +193,7 @@ public struct DispatchMessage: Identifiable, Hashable, Codable, Sendable {
     public let origin: Origin
     public var text: String
     public var files: [URL]
+    public internal(set) var reply: ReplyReference?
     public var from: String?
     public internal(set) var author: MessageAuthor?
     public internal(set) var tags: [String]?
@@ -356,6 +357,7 @@ public struct TranscriptItem: Identifiable, Codable, Hashable, Sendable {
     public internal(set) var tags: [String]?
     public var producingModel: String?
     public var files: [URL] = []
+    public internal(set) var reply: ReplyReference?
 
     public init(id: String = UUID().uuidString.lowercased(), agentID: String, turnID: String? = nil, kind: Kind,
                 text: String, detail: String? = nil, timestamp: Date = Date(), streaming: Bool = false) {

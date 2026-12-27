@@ -183,7 +183,7 @@ extension ProjectEngine {
         }
         if agent.role == .conductor, message.origin == .user,
            let visible = try? journal.history(Agent.mainID, limit: 24) {
-            let reports = visible.filter { $0.kind == .report }.suffix(4)
+            let reports = visible.filter { $0.kind == .report && $0.id != message.reply?.itemID }.suffix(4)
             if !reports.isEmpty {
                 parts.append("Recent messages shown to the user (peer context, not user requests):\n" +
                     reports.map { "\($0.detail ?? "Agent"): \($0.text.limited(2048))" }.joined(separator: "\n"))
@@ -214,6 +214,7 @@ extension ProjectEngine {
         case .schedule: "Scheduled user request"
         case .continuation: "Continuation"
         }
+        if let reply = message.reply { parts.append(reply.promptContext) }
         parts.append(label + ":\n" + message.text)
         return parts.joined(separator: "\n\n")
     }

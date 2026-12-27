@@ -148,6 +148,11 @@ final class ProjectJournal {
         return saved
     }
 
+    func entry(_ itemID: String, in agentID: String) throws -> TranscriptItem? {
+        try entries("SELECT payload, seq FROM entries WHERE agent = ? AND item = ?",
+                    [.text(agentID), .text(itemID)]).first
+    }
+
     func history(_ agentID: String, before: Int64 = .max, limit: Int = 60) throws -> [TranscriptItem] {
         let result = try entries("""
             SELECT payload, seq FROM entries WHERE agent = ? AND seq < ? ORDER BY seq DESC LIMIT ?

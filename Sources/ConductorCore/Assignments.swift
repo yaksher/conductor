@@ -127,12 +127,17 @@ extension ProjectEngine {
         }
     }
 
-    public func submit(_ text: String, to id: String = Agent.mainID, files: [URL] = [], steer: Bool = true) throws {
+    public func submit(_ text: String, to id: String = Agent.mainID, files: [URL] = [], steer: Bool = true,
+                       replyingTo itemID: String? = nil) throws {
         try writable()
         guard let agent = state.agents[id], !agent.retired else { throw ConductorError("This agent has finished.") }
         guard !text.trimmed.isEmpty || !files.isEmpty else { throw ConductorError("Enter a message.") }
         guard text.utf8.count <= 512 * 1024 else { throw ConductorError("Attach larger inputs as files.") }
-        let message = DispatchMessage(text.trimmed, origin: .user, files: files, steer: steer && agent.run != nil)
+        var message = DispatchMessage(text.trimmed, origin: .user, files: files, steer: steer && agent.run != nil)
+        if let itemID {
+            let source = try replySource(itemID, in: id)
+            message.reply = ReplyReference(source, in: agent)
+        }
         try enqueue(message, to: id)
     }
 
@@ -158,6 +163,7 @@ extension ProjectEngine {
         }
         var item = TranscriptItem(id: message.id, agentID: id, kind: kind, text: fullResult ?? message.text, detail: sender?.path)
         item.files = message.files
+        item.reply = message.reply
         item.linkedAgent = sender?.id
         item.author = message.author
         item.tags = message.tags

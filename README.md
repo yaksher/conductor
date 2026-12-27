@@ -31,6 +31,8 @@ A native Mac workspace for running a team of local Codex threads. Talk to the co
 
 Choose **Spawn Subagent…** in the thread menu to run a focused check. Open its name in the chat or inspector to see its own transcript. The conductor can dispatch these checks itself. Subagents cannot delegate further.
 
+Choose **Reply in This Chat** from a completed message’s context menu or click the reply arrow. The composer shows the author and an excerpt. Click the excerpt to jump to the original or click × to remove the quote. Replies stay in the current chat, even when you quote another agent’s report. Attach any files you want to send again.
+
 Every message between agents carries the sender’s identity, role and path. Addressed messages are **public on the project board**. They steer the active turn or queue a turn for an idle recipient. A coordinator or direct conductor helper can use `project_message_user` for an immediate main-chat update without posting to the board or waking the conductor.
 
 Agents have [direct project tools and a shell interface](docs/tools.md). They are instructed to batch work, run independent jobs in the background and use a script when a batch is a poor fit. `project_batch` supports ordered and parallel calls.
