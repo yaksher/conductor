@@ -22,11 +22,13 @@ Each limit accepts 1 through 64 and defaults to four. Global preferences seed on
 
 Each review uses the isolated ephemeral side chat transport with its own tool list. Luna can page through agents and open tickets. Only `send_to_conductor` returns a wake reason and ends the review immediately. Ordinary output is discarded. The dispatcher rechecks eligibility before dispatch and after opening the thread. A wake alone never becomes a queued continuation after interruption.
 
-Worker stop notifications default to Conductor. In Project Settings the user can designate a local coordinator. Conductor can set `project_settings.workerStopRecipient` to a coordinator ID or path, or reset it to `main`. A paused or unavailable coordinator falls back to Conductor. A regular result to the same recipient serves as the notification.
+Worker stop notifications default to Conductor. In Project Settings the user can designate a local coordinator. Conductor can set `project_settings.workerStopRecipient` to a coordinator ID or path, or reset it to `main`. A manually paused or unavailable default coordinator falls back to Conductor. A regular result to the same recipient serves as the notification.
+
+[ReportRouting.swift](../Sources/ConductorCore/ReportRouting.swift) resolves [Conductor’s persistent overrides](tools.md#routing-reports) when a report is created. It checks the worker or coordinator thread first and then the local managed worktree. A usable override replaces both the ordinary result destination and the worker stop destination. The host accepts remote worker IDs tied to its own reservations. Client-supplied workspace IDs never select local rules. Routes stay in the project journal and outside multiplayer settings.
 
 Each side chat reply, including a command explanation, calls `ProjectEngine.reserveSubagentSlot(_:)` with a fresh UUID before opening its connection. A full pool leaves the question available for retry and the approval controls usable. Completion, failure or cancellation calls `releaseSubagentSlot(_:)` with the same UUID. Reservations count toward `ProjectSnapshot.liveSubagents` and `activeCount` and stay out of the journal. Releasing a reservation wakes queued helpers.
 
-A result is routed to the coordinator that assigned the work, which may differ from the original creator of a reusable worker. An agent waiting on children yields its slot.
+Without an override, a result returns to the agent that assigned the work, which may differ from the original creator of a reusable worker. An agent waiting on children yields its slot. When an override sends the result elsewhere, the dispatcher stages a short completion signal for the matching waiting assignment in the same journal write. Only that signal carries the parent assignment ID. This lets the parent continue independently of the designated coordinator’s queue.
 
 An addressed board post and its recipient’s queued message are saved together. A live delivery uses the exact expected turn ID. If the server rejects a stale turn, the queued message becomes an ordinary next-turn request. An internal conductor message uses the same queue without creating a board post.
 

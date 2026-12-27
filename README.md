@@ -92,7 +92,9 @@ In **Tickets** (⌘3), open **All statuses** to check any combination of statuse
 
 The **Worktrees** heading and the inspector’s **Delegated threads** heading show how many workers are running across the project. Starting workers count, as do workers with an active turn and queued follow-ups. Paused, stopping, idle and queued-only workers are excluded. Coordinators can occupy worker slots but are excluded from this count, as are the conductor and subagents. Filtering tickets leaves the inspector’s ticket and artifact lists unchanged.
 
-In **Project Settings → Worker stop messages**, choose Conductor or a coordinator to receive internal notifications when workers finish, pause, stop or fail. Conductor can also change the recipient. Assignment results still go to whoever assigned the work.
+In **Project Settings → Worker stop messages**, choose Conductor or a coordinator to receive internal notifications when workers finish, pause, stop or fail. Assignment results normally return to whoever assigned the work.
+
+You can ask Conductor to [send a thread’s or worktree’s reports to a coordinator](docs/tools.md#routing-reports). A thread rule takes priority over a worktree rule. The selected coordinator receives the assignment result once, including when the project has a different default for worker stop messages. A parent waiting on that work gets a short status update. Direct messages to you or Conductor keep their original destination.
 
 While there are unfinished tickets, Luna checks the project 30 seconds after Conductor goes idle and every five minutes thereafter. Each check uses your signed-in account and requires the enabled `gpt-6-luna` model. Luna can read ticket and agent details and send one internal message to wake Conductor. Pausing the project stops checks.
 

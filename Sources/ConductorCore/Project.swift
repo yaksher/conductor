@@ -272,7 +272,7 @@ public struct Run: Codable, Hashable, Sendable {
 public struct Agent: Identifiable, Hashable, Codable, Sendable {
     public static let mainID = "main"
     // Codex persists the dynamic tools registered at thread creation.
-    static let currentToolset = 4
+    static let currentToolset = 5
     var multiplayerSession: String?
     var multiplayerJob: MultiplayerJob?
     public var id: String
@@ -360,6 +360,8 @@ public struct ProjectState: Codable, Sendable {
     public internal(set) var settings = ProjectSettings()
     public internal(set) var paused = false
     public internal(set) var schedules: [ProjectSchedule] = []
+    // Project-local and independent of user settings edits and multiplayer offers.
+    var reportRouting: ReportRouting?
     // Deliberately optional for journals written before multiplayer.
     var hostedProject: String?
     var participation: Participation?

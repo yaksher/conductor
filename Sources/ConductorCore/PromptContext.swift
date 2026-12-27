@@ -106,6 +106,12 @@ extension ProjectEngine {
     /// Allowlist public dispatch settings. Avoid serializing arbitrary project
     /// state, the mailbox environment, prompt library or account information.
     func settingsTool(_ args: JSONValue, agent: Agent) throws -> String {
+        if let routing = args.object?["reportRouting"] {
+            guard agent.id == Agent.mainID, agent.role == .conductor, !isClient, args.object?.count == 1 else {
+                throw ConductorError("Only Conductor can use reportRouting. Send it separately from other settings.")
+            }
+            return try reportRoutingTool(routing)
+        }
         guard let fields = args.object, fields.keys.allSatisfy({ $0 == "offset" || ($0 == "workerStopRecipient" && agent.role == .conductor) }),
               fields["offset"] == nil || (args["offset"].int ?? -1) >= 0 else {
             throw ConductorError("Unsupported setting or invalid model offset.")

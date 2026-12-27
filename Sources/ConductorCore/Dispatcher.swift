@@ -346,25 +346,6 @@ extension ProjectEngine {
         }
     }
 
-    // Stage with the terminal state and any parent result, so a crash cannot
-    // save a completed worker without its notification. Preserve parent routing.
-    func stageWorkerStop(_ author: MessageAuthor, ticket: String?, reason: String, alreadySentTo parent: String?) {
-        guard author.role == AgentRole.worker.rawValue, !isClient else { return }
-        var target = Agent.mainID
-        if let id = state.settings.workerStopRecipient, let lead = state.agents[id],
-           lead.role == .coordinator, !lead.retired, !lead.paused, lead.failure == nil, mayRun(lead) {
-            target = id
-        }
-        guard target != parent else { return }
-        let label = ticket.map { "Ticket \($0)\n" } ?? ""
-        var notice = DispatchMessage(label + "Worker \(author.path) stopped. " + reason.limited(1024),
-                                     origin: .result, from: author.id, steer: true)
-        notice.author = author
-        state.agents[target]?.queue.append(notice)
-        state.agents[target]?.lastActivity = Date()
-        if target != Agent.mainID { state.agents[target]?.hasUnread = true }
-    }
-
     func finish(_ id: String, _ outcome: TurnOutcome, retry: Bool = true) {
         // A helper may have just returned from posting through its shell.
         // Accept the signed submission before retiring the sender.
@@ -389,7 +370,7 @@ extension ProjectEngine {
         agent.run = nil
         let assignment = agent.assignment
         let ticketID = assignment?.ticketID ?? run.message.ticketID
-        let recipient = assignment?.sender ?? (agent.role == .subagent ? agent.parentID : nil)
+        let parent = assignment?.sender ?? (agent.role == .subagent ? agent.parentID : nil)
         var result: String?
         switch outcome {
         case .success:
@@ -400,7 +381,7 @@ extension ProjectEngine {
                 do { try saveTasks([ticket]) }
                 catch { issue("Could not move \(ticket.title) to review. \(error.localizedDescription)") }
             }
-            if recipient != nil {
+            if parent != nil {
                 result = answer ?? "Finished without a text summary."
             }
             agent.assignment = nil
@@ -437,7 +418,7 @@ extension ProjectEngine {
             }
             record(TranscriptItem(agentID: id, kind: .problem, text: message))
             if agent.role == .subagent { releaseEphemeral(&agent) }
-            if recipient != nil { result = "Needs attention. \(message)" }
+            if parent != nil { result = "Needs attention. \(message)" }
         }
         state.agents[id] = agent
         if let job = agent.multiplayerJob {
@@ -450,6 +431,8 @@ extension ProjectEngine {
             } else if checkpoint() { pump() }
             return
         }
+        let lead = reportLead(for: id)
+        let recipient = lead ?? parent
         let delivering = result != nil && recipient != id && recipient.flatMap { state.agents[$0] }?.retired == false
         if agent.role == .worker {
             let reason: String = switch outcome {
@@ -459,19 +442,24 @@ extension ProjectEngine {
                 "Interrupted. Respect pauses and do not restart automatically."
             }
             stageWorkerStop(MessageAuthor(agent), ticket: ticketID, reason: reason,
-                            alreadySentTo: delivering ? recipient : nil)
+                            lead: lead, alreadySentTo: delivering ? recipient : nil)
         }
-        if delivering, let result, let parentID = recipient {
+        if delivering, let result, let recipient, let parent {
             let label = ticketID.map { "Ticket \($0)\n" } ?? ""
             do {
-                let duplicate = parentID == Agent.mainID && reported == result.trimmed
+                let duplicate = recipient == Agent.mainID && reported == result.trimmed
                 // Preserve the completion signal without sending the entire
                 // user report again in the result and the report context.
                 let summary = duplicate ? "Finished with the same result I sent to the user." : result.limited(24_576)
                 var message = DispatchMessage(label + summary, origin: .result, from: id, steer: true)
                 message.parentAssignmentID = assignment?.parentAssignmentID
-                try enqueue(message, to: parentID, fullResult: agent.role == .subagent ? result : nil,
-                            showInChat: !duplicate)
+                let status = switch outcome {
+                case .success: "Completed."
+                case .failure: "Needs attention."
+                case .interrupted: "Stopped. Do not restart automatically."
+                }
+                try deliverResult(message, to: recipient, parent: parent, status: label + status,
+                                  fullResult: agent.role == .subagent ? result : nil, showInChat: !duplicate)
                 // The child completion and its parent's queue are saved together.
                 return
             }
