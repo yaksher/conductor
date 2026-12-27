@@ -4,7 +4,7 @@
   "dependencies" : [
 
   ],
-  "details" : "Host/join/leave, connection and agent status, assignment targeting and Git controls, clear trust and sync semantics.",
+  "details" : "Host/join/leave, status, targeting, Git controls, trust and sync docs. Visible Remote badge. First join must offer optional host project settings sync BEFORE accepting work. Provide full old/new diff (including additions/deletions and full prompt text), Keep Local / Apply / Cancel, no silent changes, persist decision per remote project across reconnect/restart. Preserve client credentials, local paths, permissions and approvals; explicitly identify local-only fields. Persist Remote flag across disconnect/relaunch, clear only on explicit detach. No local main. Role clarification pending.",
   "id" : "mp-ui",
   "labels" : [
     "P2"
@@ -12,5 +12,5 @@
   "parentID" : "multiplayer",
   "status" : "todo",
   "title" : "Expose multiplayer in native app and document operation",
-  "updatedAt" : "2026-12-27T01:01:21.121Z"
+  "updatedAt" : "2026-12-27T01:05:07.159Z"
 }

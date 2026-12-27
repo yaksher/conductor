@@ -6,7 +6,7 @@
     "mp-git",
     "mp-ui"
   ],
-  "details" : "Exercise two or more local peers, offline regression, both test configurations and candidate build. Document limits.",
+  "details" : "Verify multi-peer integration, first-join full settings diff, apply/decline/cancel, disconnect/restart Remote state, role constraints, offline regression, debug/release and candidate build.",
   "id" : "mp-check",
   "labels" : [
     "P2"
@@ -14,5 +14,5 @@
   "parentID" : "multiplayer",
   "status" : "todo",
   "title" : "Verify multiplayer integration and candidate",
-  "updatedAt" : "2026-12-27T01:01:02.832Z"
+  "updatedAt" : "2026-12-27T01:05:07.159Z"
 }
