@@ -13,7 +13,7 @@ A native Mac workspace for running a team of local Codex threads. Talk to the co
 1. Open [Conductor.app](dist/Conductor.app) on the Mac that built it. To build from source, run the commands below.
 2. Choose **File → Open Project…** (⌘O) for an existing folder, or **New Project…** (⇧⌘N) to create one. Conductor asks before initializing Git or making a first commit. In a regular folder, use **Choose files to include…** to give workers a starting snapshot. The default first commit is empty. Configure a Git name and email for local commits.
 3. Check the account in the lower left. Sign in with ChatGPT if asked. Codex handles the browser login and credentials. Conductor requires a ChatGPT session and requests the OpenAI provider. It refuses API-key sessions.
-4. Open **Project Settings** (⌘,) to choose a concurrency limit, model defaults, role prompts and worker permissions. The initial limit is four simultaneous delegated turns plus a dedicated conductor slot. **Global Settings** controls appearance and the starting limit for new projects.
+4. Open **Project Settings** (⌘,) to choose concurrency limits, model defaults, role prompts and worker permissions. By default, workers and coordinators share four slots and one-shot subagents have four more. The conductor always has its own slot. **Global Settings** controls appearance and the starting limits for new projects.
 5. Start in **Conductor** (⌘1). Try a request like the one below.
 
 > Plan CSV export for this app. Write parent and child tickets with acceptance criteria. Use one worker for the encoder and another for the UI. Have a read-only subagent review edge cases and report directly here. Show me the diffs and test results before integration.
@@ -28,6 +28,8 @@ A native Mac workspace for running a team of local Codex threads. Talk to the co
 | Coordinator | Supervises a group of tasks across worktrees from a read-only shell. Can send a message directly to you in the main chat. |
 | Worker | A reusable coding thread. Starts on an isolated branch by default. Choose **Share** in the worktree picker to collaborate in an existing checkout. |
 | Subagent | A one-shot helper. A worker’s helper shares the worker’s checkout and permissions. A conductor’s helper reads the main checkout or a selected worktree and replies in the main chat with its name and model. |
+
+**Overview** shows running turns against each limit. The Workers count includes coordinators. Set each limit from 1 to 64. Lowering a limit lets running turns finish, and a full pool leaves the other pool free to start work. Existing projects keep their worker limit and start with four subagent slots.
 
 Choose **Spawn Subagent…** in the thread menu to run a focused check. Open its name in the chat or inspector to see its own transcript. The conductor can dispatch these checks itself. Subagents cannot delegate further.
 

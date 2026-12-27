@@ -43,11 +43,11 @@ struct ProjectBar: View {
                 }
             }
             Spacer(minLength: 3)
-            if project.state.activeCount > 0 {
+            if project.snapshot.activeCount > 0 {
                 Button { project.select(.overview) } label: {
                     HStack(spacing: 6) {
                         Circle().fill(Color.success).frame(width: 6, height: 6)
-                        Text("\(project.state.activeCount) active").monospacedDigit().font(.system(size: 12))
+                        Text("\(project.snapshot.activeCount) active").monospacedDigit().font(.system(size: 12))
                     }.padding(5)
                 }.buttonStyle(HoverStyle()).foregroundStyle(Color.mutedInk)
             }

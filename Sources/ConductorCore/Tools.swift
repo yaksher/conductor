@@ -174,7 +174,9 @@ extension ProjectEngine {
             }
             if agent.role != .subagent {
                 let catalog = models.prefix(25).map { "\($0.id) [\($0.efforts.joined(separator: ", "))]" }
-                parts.append("Worker capacity: \(settings.maxWorkers) concurrent turns. Model ids and efforts: " +
+                parts.append("Concurrent turn limits are \(settings.maxWorkers) for workers and coordinators combined " +
+                             "and \(settings.maxSubagents) for one-shot subagents. " +
+                             "The conductor has its own slot. Model ids and efforts: " +
                              (catalog.isEmpty ? "use defaults" : catalog.joined(separator: ", ")))
             }
         }

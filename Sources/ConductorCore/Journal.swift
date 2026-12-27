@@ -113,7 +113,8 @@ final class ProjectJournal {
     }
 
     func load(initialPrompts: PromptLibrary = .defaults,
-              initialMaxWorkers: Int = ProjectSettings.defaultMaxWorkers) throws -> ProjectState {
+              initialMaxWorkers: Int = ProjectSettings.defaultMaxWorkers,
+              initialMaxSubagents: Int = ProjectSettings.defaultMaxSubagents) throws -> ProjectState {
         var state: ProjectState?
         try statement("SELECT payload FROM project WHERE id = 1") { state = try decode(ProjectState.self, from: $0) }
         if let state { return state }
@@ -122,6 +123,9 @@ final class ProjectJournal {
         initial.settings.prompts = initialPrompts
         if ProjectSettings.workerLimitRange.contains(initialMaxWorkers) {
             initial.settings.maxWorkers = initialMaxWorkers
+        }
+        if ProjectSettings.workerLimitRange.contains(initialMaxSubagents) {
+            initial.settings.maxSubagents = initialMaxSubagents
         }
         return initial
     }

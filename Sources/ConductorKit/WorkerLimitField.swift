@@ -2,12 +2,17 @@ import AppKit
 import ConductorCore
 import SwiftUI
 
-enum WorkerLimitPreference {
-    static let key = "defaultMaxWorkers"
+struct SlotPreference {
+    static let workers = SlotPreference(key: "defaultMaxWorkers", fallback: ProjectSettings.defaultMaxWorkers)
+    static let subagents = SlotPreference(key: "defaultMaxSubagents", fallback: ProjectSettings.defaultMaxSubagents)
 
-    static var value: Int {
-        let stored = UserDefaults.standard.integer(forKey: key)
-        return ProjectSettings.workerLimitRange.contains(stored) ? stored : ProjectSettings.defaultMaxWorkers
+    let key: String
+    let fallback: Int
+
+    var value: Int { checked(UserDefaults.standard.integer(forKey: key)) }
+
+    func checked(_ stored: Int) -> Int {
+        ProjectSettings.workerLimitRange.contains(stored) ? stored : fallback
     }
 }
 
@@ -42,15 +47,43 @@ struct WorkerLimitField: View {
     }
 }
 
-struct GlobalSettingsView: View {
-    @AppStorage(AppAppearance.preferenceKey) private var appearance = AppAppearance.system
-    @AppStorage(WorkerLimitPreference.key) private var savedLimit = ProjectSettings.defaultMaxWorkers
-    @State private var editedText: String?
+struct SlotLimitFields: View {
+    @Binding var workers: String
+    @Binding var subagents: String
+    let workerFallback: Int
+    let subagentFallback: Int
 
     var body: some View {
-        let fallback = ProjectSettings.workerLimitRange.contains(savedLimit) ? savedLimit : ProjectSettings.defaultMaxWorkers
-        let text = Binding(get: { editedText ?? String(fallback) }, set: { editedText = $0 })
-        let value = WorkerLimitField.value(text.wrappedValue)
+        VStack(alignment: .leading, spacing: 8) {
+            row("Workers and coordinators", $workers, workerFallback)
+            row("One-shot subagents", $subagents, subagentFallback)
+        }
+    }
+
+    private func row(_ title: String, _ text: Binding<String>, _ fallback: Int) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            WorkerLimitField(text: text, fallback: fallback, title: title)
+        }
+    }
+}
+
+struct GlobalSettingsView: View {
+    @AppStorage(AppAppearance.preferenceKey) private var appearance = AppAppearance.system
+    @AppStorage(SlotPreference.workers.key) private var savedWorkers = ProjectSettings.defaultMaxWorkers
+    @AppStorage(SlotPreference.subagents.key) private var savedSubagents = ProjectSettings.defaultMaxSubagents
+    @State private var editedWorkers: String?
+    @State private var editedSubagents: String?
+
+    var body: some View {
+        let workers = SlotPreference.workers.checked(savedWorkers)
+        let subagents = SlotPreference.subagents.checked(savedSubagents)
+        let workerText = Binding(get: { editedWorkers ?? String(workers) }, set: { editedWorkers = $0 })
+        let subagentText = Binding(get: { editedSubagents ?? String(subagents) }, set: { editedSubagents = $0 })
+        let workerValue = WorkerLimitField.value(workerText.wrappedValue)
+        let subagentValue = WorkerLimitField.value(subagentText.wrappedValue)
+        let invalid = workerValue == nil || subagentValue == nil
 
         VStack(alignment: .leading, spacing: 14) {
             Picker("Appearance", selection: $appearance) {
@@ -60,26 +93,27 @@ struct GlobalSettingsView: View {
             }
             .pickerStyle(.segmented)
             Line()
-            HStack(spacing: 18) {
-                Labeled("Default concurrent workers") {
-                    Text("Applies when a project is first opened in Conductor. Each project can set its own limit.")
-                        .font(.callout).foregroundStyle(Color.mutedInk)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                WorkerLimitField(text: text, fallback: fallback, title: "Default concurrent workers")
+            Labeled("Concurrent turns for new projects") {
+                SlotLimitFields(workers: workerText, subagents: subagentText,
+                                workerFallback: workers, subagentFallback: subagents)
+                Text("The conductor has its own slot. Existing projects keep their limits.")
+                    .font(.callout).foregroundStyle(Color.mutedInk)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            if value == nil {
+            if invalid {
                 Text(WorkerLimitField.invalidMessage).font(.callout).foregroundStyle(Color.trouble)
             }
             HStack {
                 Spacer()
                 Button("Save") {
-                    guard let value = WorkerLimitField.value(text.wrappedValue) else { return }
-                    savedLimit = value
-                    editedText = nil
+                    guard let workerValue, let subagentValue else { return }
+                    savedWorkers = workerValue
+                    savedSubagents = subagentValue
+                    editedWorkers = nil
+                    editedSubagents = nil
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(value == nil || value == fallback)
+                .disabled(invalid || (workerValue == workers && subagentValue == subagents))
             }
         }
         .padding(24)
@@ -90,6 +124,9 @@ struct GlobalSettingsView: View {
         .onChange(of: appearance) { _, mode in
             NSApplication.shared.appearance = mode.nativeAppearance
         }
-        .onDisappear { editedText = nil }
+        .onDisappear {
+            editedWorkers = nil
+            editedSubagents = nil
+        }
     }
 }

@@ -13,6 +13,10 @@ public struct ProjectSnapshot: Sendable {
     public var account: AccountSummary?
     public var models: [ModelOption]
     public var approvals: [PendingApproval]
+    // Helpers with their own connection have no durable agent or run.
+    var reservedSubagentCount = 0
+    public var liveSubagents: Int { state.liveSubagents + reservedSubagentCount }
+    public var activeCount: Int { state.activeCount + reservedSubagentCount }
     public init(state: ProjectState = .init(), tickets: [Ticket] = [], connection: Connection = .offline,
                 account: AccountSummary? = nil, models: [ModelOption] = [], approvals: [PendingApproval] = []) {
         self.state = state
@@ -63,6 +67,7 @@ public actor ProjectEngine {
     var threadMap: [String: String] = [:]
     var suspendingCoordinatorThreads = Set<String>()
     var blockedWorkspaces = Set<String>()
+    var reservedSubagentSlots = Set<UUID>()
     var turnAnswers: [String: String] = [:]
     var lastReports: [String: String] = [:]
     var starting = Set<String>()
@@ -71,15 +76,17 @@ public actor ProjectEngine {
     var closing = false
 
     public static func open(_ location: ProjectLocation, initialPrompts: PromptLibrary = .defaults,
-                            initialMaxWorkers: Int = ProjectSettings.defaultMaxWorkers) async throws -> ProjectEngine {
+                            initialMaxWorkers: Int = ProjectSettings.defaultMaxWorkers,
+                            initialMaxSubagents: Int = ProjectSettings.defaultMaxSubagents) async throws -> ProjectEngine {
         try await Task.detached(priority: .userInitiated) {
             try ProjectEngine(location: location, initialPrompts: initialPrompts, initialMaxWorkers: initialMaxWorkers,
-                              provider: { CodexProvider() })
+                              initialMaxSubagents: initialMaxSubagents, provider: { CodexProvider() })
         }.value
     }
 
     init(location: ProjectLocation, initialPrompts: PromptLibrary = .defaults,
          initialMaxWorkers: Int = ProjectSettings.defaultMaxWorkers,
+         initialMaxSubagents: Int = ProjectSettings.defaultMaxSubagents,
          provider: @Sendable @escaping () -> any InferenceProvider) throws {
         let trees = GitWorktrees(root: location.root, storage: location.worktrees)
         try trees.validate()
@@ -92,7 +99,8 @@ public actor ProjectEngine {
         tickets = try ticketStore.load()
         ticketByID = Dictionary(uniqueKeysWithValues: tickets.map { ($0.id, $0) })
         mailbox = try ShellMailbox()
-        var recovered = try journal.load(initialPrompts: initialPrompts, initialMaxWorkers: initialMaxWorkers)
+        var recovered = try journal.load(initialPrompts: initialPrompts, initialMaxWorkers: initialMaxWorkers,
+                                         initialMaxSubagents: initialMaxSubagents)
         for var agent in recovered.agents.values {
             if let run = agent.run {
                 // An unacknowledged start may have been accepted. Never silently
@@ -126,8 +134,10 @@ public actor ProjectEngine {
     }
 
     public func snapshot() -> ProjectSnapshot {
-        ProjectSnapshot(state: state, tickets: tickets, connection: connection, account: account,
-                        models: models, approvals: approvals)
+        var snapshot = ProjectSnapshot(state: state, tickets: tickets, connection: connection, account: account,
+                                       models: models, approvals: approvals)
+        snapshot.reservedSubagentCount = reservedSubagentSlots.count
+        return snapshot
     }
 
     func publish() { output.yield(.snapshot(snapshot())) }

@@ -12,7 +12,13 @@ A `Studio` keeps one `ProjectWindow` and one `ProjectEngine` actor per open chec
 | Assignment ID | A delegated goal that can span multiple turns and nested assignments |
 | Run and turn IDs | One local dispatch and the exact provider turn it starts |
 
-The dispatcher reserves capacity before opening a thread. A result is routed to the coordinator that assigned the work, which may differ from the original creator of a reusable worker. An agent waiting on children yields its slot. The conductor keeps an independent slot for steering. Project and manual thread pauses prevent new starts, including scheduled work. A changed worker limit applies to future starts.
+The dispatcher reserves capacity before opening a thread. Workers and coordinators share `maxWorkers`. One-shot helpers from both workers and the conductor share `maxSubagents`. The conductor keeps an independent slot for steering. The dispatcher scans runnable messages oldest first, skipping a full pool so other work can start. Lowering either limit affects future starts. Project and manual thread pauses prevent new starts, including scheduled work.
+
+Each limit accepts 1 through 64 and defaults to four. Global preferences seed only the first open of a project. Older journals retain `maxWorkers` and decode a missing `maxSubagents` as four.
+
+For a command explanation on a separate connection, call `ProjectEngine.reserveSubagentSlot(_:)` with a fresh UUID before opening the connection. If it returns false, offer a retry and keep approval controls available. After a successful reservation, defer `releaseSubagentSlot(_:)` with the same UUID through completion, failure or cancellation. Reservations count toward `ProjectSnapshot.liveSubagents` and `activeCount` and stay out of the journal. Releasing a reservation wakes queued helpers.
+
+A result is routed to the coordinator that assigned the work, which may differ from the original creator of a reusable worker. An agent waiting on children yields its slot.
 
 An addressed board post and its recipient’s queued message are saved together. A live delivery uses the exact expected turn ID. If the server rejects a stale turn, the queued message becomes an ordinary next-turn request. A direct user report is a main transcript row with linked agent and model metadata. The latest reports are available as peer context on the next user request. A matching final answer from the same run is shown once.
 

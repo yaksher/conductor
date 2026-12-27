@@ -38,9 +38,7 @@ extension ProjectEngine {
             if !added.isEmpty, !settings.memory.isEmpty, !added.hasPrefix("\n") { settings.memory += "\n" }
             settings.memory += added
         }
-        guard ProjectSettings.workerLimitRange.contains(settings.maxWorkers) else {
-            throw ConductorError("Choose 1 to 64 workers.")
-        }
+        try settings.validateLimits()
         guard settings.instructions.utf8.count <= 32_768, settings.memory.utf8.count <= 65_536 else {
             throw ConductorError("Instructions can contain up to 32 KiB and project memory up to 64 KiB.")
         }

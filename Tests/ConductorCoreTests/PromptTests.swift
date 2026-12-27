@@ -119,9 +119,11 @@ final class PromptTests: XCTestCase {
         let encoder = JSONEncoder()
         var old = try XCTUnwrap(JSONSerialization.jsonObject(with: encoder.encode(state.settings)) as? [String: Any])
         old.removeValue(forKey: "prompts")
+        old.removeValue(forKey: "maxSubagents")
         let migrated = try JSONDecoder().decode(ProjectSettings.self, from: JSONSerialization.data(withJSONObject: old))
         XCTAssertEqual(migrated.prompts, .defaults)
         XCTAssertEqual(migrated.maxWorkers, 3)
+        XCTAssertEqual(migrated.maxSubagents, 4)
         XCTAssertTrue(migrated.systemPrompt(for: .worker).hasSuffix("Write in Spanish."))
     }
 

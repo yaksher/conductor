@@ -163,10 +163,11 @@ final class DispatcherTests: XCTestCase {
         XCTAssertEqual(saved.first(where: { $0.id == "ui" })?.parentID, "epic")
     }
 
-    func testNestedResultsReleaseSingleSlotAndReturnToCurrentDelegator() async throws {
+    func testNestedResultsReleaseWorkerSlotAndReturnToCurrentDelegator() async throws {
         let (engine, provider) = try await setup()
         var settings = ProjectSettings()
         settings.maxWorkers = 1
+        settings.maxSubagents = 1
         try await engine.configure(settings)
         let worker = try await engine.delegate(.init(name: "Previously created by main", prompt: ""))
         let lead = try await engine.delegate(.init(name: "Reviewer", prompt: "Own the review", role: .coordinator))
@@ -179,17 +180,20 @@ final class DispatcherTests: XCTestCase {
         let b = try await engine.delegate(.init(name: "B", prompt: "Check B", role: .subagent, parentID: worker.id))
         try await provider.complete(worker.id, "Waiting for the helpers")
         try await eventually { await provider.turns.count == 3 }
+        try await eventually { await engine.snapshot().state.agents[worker.id]?.waitingForResults == true }
         let waiting = await engine.snapshot()
-        XCTAssertEqual(waiting.state.liveWorkers, 1)
+        XCTAssertEqual(waiting.state.liveWorkers, 0)
+        XCTAssertEqual(waiting.liveSubagents, 1)
         XCTAssertTrue(waiting.state.agents[worker.id]?.waitingForResults == true)
         XCTAssertTrue(waiting.state.agents[lead.id]?.waitingForResults == true)
         XCTAssertNil(waiting.state.conductor.run)
         XCTAssertEqual(waiting.tickets.first?.status, .inProgress)
-        let first = await provider.turns.last?.agent
-        let second = first == a.id ? b.id : a.id
-        try await provider.complete(try XCTUnwrap(first), "Findings 1")
-        try await eventually { await provider.turns.last?.agent == second }
-        try await provider.complete(second, "Findings 2")
+        try await provider.complete(a.id, "Findings 1")
+        try await eventually { await provider.turns.count == 5 }
+        let resumed = await engine.snapshot().state
+        XCTAssertNotNil(resumed.agents[worker.id]?.run)
+        XCTAssertNotNil(resumed.agents[b.id]?.run)
+        try await provider.complete(b.id, "Findings 2")
         try await eventually { await provider.steers.last?.message.text == "Findings 2" }
         try await provider.complete(worker.id, "Verified both")
         try await eventually { await provider.turns.last?.agent == lead.id }
