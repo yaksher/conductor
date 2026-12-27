@@ -41,88 +41,6 @@ enum StreamMode: String {
     func filters(_ id: String) -> Bool { self == .forYou && id == Agent.mainID }
 }
 
-struct ConversationTarget {
-    let id: String
-    let sequence: Int64
-    let isForUser: Bool
-}
-
-@MainActor @Observable
-final class Conversation {
-    let forUserOnly: Bool
-    let target: ConversationTarget?
-    var historyTarget: String? { target?.id }
-    private(set) var rows: [TranscriptItem] = []
-    private(set) var isEmpty = true
-    var hasEarlier = false
-    var isLoading = false
-    var revision = 0
-    @ObservationIgnored private var index: [String: Int] = [:]
-    @ObservationIgnored private var earlierCursor: Int64 = .max
-    @ObservationIgnored private var hiddenDuringLoad = Set<String>()
-
-    init(forUserOnly: Bool = false, target: ConversationTarget? = nil) {
-        self.forUserOnly = forUserOnly
-        self.target = target
-    }
-
-    func load(_ id: String, client: ProjectClient, more: Bool = false) async throws {
-        guard !isLoading else { return }
-        isLoading = true
-        defer { isLoading = false; hiddenDuringLoad.removeAll() }
-        let before = more ? earlierCursor : target.map { $0.sequence + 1 } ?? .max
-        let page = try await client.history(id, before: before, limit: 61, forUserOnly: forUserOnly)
-        hasEarlier = page.count > 60
-        let visible = page.suffix(60)
-        earlierCursor = visible.first?.sequence ?? before
-        // Live events can reclassify or update a row while history is in flight.
-        let newRows = visible.filter { index[$0.id] == nil && !hiddenDuringLoad.contains($0.id) }
-        let overlaps = (newRows.last?.sequence ?? 0) > (rows.first?.sequence ?? .max)
-        rows.insert(contentsOf: newRows, at: 0)
-        if overlaps { rows.sort { $0.sequence < $1.sequence } }
-        isEmpty = rows.isEmpty
-        index = Dictionary(uniqueKeysWithValues: rows.enumerated().map { ($1.id, $0) })
-        if !more { revision &+= 1 }
-    }
-
-    func receive(_ items: [TranscriptItem], for id: String) {
-        // A final classification can replace a previously visible source.
-        // Invalidate its quotes even in a viewport pinned to older history.
-        if id == Agent.mainID {
-            let hidden = Set(items.lazy.filter { $0.agentID == id && !$0.isForUser && !$0.streaming }.map(\.id))
-            if !hidden.isEmpty {
-                for i in rows.indices {
-                    if let reply = rows[i].reply, hidden.contains(reply.itemID) { rows[i].redactReply() }
-                }
-            }
-        }
-        guard historyTarget == nil else { return }
-        var changed = false
-        for item in items where item.agentID == id {
-            if forUserOnly && !item.isForUser {
-                if isLoading { hiddenDuringLoad.insert(item.id) }
-                guard let position = index[item.id] else { continue }
-                rows.remove(at: position)
-                index = Dictionary(uniqueKeysWithValues: rows.enumerated().map { ($1.id, $0) })
-                isEmpty = rows.isEmpty
-            } else if let position = index[item.id] {
-                rows[position] = item
-            } else if item.sequence > 0, let last = rows.last, item.sequence < last.sequence {
-                // A previously hidden stream may become visible on completion.
-                let position = rows.firstIndex { $0.sequence > item.sequence } ?? rows.endIndex
-                rows.insert(item, at: position)
-                for i in position..<rows.count { index[rows[i].id] = i }
-            } else {
-                index[item.id] = rows.count
-                rows.append(item)
-                if isEmpty { isEmpty = false }
-            }
-            changed = true
-        }
-        if changed { revision &+= 1 }
-    }
-}
-
 @MainActor @Observable
 final class ProjectWindow {
     let client: ProjectClient
@@ -174,6 +92,8 @@ final class ProjectWindow {
     var announcement: String?
     @ObservationIgnored private var drafts: [String: Draft] = [:]
     @ObservationIgnored private var eventTask: Task<Void, Never>?
+    @ObservationIgnored private var historyTask: Task<Void, Never>?
+    @ObservationIgnored private var replyLookup: Task<Void, Never>?
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private var boardToken = UUID()
     @ObservationIgnored private var initialized = false
@@ -197,7 +117,13 @@ final class ProjectWindow {
         drafts[Agent.mainID] = draft
     }
 
-    deinit { eventTask?.cancel(); toastTask?.cancel(); client.detach() }
+    deinit {
+        eventTask?.cancel()
+        historyTask?.cancel()
+        replyLookup?.cancel()
+        toastTask?.cancel()
+        client.detach()
+    }
 
     var state: ProjectState { snapshot.state }
     var tickets: [Ticket] { snapshot.tickets }
@@ -307,7 +233,7 @@ final class ProjectWindow {
             loadEarlierArtifacts()
             select(remoteMode ? .overview : .conversation(Agent.mainID))
             refreshBranch()
-        } else if let id = selectedID, conversation.historyTarget == nil, agent.hasUnread {
+        } else if let id = selectedID, conversation.following, agent.hasUnread {
             run { try await self.client.markRead(id) }
         }
     }
@@ -336,12 +262,14 @@ final class ProjectWindow {
             board = []
             loadBoard()
         } else if resync, let id = selectedID {
-            select(.conversation(id), jump: conversation.target)
+            select(.conversation(id), jump: conversation.target, position: conversation.position)
         }
     }
 
     func detach() {
         eventTask?.cancel()
+        historyTask?.cancel()
+        replyLookup?.cancel()
         client.detach()
         mobile.detach()
     }
@@ -365,11 +293,15 @@ final class ProjectWindow {
     }
 
     func select(_ destination: Destination, target: TranscriptItem? = nil) {
-        select(destination, jump: target.map { ConversationTarget(id: $0.id, sequence: $0.sequence, isForUser: $0.isForUser) })
+        select(destination, jump: target.map(ConversationTarget.init))
     }
 
-    func select(_ destination: Destination, jump target: ConversationTarget?) {
+    func select(_ destination: Destination, jump target: ConversationTarget?, position: TranscriptPosition? = nil) {
         if case .conversation(let id) = destination, !canOpenConversation(id) { return }
+        historyTask?.cancel()
+        historyTask = nil
+        replyLookup?.cancel()
+        replyLookup = nil
         page = destination
         switch destination {
         case .conversation(let id):
@@ -381,13 +313,8 @@ final class ProjectWindow {
             let filtered = streamMode.filters(id)
             let target = target.flatMap { filtered && !$0.isForUser ? nil : $0 }
             // Bind each request to one viewport so rapid switches cannot mix audiences.
-            conversation = Conversation(forUserOnly: filtered, target: target)
-            run { [client, conversation] in
-                guard self.selectedID == id, self.conversation === conversation else { return }
-                try await conversation.load(id, client: client)
-                guard self.isCurrent, self.selectedID == id, self.conversation === conversation, target == nil else { return }
-                try await client.markRead(id)
-            }
+            conversation = Conversation(forUserOnly: filtered, target: target, position: position)
+            loadHistory(.initial, in: conversation)
             input.focus()
         case .board: loadBoard()
         case .overview, .tickets:
@@ -414,18 +341,37 @@ final class ProjectWindow {
 
     func showOriginal(_ reply: ReplyReference) {
         guard let id = selectedID, reply.canDisplay(in: id), canOpenConversation(id) else { return }
-        run { [conversation] in
-            let source = try await self.client.replySource(reply.itemID, in: id)
-            guard self.selectedID == id, self.conversation === conversation, self.canOpenConversation(id) else { return }
-            self.select(.conversation(id), target: source)
+        replyLookup?.cancel()
+        replyLookup = Task { [weak self, client] in
+            do {
+                try Task.checkCancellation()
+                let source = try await client.replySource(reply.itemID, in: id)
+                guard !Task.isCancelled, let self, self.selectedID == id, self.canOpenConversation(id) else { return }
+                self.select(.conversation(id), target: source)
+            } catch {
+                if !Task.isCancelled && !(error is CancellationError) { self?.error = error.localizedDescription }
+            }
         }
     }
 
-    func earlier() {
-        run { [conversation, lastConversation, client] in
-            try await conversation.load(lastConversation, client: client, more: true)
+    func loadHistory(_ direction: Conversation.Direction, in viewport: Conversation) {
+        guard let id = selectedID, conversation === viewport, historyTask == nil else { return }
+        historyTask = Task { [weak self, client] in
+            do {
+                try await viewport.load(id, client: client, direction: direction)
+                guard !Task.isCancelled, let self, self.conversation === viewport else { return }
+                self.historyTask = nil
+                if direction == .initial, self.isCurrent, self.selectedID == id, viewport.following {
+                    try? await client.markRead(id)
+                }
+            } catch {
+                guard !Task.isCancelled, let self, self.conversation === viewport else { return }
+                self.historyTask = nil
+                if !(error is CancellationError) { self.error = error.localizedDescription }
+            }
         }
     }
+
     func loadBoard(more: Bool = false) {
         let token = UUID()
         boardToken = token
@@ -464,7 +410,7 @@ final class ProjectWindow {
         let input = draft
         guard !reconnecting, input.canSend else { return }
         let text = input.text, files = input.files, reply = input.reply
-        if conversation.historyTarget != nil { show(id) }
+        if !conversation.following { show(id) }
         input.text = ""
         input.files = []
         input.setReply(nil)
