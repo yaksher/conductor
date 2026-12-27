@@ -1,0 +1,14 @@
+{
+  "createdAt" : "2026-12-27T02:46:58.342Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Preserve main history and ticket data, no icon change. Deliver link to verified separate Mac release.",
+  "id" : "main-release",
+  "labels" : [
+    "P1"
+  ],
+  "status" : "inProgress",
+  "title" : "Update main and deliver verified Conductor app with completed tickets hidden",
+  "updatedAt" : "2026-12-27T02:46:58.343Z"
+}

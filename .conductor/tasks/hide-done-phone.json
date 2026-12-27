@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T02:46:58.342Z",
+  "dependencies" : [
+
+  ],
+  "details" : "On paired phone Tickets screen hide Done initially, with a clear accessible Show completed control and correct empty state and search, leave Cancelled visible. No change to canonical data. Add WebKit checks. Only MobileWeb and relevant test files.",
+  "id" : "hide-done-phone",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "main-release",
+  "status" : "todo",
+  "title" : "Hide completed tickets by default on phone",
+  "updatedAt" : "2026-12-27T02:46:58.343Z"
+}
