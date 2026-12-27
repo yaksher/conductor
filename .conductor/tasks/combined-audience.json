@@ -14,7 +14,7 @@
     "P1"
   ],
   "parentID" : "audiences",
-  "status" : "todo",
+  "status" : "inProgress",
   "title" : "Integrate message audiences, session visibility, ticket filters and counts",
-  "updatedAt" : "2026-12-27T02:11:31.171Z"
+  "updatedAt" : "2026-12-27T02:11:31.298Z"
 }
