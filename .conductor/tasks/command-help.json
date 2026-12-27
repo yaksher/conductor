@@ -1,0 +1,14 @@
+{
+  "createdAt" : "2026-12-27T01:05:40.902Z",
+  "dependencies" : [
+
+  ],
+  "details" : "User-triggered, inline advisory explanation. Human remains responsible for the decision.",
+  "id" : "command-help",
+  "labels" : [
+    "P1"
+  ],
+  "status" : "inProgress",
+  "title" : "Ask a subagent to explain a pending command",
+  "updatedAt" : "2026-12-27T01:05:40.903Z"
+}

@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T01:05:40.902Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Explain command purpose, effects and risks using displayed context. No execution, approval or project mutation. Keep decision controls available, handle stale requests and errors. Test.",
+  "id" : "command-explain",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "command-help",
+  "status" : "todo",
+  "title" : "Connect approval card to isolated local explanation subagent",
+  "updatedAt" : "2026-12-27T01:05:40.903Z"
+}

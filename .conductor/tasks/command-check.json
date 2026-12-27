@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T01:05:40.902Z",
+  "dependencies" : [
+    "command-explain"
+  ],
+  "details" : "Review lifecycle and isolation tests, run debug and release suites and build candidate.",
+  "id" : "command-check",
+  "labels" : [
+    "P2"
+  ],
+  "parentID" : "command-help",
+  "status" : "todo",
+  "title" : "Verify approval explanations and build candidate",
+  "updatedAt" : "2026-12-27T01:05:40.903Z"
+}
