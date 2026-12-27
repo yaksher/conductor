@@ -1,10 +1,10 @@
 import Foundation
 
-public enum Connection: Equatable, Sendable {
+public enum Connection: Codable, Equatable, Sendable {
     case offline, connecting, signedOut, signingIn, ready, failed(String)
 }
 
-public struct AccountSummary: Equatable, Sendable {
+public struct AccountSummary: Codable, Equatable, Sendable {
     public var email: String?
     public var plan: String?
     public var workspace: String?

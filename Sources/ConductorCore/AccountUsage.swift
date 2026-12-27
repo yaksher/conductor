@@ -7,15 +7,15 @@ public struct UsageSample: Codable, Hashable, Sendable {
     public let resets: Date?
 }
 
-public struct DailyTokens: Hashable, Identifiable, Sendable {
+public struct DailyTokens: Codable, Hashable, Identifiable, Sendable {
     /// Calendar day supplied by Codex, represented at UTC midnight.
     public let id: Date
     public let count: Int
 }
 
 extension AccountSummary {
-    public struct UsageWindow: Hashable, Identifiable, Sendable {
-        public struct ID: Hashable, Sendable {
+    public struct UsageWindow: Codable, Hashable, Identifiable, Sendable {
+        public struct ID: Codable, Hashable, Sendable {
             public let bucket: String
             public let slot: String
         }
@@ -29,7 +29,7 @@ extension AccountSummary {
         public func expired(at date: Date) -> Bool { resets.map { $0 <= date } ?? false }
     }
 
-    public enum TokenHistory: Equatable, Sendable {
+    public enum TokenHistory: Codable, Equatable, Sendable {
         case idle, loading, unavailable, loaded([DailyTokens])
     }
 
