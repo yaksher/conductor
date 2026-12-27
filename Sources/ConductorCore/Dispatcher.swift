@@ -104,6 +104,15 @@ extension ProjectEngine {
         return ticket.dependencies.allSatisfy { ticketByID[$0]?.status == .done }
     }
 
+    // The start response, turn/started or even turn/completed can arrive first.
+    // Commit the exact snapshot sent once, before pumping any queued steers.
+    func confirmStart(_ id: String, turn: String) {
+        guard let run = state.agents[id]?.run, run.turnID == nil,
+              let context = starting.removeValue(forKey: run.id) else { return }
+        state.agents[id]?.deliveredContext = context
+        state.agents[id]?.run?.turnID = turn
+    }
+
     private func launch(_ id: String, runID: String, provider: any InferenceProvider) async {
         guard let agent = state.agents[id], let run = agent.run, run.id == runID, self.provider === provider else { return }
         guard !isSuspended(id) else { finish(id, .interrupted); return }
@@ -133,13 +142,13 @@ extension ProjectEngine {
             state.agents[id]?.actualModel = latest.agent.model.model ?? session.model
             guard checkpoint() else { return }
             guard !isSuspended(id) else { finish(id, .interrupted); return }
-            let prompt = prompt(for: run.message, agent: agent)
-            starting.insert(runID)
-            defer { starting.remove(runID) }
-            let turn = try await provider.start(thread: session.id, message: run.message, prompt: prompt, config: latest)
+            let input = prompt(for: run.message, agent: current)
+            starting[runID] = input.context
+            defer { starting[runID] = nil }
+            let turn = try await provider.start(thread: session.id, message: run.message, prompt: input.text, config: latest)
             guard self.provider === provider, state.agents[id]?.run?.id == runID else { return }
             if state.agents[id]?.run?.turnID == nil {
-                state.agents[id]?.run?.turnID = turn
+                confirmStart(id, turn: turn)
                 checkpoint()
                 if isSuspended(id) { requestInterrupt(id) }
                 else { pump() }
@@ -163,19 +172,22 @@ extension ProjectEngine {
 
     private func deliver(_ message: DispatchMessage, to id: String, thread: String, turn: String, provider: any InferenceProvider) async {
         guard let agent = state.agents[id], agent.run?.steering?.id == message.id else { return }
-        var accepted = false
+        var accepted: DeliveredContext?
         var problem: String?
         if !isSuspended(id), pendingEnds[id] == nil {
             do {
-                try await provider.steer(thread: thread, turn: turn, message: message, prompt: prompt(for: message, agent: agent))
-                accepted = true
+                let input = prompt(for: message, agent: agent)
+                try await provider.steer(thread: thread, turn: turn, message: message, prompt: input.text)
+                accepted = input.context
             } catch {
                 problem = error.localizedDescription
             }
         }
         guard self.provider === provider, state.agents[id]?.run?.steering?.id == message.id else { return }
         state.agents[id]?.run?.steering = nil
-        if !accepted {
+        if let accepted {
+            state.agents[id]?.deliveredContext = accepted
+        } else {
             // The exact-turn precondition rejected this message. Deliver it as
             // the next turn once, never steer a different turn by accident.
             var fallback = message

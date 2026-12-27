@@ -153,7 +153,7 @@ final class PromptTests: XCTestCase {
         agent.model = ModelSelection(model: "example", effort: "low")
         agent.threadID = "existing-session"
         let message = DispatchMessage("Show status.", origin: .user)
-        let input = await engine.prompt(for: message, agent: agent)
+        let input = await engine.prompt(for: message, agent: agent).text
         XCTAssertTrue(input.contains("Example fact."))
         XCTAssertFalse(input.contains(settings.instructions))
         XCTAssertFalse(input.contains(prompt.text))

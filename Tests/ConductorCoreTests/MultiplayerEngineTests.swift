@@ -70,17 +70,37 @@ final class MultiplayerEngineTests: XCTestCase {
         let resumed = await host.snapshot().state.conductor
         XCTAssertTrue(resumed.hasOlderTools)
         XCTAssertEqual(resumed.threadID, previous)
+        let oldParams = try await host.configuration(for: resumed)
+        XCTAssertEqual(CodexProvider.openParams(oldParams)["dynamicTools"], .null)
+        let oldInput = await provider.receivedPrompts.values.first
+        XCTAssertFalse(try XCTUnwrap(oldInput).contains("project_multiplayer"))
         try await provider.complete(Agent.mainID)
         try await eventually { await host.snapshot().state.conductor.canStartFreshSession }
         try await host.startFreshSession(Agent.mainID, replacing: previous)
+        let reset = await host.snapshot().state.conductor
+        let newParams = try await host.configuration(for: reset)
+        let names = CodexProvider.openParams(newParams)["dynamicTools"].array?.compactMap { $0["name"].string }
+        XCTAssertTrue(names?.contains("project_multiplayer") == true)
+        XCTAssertTrue(names?.contains("project_settings") == true)
         try await host.submit("Start a new session")
         try await eventually { await host.snapshot().state.conductor.run?.turnID != nil }
         let fresh = await host.snapshot().state.conductor
         XCTAssertFalse(fresh.hasOlderTools)
+        XCTAssertEqual(fresh.toolsetVersion, 3)
         XCTAssertNotEqual(fresh.threadID, previous)
         XCTAssertTrue(ProjectTools.definitions(for: fresh).contains { $0.name == "project_multiplayer" })
         let turns = await provider.turns
         XCTAssertEqual(turns.map(\.thread), [previous, try XCTUnwrap(fresh.threadID)])
+        let prompts = await provider.receivedPrompts
+        let first = try XCTUnwrap(prompts[try XCTUnwrap(turns.last?.message.id)])
+        XCTAssertTrue(first.contains("project_multiplayer status"))
+        XCTAssertFalse(first.contains("private-test-value"))
+        let message = DispatchMessage("Again", origin: .user)
+        let unchanged = await host.prompt(for: message, agent: fresh)
+        XCTAssertEqual(unchanged.text, "User request:\nAgain")
+        await host.disconnectMultiplayer()
+        let cleared = await host.prompt(for: message, agent: fresh)
+        XCTAssertEqual(cleared.text, "Multiplayer disconnected.\n\nUser request:\nAgain")
     }
 
     func testJoinReviewIsExplicitCompleteAndDurable() async throws {
@@ -170,7 +190,11 @@ final class MultiplayerEngineTests: XCTestCase {
         let disabled = ModelOption(id: "off", name: "Disabled", efforts: ["high"], isDefault: true)
         let enabled = ModelOption(id: "on", name: "Enabled", efforts: ["low"], defaultEffort: "low")
         await provider.setModels([disabled, enabled])
+        let limits = CodexEventDecoder.windows(["primary": ["usedPercent": 19]], bucket: "private-limits")
+        await provider.setUsage(.init(accountID: "private-account", windows: limits),
+                                days: [.init(id: .now, count: 7352982)])
         try await client.refreshAccount()
+        await client.refreshDailyUsage()
         var settings = ProjectSettings()
         settings.maxWorkers = 1
         settings.maxSubagents = 1
@@ -223,6 +247,28 @@ final class MultiplayerEngineTests: XCTestCase {
         XCTAssertEqual(active.liveSubagents, 1)
         XCTAssertEqual(active.activeCount, 2)
         XCTAssertNil(active.state.agents[helper.id]?.run)
+        XCTAssertEqual(active.account?.windows.first?.id.bucket, "private-limits")
+        let result = try await perform("project_settings", [:], on: client, as: remote.id)
+        let local = try JSONDecoder().decode(JSONValue.self, from: Data(result.utf8))
+        XCTAssertEqual(local["models"].array?.map { $0["id"] }, ["on"])
+        for field in ["liveWorkers", "maxWorkers", "liveSubagents", "maxSubagents"] {
+            XCTAssertEqual(local[field], 1)
+        }
+        do {
+            _ = try await perform("project_multiplayer", ["action": "status"], on: client, as: remote.id)
+            XCTFail("A remote worker accessed host-only tooling")
+        } catch is ConductorError {}
+        let presence = await client.localPresence
+        let prompts = await provider.receivedPrompts
+        let prompt = try XCTUnwrap(prompts.values.first)
+        XCTAssertTrue(prompt.contains("remote worker on " + machine))
+        XCTAssertFalse(prompt.contains("project_multiplayer"))
+        let encoder = JSONEncoder()
+        let shared = [try encoder.encode(presence), try encoder.encode(SharedProjectSettings(active.state.settings)),
+                      try encoder.encode(active.state)].map { String(decoding: $0, as: UTF8.self) }
+        for text in shared + [result, prompt] {
+            XCTAssertFalse(text.contains("private-account") || text.contains("private-limits") || text.contains("7352982"))
+        }
         try await eventually { await host.snapshot().multiplayer.agent(helper.id) != nil }
         let directory = await host.snapshot()
         XCTAssertEqual(directory.multiplayer.peers.first?.capacity, 1)

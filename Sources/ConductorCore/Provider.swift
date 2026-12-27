@@ -9,17 +9,18 @@ public struct AccountSummary: Equatable, Sendable {
     public var plan: String?
     public var workspace: String?
     public var windows: [UsageWindow] = []
+    public var loadingLimits = false
+    public var limitsUpdated: Date?
+    public var limitsFailed = false
+    public var tokens: TokenHistory = .idle
+    var userID: String?
+    var accountID: String?
+    var tokensChecked: Date?
 
     public init(email: String? = nil, plan: String? = nil, workspace: String? = nil) {
         self.email = email
         self.plan = plan
         self.workspace = workspace
-    }
-
-    public struct UsageWindow: Hashable, Sendable {
-        public var used: Int
-        public var duration: Int?
-        public var resets: Date?
     }
 }
 
@@ -77,7 +78,8 @@ protocol InferenceProvider: Actor {
     nonisolated var events: AsyncStream<ProviderEvent> { get }
     func connect() async throws
     func account() async throws -> AccountSummary?
-    func limits() async throws -> [AccountSummary.UsageWindow]
+    func limits() async throws -> LimitReport
+    func dailyUsage() async throws -> [DailyTokens]?
     func models() async throws -> [ModelOption]
     func login() async throws -> URL
     func cancelLogin() async throws
@@ -166,8 +168,10 @@ actor CodexProvider: InferenceProvider {
         let result = try await transport.call("account/read", params: ["refreshToken": false])
         let account = result["account"]
         guard account["type"] == "chatgpt" else { return nil }
-        return AccountSummary(email: account["email"].string, plan: account["planType"].string,
-                              workspace: account["workspaceName"].string)
+        var summary = AccountSummary(email: account["email"].string, plan: account["planType"].string,
+                                     workspace: account["workspaceName"].string)
+        summary.userID = result["userId"].string
+        return summary
     }
 
     private func requireChatGPT() async throws {
@@ -176,9 +180,14 @@ actor CodexProvider: InferenceProvider {
         }
     }
 
-    func limits() async throws -> [AccountSummary.UsageWindow] {
-        let response = try await transport.call("account/rateLimits/read", params: [:], timeout: 15)
-        return CodexEventDecoder.windows(response["rateLimits"])
+    func limits() async throws -> LimitReport {
+        let response = try await transport.call("account/rateLimits/read", params: ["excludeResetCreditDetails": true], timeout: 15)
+        return CodexEventDecoder.limits(response)
+    }
+
+    func dailyUsage() async throws -> [DailyTokens]? {
+        let response = try await transport.call("account/usage/read", params: [:], timeout: 15)
+        return CodexEventDecoder.dailyTokens(response)
     }
 
     func models() async throws -> [ModelOption] {

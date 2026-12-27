@@ -10,15 +10,6 @@ struct CodexEventDecoder {
     }
     private var pending: [Key: JSONValue] = [:]
 
-    static func windows(_ rate: JSONValue) -> [AccountSummary.UsageWindow] {
-        ["primary", "secondary"].compactMap { key in
-            let window = rate[key]
-            guard let used = window["usedPercent"].int else { return nil }
-            return .init(used: used, duration: window["windowDurationMins"].int,
-                         resets: window["resetsAt"].int.map { Date(timeIntervalSince1970: Double($0)) })
-        }
-    }
-
     func request(_ id: JSONValue, _ method: String, _ params: JSONValue) -> ProviderEvent? {
         let thread = params["threadId"].string ?? params["conversationId"].string
         if method == "item/tool/call", let thread, let turn = params["turnId"].string, let name = params["tool"].string {

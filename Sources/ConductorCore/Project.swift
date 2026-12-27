@@ -252,7 +252,7 @@ public struct Run: Codable, Hashable, Sendable {
 public struct Agent: Identifiable, Hashable, Codable, Sendable {
     public static let mainID = "main"
     // Codex persists the dynamic tools registered at thread creation.
-    static let currentToolset = 2
+    static let currentToolset = 3
     var multiplayerSession: String?
     var multiplayerJob: MultiplayerJob?
     public var id: String
@@ -262,7 +262,10 @@ public struct Agent: Identifiable, Hashable, Codable, Sendable {
     public var parentID: String?
     public var workspaceID: String?
     public var model = ModelSelection()
-    public var threadID: String?
+    public var threadID: String? {
+        didSet { if threadID != oldValue { deliveredContext = nil } }
+    }
+    var deliveredContext: DeliveredContext?
     public internal(set) var toolsetVersion: Int?
     public var actualModel: String?
     public var createdAt = Date()

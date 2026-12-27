@@ -43,6 +43,55 @@ extension DispatcherTests {
         return (try? JSONDecoder().decode(JSONValue.self, from: Data(result.utf8))) ?? .string(result)
     }
 
+    func testSettingsToolIsReadOnlyAndAvailableToAllRolesInBatches() async throws {
+        for role in AgentRole.allCases {
+            let tools = ProjectTools.definitions(role)
+            XCTAssertTrue(tools.contains { $0.name == "project_settings" })
+            XCTAssertEqual(tools.contains { $0.name == "project_multiplayer" }, role.isCoordinator)
+            let batch = try XCTUnwrap(tools.first { $0.name == "project_batch" })
+            let names = batch.schema["properties"]["calls"]["items"]["properties"]["tool"]["enum"].array
+            XCTAssertTrue(names?.contains("project_settings") == true)
+            XCTAssertEqual(names?.contains("project_multiplayer"), role.isCoordinator)
+        }
+        let (engine, provider) = try await setup()
+        var settings = ProjectSettings()
+        settings.memory = "private notes"
+        settings.modelOverrides["option-disabled"] = false
+        settings.instructions = "private instructions"
+        settings.sharedFiles = ["fixture.txt"]
+        try await engine.configure(settings)
+        let helper = try await engine.delegate(.init(name: "Helper", prompt: "Review", role: .subagent))
+        try await eventually { await engine.snapshot().state.agents[helper.id]?.run?.turnID != nil }
+        let disabled = ModelOption(id: "option-disabled", name: "Disabled", efforts: ["low"])
+        await provider.setModels([disabled] + (0...25).map { ModelOption(id: "option-\($0)", name: "Test", efforts: ["low"]) })
+        try await engine.refreshAccount()
+        let prompt = await engine.prompt(for: DispatchMessage("Plan", origin: .user), agent: .main).text
+        XCTAssertTrue(prompt.contains("project_settings with offset 25"))
+        XCTAssertFalse(prompt.contains("option-25"))
+        XCTAssertFalse(prompt.contains(disabled.id))
+        let page = try await tool(engine, helper.id, "project_settings", [:])
+        XCTAssertEqual(page["maxWorkers"].int, settings.maxWorkers)
+        XCTAssertEqual(page["maxSubagents"].int, settings.maxSubagents)
+        XCTAssertEqual(page["liveWorkers"].int, 0)
+        XCTAssertEqual(page["liveSubagents"].int, 1)
+        XCTAssertFalse(page.compact.contains(disabled.id))
+        XCTAssertEqual(page["sandbox"], "read-only")
+        XCTAssertEqual(page["models"].array?.count, 25)
+        XCTAssertEqual(page["modelCount"], 26)
+        for value in ["private", "fixture.txt", "CONDUCTOR_", engine.location.root.path] {
+            XCTAssertFalse(page.compact.contains(value))
+        }
+        let batch = try await tool(engine, helper.id, "project_batch", ["calls": [
+            ["tool": "project_settings", "arguments": ["offset": 25]],
+            ["tool": "project_settings", "arguments": ["maxWorkers": 1]]
+        ]])
+        let results = try XCTUnwrap(batch.array)
+        XCTAssertEqual(results[0]["result"]["models"].array?.first?["id"], "option-25")
+        XCTAssertEqual(results[1]["ok"], false)
+        let after = await engine.snapshot().state.settings
+        XCTAssertEqual(after, settings)
+    }
+
     func testSenderMetadataForQueuedAndSteeredDMIncludingShellAndResume() async throws {
         let (engine, provider) = try await setup()
         let source = try await engine.delegate(.init(name: "Review \"A\"", prompt: "Check a change", role: .coordinator))

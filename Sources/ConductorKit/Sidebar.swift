@@ -207,13 +207,17 @@ struct Sidebar: View {
 
     private var accountBar: some View {
         HStack(spacing: 4) {
-            Button { project.sheet = .settings(.account) } label: {
-                HStack(spacing: 9) {
-                    Circle().fill(project.connected ? Color.success : Color.faintInk).frame(width: 7, height: 7)
-                    Text(status).font(.system(size: 12, weight: .medium)).lineLimit(1)
-                    Spacer()
-                }.padding(.horizontal, 10).frame(height: 30)
-            }.buttonStyle(HoverStyle()).help("Account and usage")
+            if project.connected {
+                UsageMeter(project: project)
+            } else {
+                Button { project.sheet = .settings(.account) } label: {
+                    HStack(spacing: 9) {
+                        Circle().fill(Color.faintInk).frame(width: 7, height: 7)
+                        Text(status).font(.system(size: 12, weight: .medium)).lineLimit(1)
+                        Spacer()
+                    }.padding(.horizontal, 10).frame(height: 30)
+                }.buttonStyle(HoverStyle()).help("Account and usage")
+            }
             IconButton("gearshape", "Project settings (⌘,)") { project.sheet = .settings(.project) }
         }.padding(.horizontal, 11).padding(.bottom, 12).padding(.top, 7).foregroundStyle(Color.mutedInk)
     }

@@ -26,6 +26,12 @@ In **Project Settings → Project → Available models**, choose which models ap
 
 Choose **Reset to automatic** to clear the project’s overrides, then **Save changes** to apply the result. If a saved worker or subagent default becomes unavailable, it returns to its fallback. You can choose a replacement default on the same settings page before saving.
 
+## Account usage
+
+Click the gauge beside Settings to see Codex limits and local reset times. The gauge shows the percentage left in the most constrained current Codex window. Select a window to inspect its **Limit used** chart, or choose **Daily tokens** for account-wide counts where available. Hover over the chart or focus it and use the arrow keys to inspect values.
+
+[Usage history](docs/usage.md) stays on this Mac. A reset time passing alone never counts as a fresh reading.
+
 ## Working with the team
 
 | Role | How it works |

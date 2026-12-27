@@ -9,6 +9,9 @@ extension ProjectEngine {
         case .disconnected(let reason):
             await disconnect(reason)
         case .accountChanged, .loginEnded:
+            accountGeneration += 1
+            account = nil
+            publish()
             if case .loginEnded(let error) = event, let error {
                 connection = .signedOut
                 publish()
@@ -19,20 +22,20 @@ extension ProjectEngine {
                 catch { await self?.issue(error.localizedDescription) }
             }
         case .limits(let windows):
-            if !windows.isEmpty { account?.windows = windows; publish() }
+            await updateLimits(windows)
         case .threadClosed(let thread):
             if let id = threadMap[thread], state.agents[id]?.run != nil {
                 failRun(id, error: "Codex closed this thread while a turn was running.")
             }
         case .started(let thread, let turn):
             guard let id = active(thread, turn), let run = state.agents[id]?.run, run.turnID == nil else { return }
-            state.agents[id]?.run?.turnID = turn
+            confirmStart(id, turn: turn)
             guard checkpoint() else { return }
             if run.interrupting || state.paused || state.agents[id]?.paused == true { requestInterrupt(id) }
             else { pump() }
         case .ended(let thread, let turn, let outcome):
             guard let id = active(thread, turn) else { return }
-            if state.agents[id]?.run?.turnID == nil { state.agents[id]?.run?.turnID = turn }
+            confirmStart(id, turn: turn)
             finish(id, outcome)
         case .usage(let thread, let turn, let tokens):
             if let id = active(thread, turn) { state.agents[id]?.run?.tokenCount = tokens }
@@ -86,7 +89,7 @@ extension ProjectEngine {
         if let current = run.turnID {
             guard turn == nil || turn == current else { return nil }
         } else {
-            guard starting.contains(run.id), let turn, completedTurns[id]?.contains(turn) != true else { return nil }
+            guard starting[run.id] != nil, let turn, completedTurns[id]?.contains(turn) != true else { return nil }
         }
         return id
     }

@@ -37,7 +37,29 @@ actor TestProvider: InferenceProvider {
     init() { (events, pipe) = AsyncStream.makeStream() }
     func connect() async throws {}
     func account() async throws -> AccountSummary? { signedIn ? AccountSummary(plan: "test") : nil }
-    func limits() async throws -> [AccountSummary.UsageWindow] { [] }
+    var report = LimitReport(windows: [])
+    var limitReads = 0
+    private var limitGate: AsyncStream<Void>?
+    func delayLimits(until gate: AsyncStream<Void>) { limitGate = gate }
+    var tokenReads = 0
+    var tokenDays: [DailyTokens]?
+    func setUsage(_ report: LimitReport, days: [DailyTokens]? = nil) {
+        self.report = report
+        tokenDays = days
+    }
+    func limits() async throws -> LimitReport {
+        limitReads += 1
+        let snapshot = report
+        if let gate = limitGate {
+            limitGate = nil
+            for await _ in gate { break }
+        }
+        return snapshot
+    }
+    func dailyUsage() async throws -> [DailyTokens]? {
+        tokenReads += 1
+        return tokenDays
+    }
     func models() async throws -> [ModelOption] { catalog }
     func login() async throws -> URL { URL(string: "https://example.invalid")! }
     func cancelLogin() async throws {}
@@ -453,7 +475,7 @@ final class DispatcherTests: XCTestCase {
         XCTAssertNil(status.run)
         XCTAssertTrue(status.queue.isEmpty)
         XCTAssertTrue(status.hasUnread)
-        let context = await engine.prompt(for: DispatchMessage("Thanks!", origin: .user), agent: status)
+        let context = await engine.prompt(for: DispatchMessage("Thanks!", origin: .user), agent: status).text
         XCTAssertTrue(context.contains("Review complete."))
         try await provider.complete(lead.id, "Review complete.")
         try await eventually { await provider.turns.count == 2 }
@@ -554,7 +576,8 @@ final class DispatcherTests: XCTestCase {
         let released = { [weak engine] in engine == nil }
         engine = nil
         try await eventually { released() }
-        let restored = try ProjectEngine(location: fixture.location, provider: { TestProvider() })
+        let resumed = TestProvider()
+        let restored = try ProjectEngine(location: fixture.location, provider: { resumed })
         let state = await restored.snapshot().state
         XCTAssertTrue(state.conductor.paused)
         XCTAssertEqual(state.conductor.queue.map(\.origin), [.continuation, .user])
@@ -562,6 +585,11 @@ final class DispatcherTests: XCTestCase {
         XCTAssertNil(state.conductor.run)
         let history = try await restored.history("main")
         XCTAssertEqual(history.map(\.text), ["First", "Follow up"])
+        await restored.connect()
+        try await restored.control("main", .resume)
+        try await eventually { await resumed.turns.count == 1 }
+        let prompt = await resumed.receivedPrompts.values.first
+        XCTAssertTrue(prompt?.hasPrefix("Continuation:") == true)
         await restored.shutdown()
         withExtendedLifetime(fixture) {}
     }

@@ -61,6 +61,9 @@ public actor ProjectEngine {
     var ticketByID: [String: Ticket]
     var connection: Connection = .offline
     var account: AccountSummary?
+    var accountGeneration = 0
+    var lastLimitRead: Date?
+    var pendingLimits: [AccountSummary.UsageWindow] = []
     var catalog: ModelCatalog
     var approvals = [PendingApproval]() {
         didSet { discardResolvedChats() }
@@ -83,7 +86,7 @@ public actor ProjectEngine {
     var reservedSubagentSlots = Set<UUID>()
     var turnAnswers: [String: String] = [:]
     var lastReports: [String: String] = [:]
-    var starting = Set<String>()
+    var starting = [String: DeliveredContext]()
     var completedTurns = [String: [String]]()
     var storageFailure: String?
     var closing = false
@@ -227,8 +230,14 @@ public actor ProjectEngine {
 
     public func refreshAccount() async throws {
         guard let provider else { throw ConductorError("Connect Codex first.") }
+        accountGeneration += 1
+        let generation = accountGeneration
+        account = nil
+        pendingLimits = []
+        lastLimitRead = nil
+        publish()
         let summary = try await provider.account()
-        guard self.provider === provider else { return }
+        guard self.provider === provider, accountGeneration == generation else { return }
         guard let summary else {
             account = nil
             catalog = ModelCatalog(nil, settings: state.settings)
@@ -237,17 +246,14 @@ public actor ProjectEngine {
             return
         }
         let available = try await provider.models()
-        guard self.provider === provider else { return }
+        guard self.provider === provider, accountGeneration == generation else { return }
         account = summary
         connection = .ready
         catalog = ModelCatalog(available, settings: state.settings)
         state.reconcileModels(catalog)
         guard checkpoint() else { return }
         pump()
-        if let status = try? await provider.limits(), self.provider === provider, connection == .ready {
-            account?.windows = status
-            publish()
-        }
+        await refreshUsage()
     }
 
     public func beginLogin() async throws -> URL {

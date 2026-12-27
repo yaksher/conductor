@@ -10,8 +10,16 @@ Each thread receives the tools its role can use. The dispatcher checks the activ
 | `project_control` | Supervisors can `pause`, `resume`, `stop`, `configure` or inspect `changes` on a different subordinate thread. |
 | `project_board` | `read` with an optional search query, `post` with tags, or `dm` with a target. All of these messages are public to the project. |
 | `project_message_user` | A coordinator or a conductor-owned helper can show a Markdown message in the main chat. This creates a visible entry with the sender and model. It neither posts publicly nor starts a model turn. Use normal Codex approval requests for privileged actions. |
+| `project_settings` | Every role can read local worker and subagent limits and active counts, configured model defaults, sandbox for the caller, approval mode and enabled model IDs and efforts. Active side chat replies use subagent slots. Pass `{}` for the first 25 models and `{"offset":25}` for the next page. |
+| `project_multiplayer` | The host conductor and coordinators can use `status` to see client worker capacity, workers and imported Git refs, or `sync` to exchange commits with connected clients. Private invites stay out of tool results. |
 | `project_memory` | `read` shared instructions, paths and notes. Long-lived agents can `append` notes. Only the user can edit the prompt library and standing instructions. |
 | `project_batch` | Combine 1–16 calls available to this agent. Batches cannot be nested. |
+
+## Refreshing context
+
+Each Codex session gets the applicable project context on first use. Later messages include only changed sections, including a notice if shared paths or notes were cleared. Use `project_settings` to check current settings, `project_memory` with `read` for shared context and `project_tasks` with `show` for full ticket details. These reads work in a batch. Settings queries omit account data, shell credentials, prompt text and shared notes.
+
+Codex fixes each session’s tools at creation. Resuming a thread keeps its original tools. If an older session lacks `project_settings` or a host supervisor lacks `project_multiplayer`, wait until the thread is idle and choose **New Codex Session…**. The previous chat stays in local history. The next message starts a fresh context with the current tools for that role.
 
 ## Batching
 
