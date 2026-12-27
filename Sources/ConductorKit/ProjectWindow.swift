@@ -158,7 +158,7 @@ final class ProjectWindow {
         presentedSheet = nil
     }
     let sideChats = SideChatSessions()
-    var inspectorVisible = false {
+    var inspectorVisible = true {
         didSet { if inspectorVisible { sideChats.visible = false } }
     }
     var board = [BoardPost]()
