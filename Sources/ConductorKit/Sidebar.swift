@@ -106,6 +106,7 @@ struct Sidebar: View {
             Divider()
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([project.location.root]) }
             Button("Project Settings…") { project.sheet = .settings(.project) }
+            Button("Mobile Control…") { project.sheet = .mobile }
         } label: {
             HStack(spacing: 9) {
                 Symbol("folder", size: 15, weight: .medium)

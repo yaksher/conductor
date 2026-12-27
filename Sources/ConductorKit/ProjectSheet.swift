@@ -11,6 +11,7 @@ struct ProjectSheet: View {
             DispatchSheet(project: project, role: role, parentID: parent, treeID: tree, ticketID: ticket)
         case .ticket(let ticket): TicketSheet(project: project, ticket: ticket)
         case .settings(let page): SettingsSheet(project: project, page: page)
+        case .mobile: MobileControlSheet(project: project)
         case .search: SearchSheet(project: project)
         case .schedule(let schedule): ScheduleSheet(project: project, existing: schedule)
         case .preview(let file, let root): HTMLPreview(file: file, root: root)

@@ -43,6 +43,18 @@ struct ProjectBar: View {
                 }
             }
             Spacer(minLength: 3)
+            if project.mobile.running {
+                Button { project.sheet = .mobile } label: {
+                    HStack(spacing: 4) {
+                        Symbol("iphone", size: 13)
+                        Text("\(project.mobile.devices.count)").monospacedDigit()
+                    }.padding(5)
+                }
+                .buttonStyle(HoverStyle())
+                .foregroundStyle(project.mobile.allowsApprovals ? Color.warn : Color.brand)
+                .accessibilityLabel("Mobile control on, \(project.mobile.devices.count) paired devices")
+                .help("Manage mobile control for this project")
+            }
             if project.state.activeCount > 0 {
                 Button { project.select(.overview) } label: {
                     HStack(spacing: 6) {

@@ -36,6 +36,8 @@ struct StudioCommands: Commands {
             Button(studio.current?.state.paused == true ? "Resume Project" : "Pause Project") { studio.current?.togglePause() }
                 .keyboardShortcut("p", modifiers: [.shift, .command])
             Button("Preview HTML…") { studio.current?.chooseDemo() }
+            Button("Mobile Control…") { studio.current?.sheet = .mobile }
+                .disabled(studio.current == nil || studio.current?.sheet != nil)
             Button("Show in Finder") {
                 if let path = studio.current?.directory { NSWorkspace.shared.activateFileViewerSelecting([path]) }
             }
