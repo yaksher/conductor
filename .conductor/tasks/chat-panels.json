@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-839bcf29-66c",
   "createdAt" : "2026-12-27T04:34:46.696Z",
   "dependencies" : [
     "chat-thread"
@@ -11,5 +12,5 @@
   "parentID" : "chat",
   "status" : "todo",
   "title" : "Channel sidebar and split layout",
-  "updatedAt" : "2026-12-27T04:41:58.777Z"
+  "updatedAt" : "2026-12-27T05:26:26.811Z"
 }
