@@ -5,7 +5,7 @@
     "context-tool",
     "usage-meter"
   ],
-  "details" : "Ensure local-only usage and settings query cover enabled models, both slot limits and multiplayer. Verify session resets and tool versions.",
+  "details" : "Integrate settings dedup, project_settings and usage. Cover both capacities, enabled models and remote restrictions. Verify toolset version across new/resumed sessions with project_multiplayer and project_settings. Document when a fresh session is required. No account usage in shared state.",
   "id" : "combined-context",
   "labels" : [
 
@@ -13,5 +13,5 @@
   "parentID" : "combined-build",
   "status" : "todo",
   "title" : "Integrate prompt updates and account usage display",
-  "updatedAt" : "2026-12-27T01:17:36.006Z"
+  "updatedAt" : "2026-12-27T01:22:55.456Z"
 }

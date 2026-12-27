@@ -6,7 +6,7 @@
     "chat-media",
     "combined-context"
   ],
-  "details" : "Verify pin/reopen, live and historical media, links, agent states and combined build.",
+  "details" : "Integrate reviewed artifact branch. Exercise pins, history, live media, local and remote ticket agents, attachment paste scoped to main composer, private side-chat isolation and combined build.",
   "id" : "artifact-check",
   "labels" : [
     "P1"
@@ -14,5 +14,5 @@
   "parentID" : "artifacts",
   "status" : "todo",
   "title" : "Verify artifact flows and integrate into combined build",
-  "updatedAt" : "2026-12-27T01:21:10.230Z"
+  "updatedAt" : "2026-12-27T01:22:55.456Z"
 }

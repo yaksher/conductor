@@ -5,7 +5,7 @@
     "slot-explanations",
     "mp-check"
   ],
-  "details" : "Verify remote client model and capacity enforcement, review flow and side chats.",
+  "details" : "Preserve multiplayer status, side chats, reservation counts and model catalog on snapshot, mayRun and isSuspended restrictions in scheduler, optional session persistence, approval lifetime on shutdown, local enabled model validation at remote dispatch. Verify remote roles and existing session behavior. Never expose invite via tools.",
   "id" : "combined-mp",
   "labels" : [
 
@@ -13,5 +13,5 @@
   "parentID" : "combined-build",
   "status" : "todo",
   "title" : "Integrate multiplayer with local models and capacity settings",
-  "updatedAt" : "2026-12-27T01:13:50.748Z"
+  "updatedAt" : "2026-12-27T01:22:55.456Z"
 }
