@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-8dcf8454-0c9",
   "createdAt" : "2026-12-27T01:01:02.831Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "multiplayer",
   "status" : "todo",
   "title" : "Implement host and client orchestration, board and remote routing",
-  "updatedAt" : "2026-12-27T01:01:02.832Z"
+  "updatedAt" : "2026-12-27T01:01:03.213Z"
 }
