@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T04:57:05.117Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. ProjectEngine serializes human chat writes through ProjectJournal. Scope general, named channels and participant-only DMs to project and multiplayer identity. Derive sender from authenticated connection. Assign host sequence and deduplicate by sender and message UUID. Default agent access off. Only host confirmation publishes a channel's history and subsequent posts. Persist publication with a unique source ID. Disable stops future publication. Exclude DMs entirely. Test duplicate delivery, restart, re-enable, forged sender and third-party access.",
+  "id" : "chat-core-v2",
+  "labels" : [
+
+  ],
+  "parentID" : "chat",
+  "status" : "todo",
+  "title" : "Host chat and board sharing",
+  "updatedAt" : "2026-12-27T04:57:05.118Z"
+}

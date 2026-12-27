@@ -1,7 +1,7 @@
 {
   "createdAt" : "2026-12-27T04:34:46.696Z",
   "dependencies" : [
-    "chat-core"
+    "chat-core-v2"
   ],
   "details" : "P0. Authenticate peer identity on host before filtering channel lists, history, unread and live events. Replay bounded pages by cursor on reconnect. Exercise three peers, proving no third-party DM payload or metadata, no duplicate after lost acknowledgement and no cross-project replay.",
   "id" : "chat-wire",
@@ -11,5 +11,5 @@
   "parentID" : "chat",
   "status" : "todo",
   "title" : "Peer chat delivery",
-  "updatedAt" : "2026-12-27T04:41:58.777Z"
+  "updatedAt" : "2026-12-27T04:57:05.117Z"
 }

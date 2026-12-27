@@ -1,10 +1,10 @@
 {
   "createdAt" : "2026-12-27T04:34:46.696Z",
   "dependencies" : [
-    "chat-core",
+    "chat-core-v2",
     "chat-client",
     "chat-wire",
-    "chat-editor",
+    "chat-editor-v2",
     "chat-render",
     "chat-run",
     "chat-panels",
@@ -18,5 +18,5 @@
   "parentID" : "chat",
   "status" : "todo",
   "title" : "Release and cross-client checks",
-  "updatedAt" : "2026-12-27T04:41:03.949Z"
+  "updatedAt" : "2026-12-27T04:57:05.117Z"
 }

@@ -10,7 +10,7 @@
 
   ],
   "parentID" : "menu-recovery",
-  "status" : "inProgress",
+  "status" : "cancelled",
   "title" : "Handle transient startup status and stale enabled registration",
-  "updatedAt" : "2026-12-27T04:50:41.244Z"
+  "updatedAt" : "2026-12-27T04:57:05.117Z"
 }

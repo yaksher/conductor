@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T04:57:05.117Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. 12h default, 1/3/7 days, explicit renewal of valid sessions, consistent cookie and UI, maintain revocation, replay and expiry. Build and test.",
+  "id" : "phone-renew-v2",
+  "labels" : [
+
+  ],
+  "parentID" : "phone-extension",
+  "status" : "todo",
+  "title" : "Implement and test phone timeout and renewal",
+  "updatedAt" : "2026-12-27T04:57:05.118Z"
+}
