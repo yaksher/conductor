@@ -11,6 +11,7 @@ struct ProjectBar: View {
         case .overview: "Overview"
         case .tickets: "Tickets"
         case .board: "Message board"
+        case .humanChat: "Multiplayer chat"
         }
     }
     private var branch: String { project.workspace?.git.branch ?? project.branch }
@@ -35,6 +36,22 @@ struct ProjectBar: View {
             if !narrow {
                 Text(title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
                     .truncationMode(.middle).frame(minWidth: 45, alignment: .leading)
+            }
+            if project.splitChannelID != nil {
+                Menu {
+                    ForEach(project.humanChat.channels) { channel in
+                        if channel.id != project.splitChannelID {
+                            Button { project.select(.humanChat(channel.id)) } label: {
+                                Label(channel.name, systemImage: channel.isDirect ? "person.circle" : "number")
+                            }
+                        }
+                    }
+                    Divider()
+                    ForEach(project.visibleAgents) { agent in
+                        Button(agent.name) { project.show(agent.id) }
+                    }
+                } label: { Symbol("arrow.left.arrow.right", size: 13) }
+                    .discreetMenu().help("Switch main conversation").accessibilityLabel("Switch main conversation")
             }
             if project.selectedID != nil {
                 Menu {
@@ -127,7 +144,8 @@ struct ProjectBar: View {
                 } else {
                     IconButton("arrow.clockwise", "Refresh") {
                         project.refreshBranch()
-                        if project.page == .board { project.loadBoard() }
+                        if case .humanChat = project.page { project.humanChat.reload() }
+                        else if project.page == .board { project.loadBoard() }
                         else if !project.remoteMode { project.run { try await project.client.refreshTickets() } }
                     }
                 }
