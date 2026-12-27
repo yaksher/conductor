@@ -16,13 +16,30 @@ private struct SideRead: Codable, Sendable {
     var arguments: JSONValue = .null
 }
 
+/// The local endpoint lets a fixture exercise both directions with the same
+/// encoded payloads and no live sockets, credentials or project data.
+struct SideChatEndpoint: Sendable {
+    let role: DaemonRole
+    var local: DaemonService.Handler?
+
+    func call<Request: Encodable & Sendable, Reply: Decodable & Sendable>(
+        _ method: String, _ request: Request, as: Reply.Type = Reply.self
+    ) async throws -> Reply {
+        if let local {
+            let data = try await local(method, DaemonRPC.encode(request))
+            return try DaemonRPC.decode(Reply.self, from: data)
+        }
+        return try await DaemonRPC.call(role, method, request)
+    }
+}
+
 /// Never send a checkout or a transcript selector to the helper. The grant
 /// references the original engine-side read closure for one running reply.
 actor HostSideChat {
     static let shared = HostSideChat()
     private var grants = [UUID: SideAccess]()
 
-    func reply(_ chat: SideChat) async throws -> String {
+    func reply(_ chat: SideChat, via management: SideChatEndpoint = .init(role: .management)) async throws -> String {
         try Task.checkCancellation()
         guard let access = chat.access else { throw SideChatFailure.isolation }
         let token = UUID()
@@ -32,7 +49,7 @@ actor HostSideChat {
         // Await the terminal reply even during cancellation. The engine must
         // not reuse this subagent slot before the dedicated server has exited.
         let pending = Task {
-            try await DaemonRPC.call(.management, "side.reply", SideReplyRequest(token: token, chat: chat), as: SideReply.self)
+            try await management.call("side.reply", SideReplyRequest(token: token, chat: chat), as: SideReply.self)
         }
         return try await withTaskCancellationHandler {
             switch try await pending.value {
@@ -40,13 +57,13 @@ actor HostSideChat {
             case .failure(let error): throw error
             }
         } onCancel: {
-            Task { await self.cancel(token) }
+            Task { await self.cancel(token, via: management) }
         }
     }
 
-    private func cancel(_ token: UUID) async {
+    private func cancel(_ token: UUID, via management: SideChatEndpoint) async {
         grants[token] = nil
-        _ = try? await DaemonRPC.call(.management, "side.cancel", token, as: DaemonEmpty.self)
+        _ = try? await management.call("side.cancel", token, as: DaemonEmpty.self)
     }
 
     func handle(_ payload: Data) async throws -> Data {
@@ -62,6 +79,14 @@ actor HostSideChat {
 actor ManagementSideChats {
     private var running = [UUID: Task<SideReply, Never>]()
     private var stopping = false
+    private let host: SideChatEndpoint
+    private let answer: @Sendable (SideChat) async throws -> String
+
+    init(host: SideChatEndpoint = .init(role: .host),
+         answer: @escaping @Sendable (SideChat) async throws -> String = { try await CodexProvider.sideChatReply($0) }) {
+        self.host = host
+        self.answer = answer
+    }
 
     func handle(_ method: String, _ payload: Data) async throws -> Data {
         if method == "side.cancel" {
@@ -72,17 +97,17 @@ actor ManagementSideChats {
         let request = try DaemonRPC.decode(SideReplyRequest.self, from: payload)
         let token = request.token
         guard !stopping, running[token] == nil else { throw SideChatFailure.isolation }
-        let task = Task<SideReply, Never> {
+        let task = Task<SideReply, Never> { [host, answer] in
             do {
                 // Cancellation can arrive before this RPC. Check the grant
                 // after registering the task but before starting a process.
-                _ = try await DaemonRPC.call(.host, "side.read", SideRead(token: token), as: DaemonEmpty.self)
+                _ = try await host.call("side.read", SideRead(token: token), as: DaemonEmpty.self)
                 try Task.checkCancellation()
                 var chat = request.chat
                 chat.access = SideAccess { tool, arguments in
-                    try await DaemonRPC.call(.host, "side.read", SideRead(token: token, tool: tool, arguments: arguments))
+                    try await host.call("side.read", SideRead(token: token, tool: tool, arguments: arguments))
                 }
-                return .answer(try await CodexProvider.sideChatReply(chat))
+                return .answer(try await answer(chat))
             } catch { return .failure((error as? SideChatFailure) ?? .noAnswer) }
         }
         running[token] = task
