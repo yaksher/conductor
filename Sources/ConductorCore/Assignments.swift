@@ -44,7 +44,7 @@ extension ProjectEngine {
         }
         try settings.prompts.validate(standingInstructions: settings.instructions)
         guard settings.sharedFiles.allSatisfy({ path in
-            let file = URL(fileURLWithPath: path, relativeTo: location.root).standardizedFileURL.resolvingSymlinksInPath()
+            let file = location.root.appendingPathComponent(path).standardizedFileURL.resolvingSymlinksInPath()
             return !path.hasPrefix("/") && file.path.hasPrefix(location.root.path + "/")
         }) else { throw ConductorError("Shared files must be inside the project.") }
         let updated = ModelCatalog(catalog.available, settings: settings)
@@ -77,6 +77,7 @@ extension ProjectEngine {
 
     public func refreshTickets() throws {
         try writable()
+        guard !isClient else { return }
         let result = try ticketStore.load()
         if result != tickets {
             tickets = result
@@ -97,6 +98,7 @@ extension ProjectEngine {
     }
 
     @discardableResult func saveTasks(_ edits: [Ticket]) throws -> [Ticket] {
+        guard !isClient else { throw ConductorError("The hosting conductor owns the project tickets.") }
         let saved = try ticketStore.saveBatch(edits)
         for ticket in saved { ticketByID[ticket.id] = ticket }
         tickets = ticketByID.values.sorted { $0.createdAt == $1.createdAt ? $0.id < $1.id : $0.createdAt < $1.createdAt }
@@ -106,7 +108,16 @@ extension ProjectEngine {
     /// Ticket edits can also come from Git. Keep blocked work in the queue but
     /// retire obsolete requests before a future resume can run them.
     func reconcileTicketQueues() {
-        for agent in state.agents.values where !agent.retired {
+        if !isClient, let jobs = state.remoteJobs {
+            for job in jobs.values {
+                guard let key = job.ticket else { continue }
+                if ticketByID[key]?.status == .cancelled || ticketByID[key]?.assignee != job.agent {
+                    do { try endRemoteReservation(job, reason: "The host cancelled or reassigned the ticket.") }
+                    catch { issue(error.localizedDescription) }
+                }
+            }
+        }
+        for agent in state.agents.values where !agent.retired && mayRun(agent) {
             for message in agent.queue {
                 guard let id = message.ticketID else { continue }
                 if let ticket = ticketByID[id], ticket.assignee == agent.id,
@@ -114,7 +125,8 @@ extension ProjectEngine {
                 dropQueued(message, from: agent.id, reason: "Ticket \(id) was closed or reassigned")
             }
             if let id = agent.assignment?.ticketID,
-               ticketByID[id]?.status == .cancelled, agent.run != nil {
+               ticketByID[id]?.status == .cancelled || (agent.multiplayerJob != nil && ticketByID[id]?.assignee != agent.id),
+               agent.run != nil {
                 state.agents[agent.id]?.run?.discardOnInterrupt = true
                 requestInterrupt(agent.id)
             }
@@ -123,7 +135,7 @@ extension ProjectEngine {
 
     public func submit(_ text: String, to id: String = Agent.mainID, files: [URL] = [], steer: Bool = true) throws {
         try writable()
-        guard let agent = state.agents[id], !agent.retired else { throw ConductorError("This agent has finished.") }
+        guard let agent = state.agents[id], !agent.retired, mayRun(agent) else { throw ConductorError("This agent is unavailable.") }
         guard !text.trimmed.isEmpty || !files.isEmpty else { throw ConductorError("Enter a message.") }
         guard text.utf8.count <= 512 * 1024 else { throw ConductorError("Attach larger inputs as files.") }
         let message = DispatchMessage(text.trimmed, origin: .user, files: files, steer: steer && agent.run != nil)
@@ -136,13 +148,13 @@ extension ProjectEngine {
         if let workspace = agent.workspaceID, blockedWorkspaces.contains(workspace) {
             throw ConductorError("This worktree is being removed.")
         }
-        let sender = message.from.flatMap { state.agents[$0] }
+        let sender = message.from.flatMap { state.agents[$0] ?? multiplayer.status.agent($0)?.agent }
         var message = message
         if sender != nil || message.origin == .direct {
-            message.author = MessageAuthor(sender)
+            message.author = message.author ?? MessageAuthor(sender)
             message.tags = post?.tags
         }
-        if message.origin == .assignment { message.parentAssignmentID = sender?.assignment?.id }
+        if message.origin == .assignment, message.parentAssignmentID == nil { message.parentAssignmentID = sender?.assignment?.id }
         let kind: TranscriptItem.Kind = switch message.origin {
         case .user: .user
         case .direct: .direct
@@ -162,7 +174,7 @@ extension ProjectEngine {
         do {
             let (saved, added) = try journal.transaction {
                 try journal.save(state)
-                return (showInChat ? try journal.put(item) : nil, try post.map(journal.post))
+                return (showInChat ? try journal.put(item) : nil, try post.map { try journal.post($0, session: state.participation?.key) })
             }
             if let saved { output.yield(.items([saved])) }
             if let added { output.yield(.post(added)) }
@@ -181,9 +193,12 @@ extension ProjectEngine {
         try await delegate(assignment, originatingRun: nil)
     }
 
-    func delegate(_ assignment: Assignment, originatingRun: String?) async throws -> Agent {
+    func delegate(_ assignment: Assignment, originatingRun: String?, incoming: MultiplayerJob? = nil) async throws -> Agent {
         try writable()
-        guard let parent = state.agents[assignment.parentID], !parent.retired else {
+        let session = state.participation?.key
+        let generation = multiplayer.generation
+        let source = incoming == nil ? state.agents[assignment.parentID] : multiplayer.status.agent(assignment.parentID)?.agent
+        guard let parent = source, !parent.retired, incoming != nil || mayRun(parent) else {
             throw ConductorError("The parent agent is unavailable.")
         }
         let name = assignment.name.trimmed
@@ -204,7 +219,8 @@ extension ProjectEngine {
         let model = assignment.model == ModelSelection() ?
             state.settings.selection(for: assignment.role, catalog: catalog) : assignment.model
         try catalog.validate(model)
-        let id = uniqueID(assignment.role.rawValue)
+        let id = incoming?.agent ?? ((session == nil ? "" : multiplayer.status.machineID + "-") + uniqueID(assignment.role.rawValue))
+        let base = incoming == nil ? nil : multiplayer.status.base
         var workspace: Workspace?
         var newTree = false
         if assignment.role == .worker {
@@ -217,7 +233,8 @@ extension ProjectEngine {
             } else {
                 let workspaceID = uniqueID("wt")
                 let git = try await Task.detached(priority: .userInitiated) { [worktrees] in
-                    try worktrees.create(id: workspaceID, title: name)
+                    if let base { return try worktrees.create(id: workspaceID, title: name, base: base) }
+                    return try worktrees.create(id: workspaceID, title: name)
                 }.value
                 workspace = Workspace(id: workspaceID, name: name, git: git)
                 newTree = true
@@ -238,10 +255,17 @@ extension ProjectEngine {
         let path = parent.path + treePath + "/" + (name.slug.isEmpty ? assignment.role.rawValue : name.slug) + "-" + id.suffix(5)
         var worker = Agent(id: id, name: name, path: path, role: assignment.role, parentID: parent.id,
                            workspaceID: workspace?.id, model: model)
+        if let session {
+            worker.multiplayerSession = session
+            worker.multiplayerJob = incoming
+            worker.path = "/main/" + multiplayer.status.machineID + "/" + id
+        }
         if newTree, let workspace { state.workspaces.append(workspace) }
         do {
             try writable()
             try Task.checkCancellation()
+            guard session == state.participation?.key, session == nil || generation == multiplayer.generation,
+                  mayRun(worker), state.agents[id] == nil else { throw ConductorError("The active session changed.") }
             // Settings or account availability may change while Git creates the worktree.
             if newTree {
                 if assignment.model == .init() {
@@ -257,7 +281,11 @@ extension ProjectEngine {
             }
             var text = assignment.prompt.trimmed
             var ticketID = assignment.ticketID
-            if let key = ticketID {
+            if let incoming {
+                guard incoming.ticket == ticketID, let ticketID, ticketByID[ticketID]?.assignee == id else {
+                    throw ConductorError("The host ticket has changed.")
+                }
+            } else if let key = ticketID {
                 let ticket = try assignTicket(key, to: id, from: parent.id)
                 if text.isEmpty { text = ticket.title + "\n\n" + ticket.details }
             } else if assignment.role == .worker, !text.isEmpty {
@@ -266,12 +294,18 @@ extension ProjectEngine {
             }
             state.agents[id] = worker
             if !text.isEmpty {
-                try enqueue(DispatchMessage(text, origin: .assignment, from: parent.id, ticketID: ticketID), to: id)
+                var message = DispatchMessage(text, origin: .assignment, from: parent.id, ticketID: ticketID)
+                if let incoming {
+                    message.author = MessageAuthor(parent, machine: "host")
+                    message.parentAssignmentID = incoming.parentAssignment
+                }
+                try enqueue(message, to: id)
             } else {
                 if worker.role == .coordinator { state.agents[id]?.automaticPause = .idle }
                 checkpoint()
             }
             worker = state.agents[id] ?? worker
+            if incoming != nil { return worker }
             record(TranscriptItem(agentID: parent.id, kind: .notice, text: "Dispatched \(name)", detail: worker.path),
                    linked: id)
             return worker
@@ -294,12 +328,13 @@ extension ProjectEngine {
         guard var ticket = ticketByID[ticketID], ![.done, .cancelled].contains(ticket.status) else {
             throw ConductorError("Choose an open ticket.")
         }
-        guard !state.agents.values.contains(where: { $0.run?.message.ticketID == ticketID || $0.assignment?.ticketID == ticketID }) else {
+        guard state.remoteJobs?.values.contains(where: { $0.ticket == ticketID }) != true,
+              !state.agents.values.contains(where: { mayRun($0) && ($0.run?.message.ticketID == ticketID || $0.assignment?.ticketID == ticketID) }) else {
             throw ConductorError("This ticket is already running. Stop its worker before reassigning it.")
         }
         ticket.assignee = id
         let saved = try saveTasks([ticket])[0]
-        for agent in state.agents.values {
+        for agent in state.agents.values where mayRun(agent) {
             for old in agent.queue where old.ticketID == ticketID {
                 // Keep the same lead waiting for the replacement. A different
                 // lead needs a result so it can finish its own assignment.
@@ -312,7 +347,7 @@ extension ProjectEngine {
 
     public func assign(ticketID: String, to id: String, prompt: String = "", from parent: String = Agent.mainID) throws {
         try writable()
-        guard let target = state.agents[id], !target.retired, target.role != .subagent else {
+        guard !isClient, let target = state.agents[id], mayRun(target), !target.retired, target.role != .subagent else {
             throw ConductorError("Choose an available worker or coordinator.")
         }
         guard state.agents[parent]?.role.isCoordinator == true, id != parent,
@@ -361,7 +396,7 @@ extension ProjectEngine {
         pump()
     }
 
-    private func dropQueued(_ message: DispatchMessage, from id: String, reason: String, notifyParent: Bool = true) {
+    func dropQueued(_ message: DispatchMessage, from id: String, reason: String, notifyParent: Bool = true) {
         guard var agent = state.agents[id], agent.queue.contains(where: { $0.id == message.id }) else { return }
         agent.queue.removeAll { $0.id == message.id }
         var assignment = ActiveAssignment(message)
@@ -377,6 +412,10 @@ extension ProjectEngine {
         }
         state.agents[id] = agent
         record(TranscriptItem(agentID: id, kind: .notice, text: reason, detail: message.text.limited(160)))
+        if let job = agent.multiplayerJob, message.ticketID == job.ticket {
+            saveResult(job, text: reason, success: false)
+            return
+        }
         // A waiting parent must be told when a child is removed before it runs.
         if notifyParent, let assignment, let parentID = assignment.parentAssignmentID,
            let parent = state.agents[assignment.sender], parent.assignment?.id == parentID {
@@ -391,7 +430,7 @@ extension ProjectEngine {
 
     public func schedule(_ schedule: ProjectSchedule) throws {
         try writable()
-        guard state.agents[schedule.agentID]?.retired == false, !schedule.title.trimmed.isEmpty, !schedule.prompt.trimmed.isEmpty,
+        guard !isClient, state.agents[schedule.agentID]?.retired == false, !schedule.title.trimmed.isEmpty, !schedule.prompt.trimmed.isEmpty,
               (schedule.intervalMinutes ?? 1) >= 1 else { throw ConductorError("Specify a title, prompt, and active thread.") }
         state.schedules.removeAll { $0.id == schedule.id }
         state.schedules.append(schedule)

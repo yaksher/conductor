@@ -17,6 +17,7 @@
     <key>NSDesktopFolderUsageDescription</key><string>Open projects you choose on your Desktop.</string>
     <key>NSDocumentsFolderUsageDescription</key><string>Open projects you choose in Documents.</string>
     <key>NSDownloadsFolderUsageDescription</key><string>Open projects you choose in Downloads.</string>
+    <key>NSLocalNetworkUsageDescription</key><string>Connect to other Macs on your network to share project updates and tasks when you choose to host or join a multiplayer session.</string>
     <key>CFBundleDocumentTypes</key>
     <array>
         <dict>

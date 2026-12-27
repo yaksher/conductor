@@ -39,6 +39,63 @@ final class KitTests: XCTestCase {
     }
 
     @MainActor
+    func testReopenedRemoteProjectKeepsLocalConductorOutOfNavigationUntilDetach() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let client = ProjectLocation(root: root.appendingPathComponent("Client"), storage: root.appendingPathComponent("State"))
+        try FileManager.default.createDirectory(at: client.root, withIntermediateDirectories: true)
+        let git = try GitCommand(root: client.root)
+        try git.run(["init", "--quiet", "--template=", "--initial-branch=main"])
+        try git.run(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "core.hooksPath=/dev/null",
+                     "commit", "--quiet", "--allow-empty", "--no-gpg-sign", "-m", "Fixture"])
+        let participation = Participation(host: "fixture", project: UUID().uuidString, machineID: "fixture-client", name: "Client")
+        let coordinator = Agent(id: "local-coordinator", name: "Local coordinator", path: "/main/local-coordinator",
+                                role: .coordinator, parentID: Agent.mainID)
+        var worker = Agent(id: "remote-worker", name: "Remote worker", path: "/main/client/worker", role: .worker)
+        worker.multiplayerSession = participation.key
+        do {
+            let journal = try ProjectJournal(storage: client.storage)
+            var state = ProjectState()
+            state.participation = participation
+            state.agents[coordinator.id] = coordinator
+            state.agents[worker.id] = worker
+            try journal.save(state)
+            try journal.put(.init(agentID: Agent.mainID, kind: .user, text: "Original main thread"))
+            try journal.put(.init(agentID: coordinator.id, kind: .assistant, text: "Original coordinator thread"))
+        }
+
+        let engine = try await ProjectEngine.open(client)
+        let restored = await engine.snapshot()
+        let project = ProjectWindow(engine: engine, initial: restored)
+        XCTAssertEqual(restored.multiplayer.mode, .disconnected)
+        XCTAssertTrue(restored.multiplayer.isRemote)
+        XCTAssertEqual(project.page, .overview)
+        project.show(Agent.mainID)
+        XCTAssertEqual(project.page, .overview)
+        project.show(coordinator.id)
+        XCTAssertEqual(project.page, .overview)
+        XCTAssertEqual(project.visibleAgents.map(\.id), [worker.id])
+        let matches = try await ProjectMatches.find("", in: restored)
+        XCTAssertEqual(matches.agents.map(\.id), [worker.id])
+
+        await engine.disconnectMultiplayer()
+        let disconnected = await engine.snapshot()
+        XCTAssertTrue(disconnected.multiplayer.isRemote)
+        await engine.leaveMultiplayer()
+        let detached = await engine.snapshot()
+        let localProject = ProjectWindow(engine: engine, initial: detached)
+        XCTAssertEqual(detached.multiplayer.mode, .solo)
+        XCTAssertFalse(detached.multiplayer.isRemote)
+        XCTAssertEqual(localProject.page, .conversation(Agent.mainID))
+        XCTAssertEqual(Set(localProject.visibleAgents.map(\.id)), [Agent.mainID, coordinator.id])
+        let mainHistory = try await engine.history(Agent.mainID)
+        let coordinatorHistory = try await engine.history(coordinator.id)
+        XCTAssertEqual(mainHistory.map(\.text), ["Original main thread"])
+        XCTAssertEqual(coordinatorHistory.map(\.text), ["Original coordinator thread"])
+        await engine.shutdown()
+    }
+
+    @MainActor
     func testDraftAndStreamingViewportRemainIndependent() {
         let draft = Draft()
         draft.text = "Do not change this.\n" + String(repeating: "本", count: 1024)

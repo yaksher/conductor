@@ -11,6 +11,8 @@ struct ProjectMatches: Sendable {
         var matches = Self()
         for agent in snapshot.state.agents.values {
             try Task.checkCancellation()
+            guard snapshot.state.isCurrentMember(agent),
+                  snapshot.multiplayer.mode != .joining || snapshot.multiplayer.isRemote else { continue }
             if query.isEmpty || agent.name.localizedCaseInsensitiveContains(query) ||
                 agent.path.localizedCaseInsensitiveContains(query) {
                 if matches.agents.count == 8, let last = matches.agents.last, last.createdAt <= agent.createdAt { continue }
@@ -97,7 +99,10 @@ struct SearchSheet: View {
                 guard let found = try? await local, !Task.isCancelled, query == text.clean else { return }
                 agents = found.agents
                 matches = found.tickets
-                results = rows
+                results = rows.filter { row in
+                    snapshot.state.agents[row.agentID].map(snapshot.state.isCurrentMember) == true &&
+                        (snapshot.multiplayer.mode != .joining || snapshot.multiplayer.isRemote)
+                }
                 displayedQuery = query
                 if submittedQuery == query { submittedQuery = nil; openFirst() }
             }

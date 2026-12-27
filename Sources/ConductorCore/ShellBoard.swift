@@ -142,7 +142,13 @@ public enum ShellBoard {
             text.components(separatedBy: .controlCharacters).joined(separator: " ")
         }
         if command == "tasks" {
-            let tickets = try TicketStore(root: location.root).load()
+            let tickets: [Ticket]
+            if let journal = try? ProjectJournal(storage: location.storage, readOnly: true),
+               let session = try journal.load().participation {
+                tickets = try journal.cached([Ticket].self, name: session.key) ?? []
+            } else {
+                tickets = try TicketStore(root: location.root).load()
+            }
             return try (ready ? TicketStore.ready(in: tickets) : tickets).map {
                 if raw { return try json($0) }
                 return [$0.id, $0.status.rawValue, $0.assignee ?? "-", line($0.title)].joined(separator: "\t")
@@ -150,27 +156,33 @@ public enum ShellBoard {
         }
         guard ["agents", "board", "post", "dm"].contains(command) else { throw ConductorError(help) }
         let journal = try ProjectJournal(storage: location.storage, readOnly: true)
+        let state = try journal.load()
         if command == "board" {
             let dates = ISO8601DateFormatter()
-            return try journal.posts(limit: limit).map { post in
+            return try journal.posts(limit: limit, session: state.participation?.key).map { post in
                 if raw { return try json(post) }
                 let route = post.sender + (post.recipient.map { " → " + $0 } ?? "")
                 let tags = post.tags.map { "#" + $0 }.joined(separator: " ")
                 return [String(post.sequence), dates.string(from: post.timestamp), route, tags, line(post.text)].joined(separator: "\t")
             }.joined(separator: "\n")
         }
-        let state = try journal.load()
+        let remote = try journal.cached([MultiplayerAgent].self, name: "agents") ?? []
         let agent = env["CONDUCTOR_AGENT"].flatMap { state.agents[$0] }
         if command == "agents" {
-            return try state.orderedAgents.filter { !local || $0.workspaceID == agent?.workspaceID }.map { peer in
-                let info = ["path": peer.path, "status": peer.status, "id": peer.id,
+            let members = state.orderedAgents.filter(state.isCurrentMember) + (local ? [] : remote.map(\.agent))
+            return try members.filter { !local || $0.workspaceID == agent?.workspaceID }.map { peer in
+                let status = remote.first(where: { $0.id == peer.id })?.status ?? peer.status
+                let info = ["path": peer.path, "status": status, "id": peer.id,
                             "role": peer.role.rawValue, "workspace": peer.workspaceID ?? "root", "name": peer.name]
                 if raw { return try json(info) }
-                return [peer.path, peer.status, peer.role.rawValue, peer.workspaceID ?? "root", line(peer.name)].joined(separator: "\t")
+                return [peer.path, status, peer.role.rawValue, peer.workspaceID ?? "root", line(peer.name)].joined(separator: "\t")
             }.joined(separator: "\n")
         }
         guard !supplied, let agent else { throw ConductorError("Posting requires a current Conductor agent shell.") }
-        if command == "dm", target.flatMap({ state.agent($0) }) == nil { throw ConductorError("Unknown recipient. Run agents to list paths.") }
+        if command == "dm", target.flatMap({ state.agent($0) }) == nil,
+           !remote.contains(where: { $0.id == target || $0.path == target }) {
+            throw ConductorError("Unknown recipient. Run agents to list paths.")
+        }
         let body = (args.count == 1 && args.first == "-" ? stdin() : args.joined(separator: " ")).trimmed
         guard !body.isEmpty, body.utf8.count <= 32_768, tags.count <= 16, tags.allSatisfy({ $0.utf8.count <= 40 }) else {
             throw ConductorError("Supply a message up to 32 KiB with up to 16 tags of 40 bytes each.")

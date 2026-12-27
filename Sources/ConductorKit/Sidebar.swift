@@ -9,7 +9,7 @@ struct Sidebar: View {
     private var state: ProjectState { project.state }
 
     var body: some View {
-        let agents = state.orderedAgents
+        let agents = project.visibleAgents
         let coordinators = agents.filter { $0.role == .coordinator && !$0.retired }
         let archived = agents.filter { $0.retired && $0.role != .subagent }
         let workers = Dictionary(grouping: agents.filter { $0.role == .worker && !$0.retired }, by: \.workspaceID)
@@ -17,7 +17,9 @@ struct Sidebar: View {
             HStack(spacing: 4) {
                 Spacer()
                 IconButton("sidebar.left", "Hide sidebar (⌃⌘S)") { studio.sidebarVisible = false }
-                IconButton("square.and.pencil", "New worker (⌘N)") { project.addWorker() }
+                if !project.remoteMode {
+                    IconButton("square.and.pencil", "New worker (⌘N)") { project.addWorker() }
+                }
             }
             .foregroundStyle(Color.mutedInk)
             .padding(.trailing, 12).frame(height: 47)
@@ -35,27 +37,33 @@ struct Sidebar: View {
             Line().padding(.vertical, 12).padding(.horizontal, 17)
             OverflowScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
-                    agentRow(state.conductor)
-                    ForEach(coordinators) { agent in agentRow(agent) }
-                    Button {
-                        project.sheet = .dispatch(.coordinator, parent: Agent.mainID, workspace: nil, ticket: nil)
-                    } label: {
-                        HStack(spacing: 8) {
-                            Symbol("plus", size: 13)
-                            Text("Add coordinator")
-                            Spacer()
-                        }.padding(.horizontal, 10).frame(height: 31)
-                    }.buttonStyle(HoverStyle()).foregroundStyle(Color.mutedInk)
+                    if !project.remoteMode {
+                        agentRow(state.conductor)
+                        ForEach(coordinators) { agent in agentRow(agent) }
+                        Button {
+                            project.sheet = .dispatch(.coordinator, parent: Agent.mainID, workspace: nil, ticket: nil)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Symbol("plus", size: 13)
+                                Text("Add coordinator")
+                                Spacer()
+                            }.padding(.horizontal, 10).frame(height: 31)
+                        }.buttonStyle(HoverStyle()).foregroundStyle(Color.mutedInk)
+                    }
                     HStack {
                         GroupHeading("Worktrees")
                         Spacer()
-                        IconButton("plus", "New worktree and worker", size: 13) { project.addWorker() }
+                        if !project.remoteMode {
+                            IconButton("plus", "New worktree and worker", size: 13) { project.addWorker() }
+                        }
                     }.padding(.leading, 10).padding(.trailing, 5).padding(.top, 18).foregroundStyle(Color.mutedInk)
-                    if state.workspaces.isEmpty {
-                        Text("Delegated work will appear here.").font(.system(size: 12))
+                    let worktrees = state.workspaces.filter { !project.remoteMode || workers[$0.id] != nil }
+                    if worktrees.isEmpty {
+                        Text(project.remoteMode ? "Host assignments will appear here." : "Delegated work will appear here.")
+                            .font(.system(size: 12))
                             .foregroundStyle(Color.faintInk).padding(.horizontal, 10).padding(.top, 4)
                     }
-                    ForEach(state.workspaces) { tree in worktreeSection(tree, occupants: workers[tree.id] ?? []) }
+                    ForEach(worktrees) { tree in worktreeSection(tree, occupants: workers[tree.id] ?? []) }
                     if !archived.isEmpty {
                         Button { historyExpanded.toggle() } label: {
                             HStack {
@@ -177,7 +185,9 @@ struct Sidebar: View {
                     Spacer(minLength: 2)
                 }.frame(height: 29).padding(.leading, 6)
             }.buttonStyle(HoverStyle())
-            IconButton("plus", "Add a worker in \(tree.name)", size: 12) { project.addWorker(workspace: tree.id) }
+            if !project.remoteMode {
+                IconButton("plus", "Add a worker in \(tree.name)", size: 12) { project.addWorker(workspace: tree.id) }
+            }
         }.padding(.top, 3).padding(.trailing, 4).foregroundStyle(Color.mutedInk)
             .help(tree.git.branch)
             .contextMenu {
@@ -186,7 +196,9 @@ struct Sidebar: View {
                 Button("Copy Branch") { project.copy(tree.git.branch) }
                 Button("Copy Path") { project.copy(tree.git.path.path) }
                 Divider()
-                Button("Remove Worktree…", role: .destructive) { project.sheet = .remove(tree) }
+                if !project.remoteMode {
+                    Button("Remove Worktree…", role: .destructive) { project.sheet = .remove(tree) }
+                }
             }
         if !collapsed {
             ForEach(occupants) { agent in agentRow(agent, indent: 16) }
@@ -224,10 +236,10 @@ struct AgentMenu: View {
         Button("Open Thread") { project.show(agent.id) }
         Button("Copy Agent Path") { project.copy(agent.path) }
         if let thread = agent.threadID { Button("Copy Codex Thread ID") { project.copy(thread) } }
-        if agent.canStartFreshSession {
+        if project.canUseAgentControls && agent.canStartFreshSession {
             Button("New Codex Session…") { project.sheet = .freshSession(agent) }
         }
-        if !agent.retired {
+        if project.canUseAgentControls && !agent.retired {
             Divider()
             Button("Send Direct Message…") { project.sheet = .message(to: agent.id) }
             Button(agent.paused ? "Resume Thread" : "Pause Thread") {

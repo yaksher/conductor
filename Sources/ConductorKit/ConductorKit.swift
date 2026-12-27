@@ -187,6 +187,7 @@ enum Sheet: Identifiable {
     case preview(URL, root: URL)
     case diff(workspace: String?)
     case message(to: String?)
+    case multiplayer
     case freshSession(Agent)
     case remove(Workspace)
     var id: String {
@@ -199,6 +200,7 @@ enum Sheet: Identifiable {
         case .preview(let file, _): file.path
         case .diff: "changes"
         case .message: "message"
+        case .multiplayer: "multiplayer"
         case .freshSession(let agent): "session-\(agent.id)"
         case .remove: "remove"
         }

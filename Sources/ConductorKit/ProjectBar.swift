@@ -19,7 +19,8 @@ struct ProjectBar: View {
             if !studio.showingSidebar {
                 IconButton("sidebar.left", "Show sidebar (⌃⌘S)") { studio.toggleSidebar() }
             }
-            if let parent = project.agent.parentID, project.selectedID != nil {
+            if let parent = project.agent.parentID, project.selectedID != nil,
+               project.visibleAgents.contains(where: { $0.id == parent }) {
                 IconButton("chevron.left", "Go to parent") { project.show(parent) }
             }
             Text(title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
@@ -43,6 +44,15 @@ struct ProjectBar: View {
                 }
             }
             Spacer(minLength: 3)
+            Button { project.sheet = .multiplayer } label: {
+                let multiplayer = project.snapshot.multiplayer
+                Label(multiplayer.isRemote ? "Remote" : multiplayer.mode == .hosting ? "Hosting" : "Multiplayer",
+                      systemImage: "network")
+                    .font(.system(size: 12, weight: multiplayer.isRemote ? .semibold : .regular))
+                    .foregroundStyle(multiplayer.isRemote ? Color.brand : Color.mutedInk)
+                    .padding(.horizontal, 6).padding(.vertical, 4)
+                    .background(multiplayer.isRemote ? Color.brand.opacity(0.12) : .clear, in: Capsule())
+            }.buttonStyle(HoverStyle()).help("Multiplayer · \(project.snapshot.multiplayer.displayMode)")
             if project.snapshot.activeCount > 0 {
                 Button { project.select(.overview) } label: {
                     HStack(spacing: 6) {
@@ -75,7 +85,7 @@ struct ProjectBar: View {
                     IconButton("arrow.clockwise", "Refresh") {
                         project.refreshBranch()
                         if project.page == .board { project.loadBoard() }
-                        else { project.run { try await project.engine.refreshTickets() } }
+                        else if !project.remoteMode { project.run { try await project.engine.refreshTickets() } }
                     }
                 }
             }.foregroundStyle(Color.mutedInk)

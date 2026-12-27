@@ -74,25 +74,30 @@ struct TicketPage: View {
                         .frame(height: 30).padding(.horizontal, 12)
                         .background(Color.panel, in: RoundedRectangle(cornerRadius: 8))
                 }.discreetMenu()
-                Button { project.sheet = .ticket(.init(title: "")) } label: {
-                    Label("New ticket", systemImage: "plus")
-                }.buttonStyle(FilledStyle())
+                if !project.remoteMode {
+                    Button { project.sheet = .ticket(.init(title: "")) } label: {
+                        Label("New ticket", systemImage: "plus")
+                    }.buttonStyle(FilledStyle())
+                }
             }.padding(.horizontal, 24).padding(.top, 10).padding(.bottom, 17)
             if project.tickets.isEmpty {
                 ContentUnavailableView {
                     Label("No tickets yet", systemImage: "checklist")
                 } description: {
-                    Text("Ask Conductor to plan a feature, or create the first ticket here.")
+                    Text(project.remoteMode ? "Tickets appear here when the host shares its queue." :
+                         "Ask Conductor to plan a feature, or create the first ticket here.")
                 } actions: {
-                    Button("Go to Conductor") { project.show(Agent.mainID) }
+                    if !project.remoteMode { Button("Go to Conductor") { project.show(Agent.mainID) } }
                 }
             } else if let outline {
                 HStack {
                     Text("\(outline.matching) tickets").fontWeight(.medium).monospacedDigit()
                     Spacer()
-                    Text("Tracked in .conductor/tasks").foregroundStyle(Color.faintInk)
-                    IconButton("folder", "Show ticket files", size: 12) {
-                        NSWorkspace.shared.activateFileViewerSelecting([project.location.root.appendingPathComponent(".conductor/tasks")])
+                    Text(project.remoteMode ? "Host tickets" : "Tracked in .conductor/tasks").foregroundStyle(Color.faintInk)
+                    if !project.remoteMode {
+                        IconButton("folder", "Show ticket files", size: 12) {
+                            NSWorkspace.shared.activateFileViewerSelecting([project.location.root.appendingPathComponent(".conductor/tasks")])
+                        }
                     }
                 }.font(.callout).padding(.horizontal, 26).padding(.bottom, 5)
                 Line()
@@ -144,17 +149,22 @@ private struct TicketRow: View {
             if row.hasChildren {
                 IconButton(folded ? "chevron.right" : "chevron.down", folded ? "Expand" : "Collapse", size: 10, action: toggle)
             } else { Color.clear.frame(width: 25) }
-            Menu {
-                ForEach(TicketStatus.allCases, id: \.self) { value in
-                    Button {
-                        var change = ticket
-                        change.status = value
-                        project.run { try await project.engine.saveTickets([change]) }
-                    } label: { Label(value.title, systemImage: value.icon) }
-                }
-            } label: {
+            if project.remoteMode {
                 Symbol(ticket.status.icon, size: 15).foregroundStyle(ticket.status.color)
-            }.discreetMenu().help(ticket.status.title).accessibilityLabel(ticket.status.title)
+                    .help(ticket.status.title).accessibilityLabel(ticket.status.title)
+            } else {
+                Menu {
+                    ForEach(TicketStatus.allCases, id: \.self) { value in
+                        Button {
+                            var change = ticket
+                            change.status = value
+                            project.run { try await project.engine.saveTickets([change]) }
+                        } label: { Label(value.title, systemImage: value.icon) }
+                    }
+                } label: {
+                    Symbol(ticket.status.icon, size: 15).foregroundStyle(ticket.status.color)
+                }.discreetMenu().help(ticket.status.title).accessibilityLabel(ticket.status.title)
+            }
             Button { project.sheet = .ticket(ticket) } label: {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(ticket.title).font(.system(size: 13, weight: row.hasChildren ? .semibold : .medium))
@@ -168,18 +178,20 @@ private struct TicketRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 9)
                 .contentShape(Rectangle())
             }.buttonStyle(.plain)
-            if let id = ticket.assignee, let agent = project.state.agents[id] {
+            if let id = ticket.assignee, let agent = project.visibleAgents.first(where: { $0.id == id }) {
                 Button { project.show(id) } label: {
                     Label(agent.name, systemImage: agent.role.symbol).font(.callout).lineLimit(1)
                         .frame(maxWidth: 120, alignment: .trailing).padding(4)
                 }.buttonStyle(HoverStyle()).foregroundStyle(Color.mutedInk)
-            } else if !ticket.status.terminal {
+            } else if !ticket.status.terminal && !project.remoteMode {
                 Button("Assign") { project.addWorker(ticket: ticket.id) }.buttonStyle(.borderless)
             }
             Menu {
-                Button("Edit…") { project.sheet = .ticket(ticket) }
-                Button("New Child Ticket…") { project.sheet = .ticket(.init(title: "", parentID: ticket.id)) }
-                Button("Assign Worker…") { project.addWorker(ticket: ticket.id) }.disabled(ticket.status.terminal)
+                if !project.remoteMode {
+                    Button("Edit…") { project.sheet = .ticket(ticket) }
+                    Button("New Child Ticket…") { project.sheet = .ticket(.init(title: "", parentID: ticket.id)) }
+                    Button("Assign Worker…") { project.addWorker(ticket: ticket.id) }.disabled(ticket.status.terminal)
+                }
                 Button("Copy ID") { project.copy(ticket.id) }
             } label: { Symbol("ellipsis").frame(width: 19, height: 23) }
                 .discreetMenu().accessibilityLabel("Ticket actions")

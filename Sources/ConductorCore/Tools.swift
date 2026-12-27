@@ -60,10 +60,11 @@ enum ProjectTools {
         if role != .subagent {
             let roles = role == .worker ? ["subagent"] :
                 (role == .conductor ? ["worker", "coordinator", "subagent"] : ["worker", "coordinator"])
-            let fields: [String: JSONValue] = [
+            var fields: [String: JSONValue] = [
                 "role": choices(roles), "name": text, "prompt": text, "ticket": text, "workspace": text,
                 "target": text, "model": text, "effort": text
             ]
+            if role.isCoordinator { fields["machine"] = text }
             let direct = role == .conductor ? """
                 Use role subagent for a bounded, read-only task such as a review, question, or investigation. \
                 Supply a name, prompt and optionally model/effort. It reads the main checkout or the given workspace. \
@@ -78,10 +79,15 @@ enum ProjectTools {
                 Omit workspace for a new worktree or pass an existing workspace ID for collaborators. \
                 Use coordinator for read-only cross-tree oversight. To reuse a long-lived worker, pass target and \
                 ticket instead of name. A dependency-gated ticket waits until prerequisites finish. \
-                Model and effort are optional. Results return automatically, no polling required.
+                For a new remote worker, supply machine from project_multiplayer status. Omit model, effort, \
+                target and workspace for remote work. Results return automatically, no polling required.
                 """), schema: schema(fields, ["role", "prompt"])))
         }
         if role.isCoordinator {
+            tools.append(ToolDefinition(name: "project_multiplayer", description: """
+                On the host, list client machine IDs, worker capacity, worker status and imported Git refs with status. \
+                Use sync to exchange committed history with one machine or all connected clients. Does not merge.
+                """, schema: schema(["action": choices(["status", "sync"]), "machine": text], ["action"])))
             tools.append(ToolDefinition(name: "project_control", description: """
                 Pause, resume, or stop a worker, set its model/effort for future turns, or inspect its worktree diff. \
                 You cannot operate on the primary conductor or yourself. Use project_board dm to steer.
@@ -179,6 +185,11 @@ extension ProjectEngine {
                              (options.isEmpty ? "use defaults" : options.joined(separator: ", ")))
             }
         }
+        if multiplayer.status.mode == .hosting, agent.role.isCoordinator {
+            parts.append("Hosting multiplayer. Use project_multiplayer status to discover clients and sync for committed Git refs. Supply machine in project_dispatch for remote workers. Remote workers use client-local settings and approvals.")
+        } else if multiplayer.status.mode == .joined {
+            parts.append("You are a remote worker on " + multiplayer.status.machineID + ". Use project_tasks for host tickets and project_board for public messages across machines. Commit finished changes on your worker branch for Git synchronization. Do not push or merge.")
+        }
         if let id = message.ticketID ?? agent.assignment?.ticketID, let ticket = ticketByID[id] {
             parts.append("Assigned ticket \(id): \(ticket.title)\n\(ticket.details)")
         }
@@ -250,7 +261,7 @@ private extension JSONValue {
 extension ProjectEngine {
     func perform(_ call: ToolCall, agentID: String) async throws -> String {
         try writable()
-        guard let agent = state.agents[agentID], !agent.paused, !state.paused, agent.run?.interrupting == false,
+        guard let agent = state.agents[agentID], mayRun(agent), !agent.paused, !state.paused, agent.run?.interrupting == false,
               active(call.threadID, call.turnID) == agentID,
               ProjectTools.definitions(for: agent).contains(where: { $0.name == call.name }) else {
             throw ConductorError("This action is unavailable for the current agent or turn.")
@@ -263,7 +274,19 @@ extension ProjectEngine {
             guard agent.canMessageUser else { throw ConductorError("This agent cannot address the user directly.") }
             try messageUser(args.required("text"), from: agent, turn: call.turnID)
             return "Delivered to the user in the main chat with your name and model."
-        case "project_tasks": return try taskTool(args, agent: agent)
+        case "project_tasks":
+            if isClient { return try await request(.tasks(agent: agentID, args: args), from: "host") }
+            return try taskTool(args, agent: agent)
+        case "project_multiplayer":
+            let action = try args.required("action")
+            guard agent.role.isCoordinator, ["sync", "status"].contains(action) else { throw ConductorError("Use sync or status.") }
+            if action == "sync" { try await syncMultiplayer(machineID: args["machine"].string) }
+            let status = multiplayer.status
+            return JSONValue.object(["mode": .string(status.mode.rawValue), "sync": .string(status.syncStatus),
+                "peers": .array(status.peers.map { peer in
+                    ["id": .string(peer.id), "name": .string(peer.name), "connected": .bool(peer.connected),
+                     "capacity": .int(peer.capacity), "active": .int(peer.active)]
+                }), "agents": .array(status.agents.prefix(128).map(\.json))]).compact
         case "project_agents": return try agentsTool(args, agent: agent)
         case "project_memory":
             switch try args.required("action") {
@@ -281,7 +304,7 @@ extension ProjectEngine {
         case "project_board":
             let action = try args.required("action")
             if action == "read" {
-                let entries = try journal.posts(limit: 60, query: args["query"].string ?? "")
+                let entries = try posts(limit: 60, query: args["query"].string ?? "")
                 return JSONValue.array(entries.map { post in
                     ["number": .int(Int(post.sequence)), "sender": .string(post.sender),
                      "author": post.author?.json ?? state.agent(post.sender).map { MessageAuthor($0).json } ?? .null,
@@ -298,7 +321,7 @@ extension ProjectEngine {
             let prompt = try args.required("prompt")
             let model = ModelSelection(model: args["model"].string, effort: args["effort"].string)
             if let target = args["target"].string {
-                guard agent.role.isCoordinator, let peer = state.agent(target), peer.id != agentID,
+                guard args["machine"] == .null, agent.role.isCoordinator, let peer = state.agent(target), peer.id != agentID,
                       peer.role == role, peer.role != .conductor else {
                     throw ConductorError("Select a different active worker or coordinator.")
                 }
@@ -309,10 +332,20 @@ extension ProjectEngine {
             let request = try Assignment(name: args.required("name"), prompt: prompt, role: role,
                                          parentID: agentID, workspaceID: args["workspace"].string,
                                          ticketID: args["ticket"].string, model: model)
+            if let machine = args["machine"].string {
+                return try await dispatchRemote(request, to: machine, originatingRun: agent.run?.id).json.compact
+            }
             let worker = try await delegate(request, originatingRun: agent.run?.id)
             return agentRecord(worker).compact
         case "project_control":
             let target = try args.required("target")
+            if let peer = multiplayer.status.agent(target), multiplayer.status.mode == .hosting {
+                let action = try args.required("action")
+                guard ["pause", "stop"].contains(action) else {
+                    throw ConductorError("Remote workers can be paused or stopped. Resume and configure on the client. Use project_multiplayer sync to inspect committed work.")
+                }
+                return try await request(.control(agent: peer.id, action: action), from: peer.machineID)
+            }
             guard agent.role.isCoordinator, let peer = state.agent(target), peer.id != agentID, peer.role != .conductor else {
                 throw ConductorError("Select a different project agent.")
             }
@@ -331,7 +364,7 @@ extension ProjectEngine {
         }
     }
 
-    private func taskTool(_ args: JSONValue, agent: Agent) throws -> String {
+    func taskTool(_ args: JSONValue, agent: Agent) throws -> String {
         let action = try args.required("action")
         try refreshTickets()
         if action == "save" {
@@ -387,7 +420,8 @@ extension ProjectEngine {
 
     private func agentsTool(_ args: JSONValue, agent: Agent) throws -> String {
         if let target = args["target"].string {
-            guard let peer = state.agent(target) else { throw ConductorError("No agent at \(target).") }
+            if let remote = multiplayer.status.agent(target) { return remote.json.compact }
+            guard let peer = state.agent(target), state.isCurrentMember(peer) else { throw ConductorError("No agent at \(target).") }
             var record = agentRecord(peer)
             if agent.role.isCoordinator || agent.id == peer.id || peer.parentID == agent.id {
                 record["recent"] = .array(try history(peer.id, limit: 20).map { item in
@@ -403,7 +437,8 @@ extension ProjectEngine {
         }
         let query = args["query"].string?.trimmed ?? ""
         let offset = max(0, args["offset"].int ?? 0)
-        let peers = state.orderedAgents.filter { peer in
+        let others = args["scope"] == "local" ? [] : multiplayer.status.agents
+        let peers = (state.orderedAgents.filter(state.isCurrentMember) + others.map(\.agent)).filter { peer in
             if peer.retired && args["includeFinished"].bool != true { return false }
             if args["scope"] == "local" && peer.workspaceID != agent.workspaceID { return false }
             if let role = args["role"].string, peer.role.rawValue != role { return false }
@@ -412,6 +447,8 @@ extension ProjectEngine {
                 .contains(where: { $0.localizedCaseInsensitiveContains(query) })
         }
         return JSONValue.object(["count": .int(peers.count), "offset": .int(offset),
-                                 "agents": .array(peers.dropFirst(offset).prefix(64).map(agentRecord))]).compact
+                                 "agents": .array(peers.dropFirst(offset).prefix(64).map {
+                                    multiplayer.status.agent($0.id)?.json ?? agentRecord($0)
+                                 })]).compact
     }
 }

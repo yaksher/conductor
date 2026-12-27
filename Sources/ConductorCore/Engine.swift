@@ -15,6 +15,7 @@ public struct ProjectSnapshot: Sendable {
     public var account: AccountSummary?
     public var models: [ModelOption]
     public var allModels: [ModelOption]
+    public var multiplayer = MultiplayerStatus()
     public var approvals: [PendingApproval]
     public var sideChats: [SideChat] = []
     // Helpers with their own connection have no durable agent or run.
@@ -86,6 +87,7 @@ public actor ProjectEngine {
     var completedTurns = [String: [String]]()
     var storageFailure: String?
     var closing = false
+    var multiplayer = MultiplayerRuntime()
 
     public static func open(_ location: ProjectLocation, initialPrompts: PromptLibrary = .defaults,
                             initialMaxWorkers: Int = ProjectSettings.defaultMaxWorkers,
@@ -110,11 +112,15 @@ public actor ProjectEngine {
         (events, output) = AsyncStream.makeStream()
         journal = try ProjectJournal(storage: location.storage)
         ticketStore = TicketStore(root: location.root)
-        tickets = try ticketStore.load()
-        ticketByID = Dictionary(uniqueKeysWithValues: tickets.map { ($0.id, $0) })
         mailbox = try ShellMailbox()
         var recovered = try journal.load(initialPrompts: initialPrompts, initialMaxWorkers: initialMaxWorkers,
                                          initialMaxSubagents: initialMaxSubagents)
+        if let session = recovered.participation {
+            tickets = try journal.cached([Ticket].self, name: session.key) ?? []
+        } else {
+            tickets = try ticketStore.load()
+        }
+        ticketByID = Dictionary(uniqueKeysWithValues: tickets.map { ($0.id, $0) })
         for var agent in recovered.agents.values {
             if let run = agent.run {
                 // An unacknowledged start may have been accepted. Never silently
@@ -135,6 +141,14 @@ public actor ProjectEngine {
         guard recovered.agents[Agent.mainID]?.role == .conductor else {
             throw ConductorError("The saved project is missing its conductor.")
         }
+        try journal.cache([MultiplayerAgent](), as: "agents")
+        if let session = recovered.participation {
+            multiplayer.status.mode = .disconnected
+            multiplayer.status.isRemote = true
+            multiplayer.status.name = session.name
+            multiplayer.status.machineID = session.machineID
+            multiplayer.status.error = "Rejoin the host or leave to use this project locally."
+        }
         state = recovered
         catalog = ModelCatalog(nil, settings: recovered.settings)
         try journal.save(recovered)
@@ -146,6 +160,8 @@ public actor ProjectEngine {
         clock?.cancel()
         mailboxSource?.cancel()
         streamFlush?.cancel()
+        multiplayer.accept?.cancel()
+        multiplayer.listener?.close()
         output.finish()
     }
 
@@ -154,10 +170,14 @@ public actor ProjectEngine {
                                      models: catalog.enabled, allModels: catalog.all, approvals: approvals)
         result.reservedSubagentCount = reservedSubagentSlots.count
         result.sideChats = sideChats
+        result.multiplayer = multiplayer.status
         return result
     }
 
-    func publish() { output.yield(.snapshot(snapshot())) }
+    func publish() {
+        publishMultiplayer()
+        output.yield(.snapshot(snapshot()))
+    }
     func issue(_ message: String) { output.yield(.issue(message)) }
 
     /// If durability fails, stop dispatching. Recovery requires reopening the
@@ -276,6 +296,7 @@ public actor ProjectEngine {
         let replies = Array(sideChatTasks.values)
         sideChats.removeAll()
         for task in replies { task.cancel() }
+        closeMultiplayer()
         flushStreams()
         for agent in state.agents.values where agent.run != nil { finishStreams(agent.id, turn: agent.run?.turnID) }
         // Leave active runs marked in storage. On the next launch they require
@@ -283,7 +304,9 @@ public actor ProjectEngine {
         listener?.cancel()
         let client = provider
         provider = nil
-        for approval in approvals {
+        let unanswered = approvals.filter { !responsesInFlight.contains($0.id) }
+        approvals.removeAll()
+        for approval in unanswered {
             try? await client?.respond(approval.id, result: approval.request.denial)
         }
         await client?.stop()
@@ -343,7 +366,7 @@ public actor ProjectEngine {
     }
 
     public func posts(before: Int64 = .max, limit: Int = 100, query: String = "") throws -> [BoardPost] {
-        try journal.posts(before: before, limit: limit, query: query)
+        try journal.posts(before: before, limit: limit, query: query, session: state.participation?.key)
     }
 
     public func inspect(workspaceID: String?, includeUntrackedContents: Bool = false) async throws -> GitInspection {

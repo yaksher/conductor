@@ -18,9 +18,9 @@ struct ThreadView: View {
                 TranscriptView(project: project, conversation: project.conversation)
             }
             VStack(alignment: .leading, spacing: 9) {
-                if agent.hasOlderTools && agent.canStartFreshSession {
+                if project.canUseAgentControls && agent.hasOlderTools && agent.canStartFreshSession {
                     HStack {
-                        Text("This session predates tool batching.").font(.callout).foregroundStyle(Color.mutedInk)
+                        Text("This session uses an older set of project tools.").font(.callout).foregroundStyle(Color.mutedInk)
                         Spacer()
                         Button("New Codex Session…") { project.sheet = .freshSession(agent) }
                     }.padding(.horizontal, 8)
@@ -43,7 +43,7 @@ struct ThreadView: View {
                     .scrollBounceBehavior(.basedOnSize)
                     .frame(maxHeight: 288)
                 }
-                if !agent.queue.isEmpty { queue }
+                if !agent.queue.isEmpty { queue.disabled(!project.canUseAgentControls) }
                 if agent.retired {
                     HStack {
                         Symbol("checkmark.circle").foregroundStyle(Color.success)
@@ -54,8 +54,14 @@ struct ThreadView: View {
                         }
                     }
                     .font(.callout).padding(14).background(Color.panel, in: RoundedRectangle(cornerRadius: 12))
-                } else {
+                } else if project.canUseAgentControls {
                     Composer(project: project)
+                } else {
+                    HStack {
+                        Text("Reconnect to continue working in this thread.").font(.callout)
+                        Spacer()
+                        Button("Multiplayer…") { project.sheet = .multiplayer }
+                    }.padding(10).background(Color.panel, in: RoundedRectangle(cornerRadius: 12))
                 }
                 if isNew && agent.role == .conductor {
                     suggestions
@@ -117,7 +123,7 @@ struct ThreadView: View {
             Text(agent.failure ?? "Thread paused").font(.callout).lineLimit(3).textSelection(.enabled)
             Spacer(minLength: 5)
             Button(agent.failure == nil ? "Resume" : "Retry") { project.control(agent.id, .resume) }
-                .disabled(!project.connected || project.state.paused)
+                .disabled(!project.connected || project.state.paused || !project.canUseAgentControls)
         }.padding(10).background(Color.panel, in: RoundedRectangle(cornerRadius: 12))
     }
 

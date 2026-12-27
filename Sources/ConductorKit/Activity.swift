@@ -10,6 +10,7 @@ struct BoardPage: View {
                     .onChange(of: project.boardQuery) { project.loadBoard() }
                 Button { project.sheet = .message(to: nil) } label: { Label("Post message", systemImage: "square.and.pencil") }
                     .buttonStyle(FilledStyle())
+                    .disabled(project.remoteMode && project.snapshot.multiplayer.mode != .joined)
             }.padding(.horizontal, 24).padding(.top, 10).padding(.bottom, 14)
             HStack {
                 Label("Everyone in this project can read direct messages.", systemImage: "person.2")
@@ -69,12 +70,22 @@ private struct BoardRow: View {
                             }
                         }
                     }.scrollBounceBehavior(.basedOnSize)
-                    if let sender = project.state.agent(post.sender), !sender.retired {
-                        Button("Reply") { project.sheet = .message(to: sender.id) }.buttonStyle(.borderless)
+                    if let recipient = replyRecipient {
+                        Button("Reply") { project.sheet = .message(to: recipient) }.buttonStyle(.borderless)
                     }
                 }.font(.callout).frame(height: 20)
             }
         }.padding(.vertical, 16)
+    }
+
+    private var replyRecipient: String? {
+        let status = project.snapshot.multiplayer
+        if project.remoteMode && status.mode != .joined { return nil }
+        if let author = post.author, let machine = author.machineID, machine != status.machineID {
+            return status.agents.first { $0.path == author.path && $0.machineID == machine &&
+                status.peers.contains { $0.id == machine && $0.connected } }?.path
+        }
+        return project.visibleAgents.first { $0.path == post.sender && !$0.retired }?.id
     }
 
     private func path(_ name: String) -> some View {
@@ -96,7 +107,7 @@ private struct BoardRow: View {
 
 struct OverviewPage: View {
     var project: ProjectWindow
-    private var agents: [Agent] { project.state.orderedAgents.filter { !$0.retired } }
+    private var agents: [Agent] { project.visibleAgents.filter { !$0.retired } }
     private var reviews: [Ticket] { project.tickets.filter { [.review, .blocked].contains($0.status) } }
     private var tasksDone: Int { project.tickets.filter { $0.status == .done }.count }
     private var taskCount: Int { project.tickets.filter { $0.status != .cancelled }.count }
@@ -111,9 +122,19 @@ struct OverviewPage: View {
                             .foregroundStyle(Color.mutedInk).textSelection(.enabled)
                     }
                     Spacer()
-                    Button { project.addWorker() } label: { Label("New worker", systemImage: "plus") }
-                        .buttonStyle(FilledStyle())
+                    if !project.remoteMode {
+                        Button { project.addWorker() } label: { Label("New worker", systemImage: "plus") }
+                            .buttonStyle(FilledStyle())
+                    }
                 }.padding(.bottom, 6)
+                if project.snapshot.multiplayer.isRemote {
+                    HStack {
+                        Label("Remote · " + project.snapshot.multiplayer.displayMode, systemImage: "network")
+                            .fontWeight(.medium)
+                        Spacer()
+                        Button("Multiplayer…") { project.sheet = .multiplayer }.buttonStyle(.borderless)
+                    }.font(.callout).foregroundStyle(Color.brand)
+                }
                 HStack(spacing: 10) {
                     metric("Workers", "\(project.state.liveWorkers) / \(project.state.settings.maxWorkers)")
                         .help("Running workers and coordinators")
@@ -125,7 +146,8 @@ struct OverviewPage: View {
                     Line(vertical: true)
                     metric("Tickets done", "\(tasksDone) / \(taskCount)")
                     Line(vertical: true)
-                    metric("Worktrees", "\(project.state.workspaces.count)")
+                    let worktrees = project.remoteMode ? Set(agents.compactMap(\.workspaceID)).count : project.state.workspaces.count
+                    metric("Worktrees", "\(worktrees)")
                 }.frame(height: 52).padding(17).background(Color.tintPanel, in: RoundedRectangle(cornerRadius: 13))
                 if !project.snapshot.approvals.isEmpty {
                     GroupHeading("Needs your input").padding(.top, 12)
@@ -176,27 +198,33 @@ struct OverviewPage: View {
                         }.buttonStyle(HoverStyle())
                     }
                 }
-                HStack {
-                    GroupHeading("Schedules")
-                    Spacer()
-                    Button("Add schedule…") { project.sheet = .schedule(nil) }.buttonStyle(.borderless)
-                }.padding(.top, 12)
-                if project.state.schedules.isEmpty {
-                    Text("No scheduled work").foregroundStyle(Color.mutedInk).font(.callout)
-                }
-                ForEach(project.state.schedules) { schedule in
-                    Button { project.sheet = .schedule(schedule) } label: {
-                        HStack {
-                            Symbol("calendar").foregroundStyle(Color.mutedInk)
-                            Text(schedule.title)
-                            Spacer()
-                            if schedule.enabled {
-                                Text(schedule.nextRun, format: .dateTime.month().day().hour().minute())
-                            } else { Text("Off") }
-                        }.padding(.vertical, 8).foregroundStyle(Color.mutedInk)
-                    }.buttonStyle(HoverStyle())
-                }
+                if !project.remoteMode { schedules }
             }.frame(maxWidth: 900).padding(28).frame(maxWidth: .infinity)
+        }
+    }
+
+    private var schedules: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                GroupHeading("Schedules")
+                Spacer()
+                Button("Add schedule…") { project.sheet = .schedule(nil) }.buttonStyle(.borderless)
+            }.padding(.top, 12)
+            if project.state.schedules.isEmpty {
+                Text("No scheduled work").foregroundStyle(Color.mutedInk).font(.callout)
+            }
+            ForEach(project.state.schedules) { schedule in
+                Button { project.sheet = .schedule(schedule) } label: {
+                    HStack {
+                        Symbol("calendar").foregroundStyle(Color.mutedInk)
+                        Text(schedule.title)
+                        Spacer()
+                        if schedule.enabled {
+                            Text(schedule.nextRun, format: .dateTime.month().day().hour().minute())
+                        } else { Text("Off") }
+                    }.padding(.vertical, 8).foregroundStyle(Color.mutedInk)
+                }.buttonStyle(HoverStyle())
+            }
         }
     }
 

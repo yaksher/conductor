@@ -170,10 +170,13 @@ public struct MessageAuthor: Hashable, Codable, Sendable {
     public let workspace: String?
     public let model: String?
 
-    init(_ agent: Agent?) {
+    public let machineID: String?
+
+    init(_ agent: Agent?, machine: String? = nil) {
+        machineID = machine
         id = agent?.id ?? "user"
         name = agent?.name ?? "User"
-        path = agent?.path ?? "/user"
+        path = agent?.path ?? (machine.map { "/user/" + $0 } ?? "/user")
         role = agent?.role.rawValue ?? "user"
         workspace = agent.map { $0.workspaceID ?? "root" }
         model = agent?.actualModel ?? agent?.model.model
@@ -182,6 +185,7 @@ public struct MessageAuthor: Hashable, Codable, Sendable {
     var json: JSONValue {
         var record: JSONValue = ["id": .string(id), "name": .string(name),
                                  "role": .string(role), "path": .string(path)]
+        if let machineID { record["machine"] = .string(machineID) }
         if let workspace { record["workspace"] = .string(workspace) }
         if let model { record["model"] = .string(model) }
         return record
@@ -248,7 +252,9 @@ public struct Run: Codable, Hashable, Sendable {
 public struct Agent: Identifiable, Hashable, Codable, Sendable {
     public static let mainID = "main"
     // Codex persists the dynamic tools registered at thread creation.
-    static let currentToolset = 1
+    static let currentToolset = 2
+    var multiplayerSession: String?
+    var multiplayerJob: MultiplayerJob?
     public var id: String
     public var name: String
     public var path: String
@@ -325,8 +331,18 @@ public struct ProjectState: Codable, Sendable {
     public internal(set) var settings = ProjectSettings()
     public internal(set) var paused = false
     public internal(set) var schedules: [ProjectSchedule] = []
+    // Deliberately optional for journals written before multiplayer.
+    var hostedProject: String?
+    var participation: Participation?
+    var multiplayerChoices: [String: MultiplayerSettingsChoice]?
+    var boardCursors: [String: Int64]?
+    var remoteJobs: [String: MultiplayerJob]?
+    var pendingResults: [MultiplayerResult]?
 
     public init() {}
+    public func isCurrentMember(_ agent: Agent) -> Bool {
+        agent.multiplayerSession == participation?.key
+    }
     public var conductor: Agent { agents[Agent.mainID] ?? .main }
     public func workspace(for agent: Agent) -> Workspace? { workspaces.first { $0.id == agent.workspaceID } }
     public func agent(_ reference: String) -> Agent? {

@@ -89,7 +89,7 @@ struct SettingsSheet: View {
         self.draft = draft
         self._settings = Bindable(draft).settings
         self._useForNewProjects = Bindable(draft).useForNewProjects
-        self._promptRole = State(initialValue: project.agent.role)
+        self._promptRole = State(initialValue: project.remoteMode ? .worker : project.agent.role)
     }
 
     var body: some View {
@@ -100,7 +100,9 @@ struct SettingsSheet: View {
                 Text(project.location.name).foregroundStyle(Color.mutedInk).lineLimit(1)
             }
             Picker("Settings", selection: $page) {
-                ForEach(SettingsPage.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                ForEach(SettingsPage.allCases.filter { !project.remoteMode || $0 != .schedules }, id: \.self) {
+                    Text($0.rawValue).tag($0)
+                }
             }.labelsHidden().pickerStyle(.segmented)
             Group {
                 if page == .prompts {

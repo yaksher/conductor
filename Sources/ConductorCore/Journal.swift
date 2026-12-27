@@ -44,6 +44,12 @@ final class ProjectJournal {
                 );
                 CREATE INDEX IF NOT EXISTS agent_seq ON entries(agent, seq);
                 CREATE VIRTUAL TABLE IF NOT EXISTS entry_search USING fts5(body, tokenize='unicode61');
+                CREATE TABLE IF NOT EXISTS session_cache (
+                    name TEXT PRIMARY KEY, payload BLOB NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS session_posts (
+                    post TEXT PRIMARY KEY, session TEXT NOT NULL, position INTEGER NOT NULL, UNIQUE(session, position)
+                );
                 CREATE TABLE IF NOT EXISTS posts (
                     seq INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, payload BLOB NOT NULL, body TEXT NOT NULL
                 );
@@ -185,7 +191,7 @@ final class ProjectJournal {
         return items
     }
 
-    func post(_ post: BoardPost) throws -> BoardPost {
+    func post(_ post: BoardPost, session: String? = nil) throws -> BoardPost {
         var saved = post
         let identity = [post.author?.id, post.author?.name, post.author?.role].compactMap { $0 }
         let body = ([post.sender, post.recipient ?? "", post.text] + identity + post.tags.map { "#" + $0 }).joined(separator: " ")
@@ -193,16 +199,56 @@ final class ProjectJournal {
                       [.text(post.id), .data(try encoder.encode(post)), .text(body)]) {
             saved.sequence = sqlite3_column_int64($0, 0)
         }
+        if let session {
+            try statement("INSERT INTO session_posts(post,session,position) VALUES(?,?,?)",
+                          [.text(post.id), .text(session), .int(post.sequence)])
+        }
         return saved
     }
 
-    func posts(before: Int64 = .max, limit: Int = 100, query: String = "") throws -> [BoardPost] {
+    /// Read-only shell clients share the same sanitized directory and ticket
+    /// mirror as the app. Never cache credentials, prompts, or invitations.
+    func cache<T: Encodable>(_ value: T, as name: String) throws {
+        try statement("INSERT OR REPLACE INTO session_cache(name,payload) VALUES(?,?)",
+                      [.text(name), .data(try encoder.encode(value))])
+    }
+
+    func cached<T: Decodable>(_ type: T.Type, name: String) throws -> T? {
+        var result: T?
+        try statement("SELECT payload FROM session_cache WHERE name=?", [.text(name)]) {
+            result = try decode(type, from: $0)
+        }
+        return result
+    }
+
+    func hasPost(_ id: String) throws -> Bool {
+        var found = false
+        try statement("SELECT 1 FROM posts WHERE id = ?", [.text(id)]) { _ in found = true }
+        return found
+    }
+
+    func hostPage(after cursor: Int64) throws -> [BoardPost] {
+        var result: [BoardPost] = []
+        try statement("""
+            SELECT payload,seq FROM posts LEFT JOIN session_posts ON id = post
+            WHERE session IS NULL AND seq > ? ORDER BY seq LIMIT 24
+            """, [.int(cursor)]) { stmt in
+            var post = try decode(BoardPost.self, from: stmt)
+            post.sequence = sqlite3_column_int64(stmt, 1)
+            result.append(post)
+        }
+        return result
+    }
+
+    func posts(before: Int64 = .max, limit: Int = 100, query: String = "", session: String? = nil) throws -> [BoardPost] {
         var result: [BoardPost] = []
         var params: [Parameter] = [.int(before)]
+        if let session { params.append(.text(session)) }
         if !query.isEmpty { params.append(.text(query)) }
         params.append(.int(Int64(limit)))
         try statement("""
-            SELECT payload, seq FROM posts WHERE seq < ?
+            SELECT payload, seq FROM posts LEFT JOIN session_posts ON id = post WHERE seq < ?
+            AND session IS \(session == nil ? "NULL" : "?")
             \(query.isEmpty ? "" : "AND instr(lower(body), lower(?)) > 0") ORDER BY seq DESC LIMIT ?
             """, params) { stmt in
             var post = try decode(BoardPost.self, from: stmt)

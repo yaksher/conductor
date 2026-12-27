@@ -9,13 +9,16 @@ struct ProjectSheet: View {
         switch sheet {
         case .dispatch(let role, let parent, let tree, let ticket):
             DispatchSheet(project: project, role: role, parentID: parent, treeID: tree, ticketID: ticket)
-        case .ticket(let ticket): TicketSheet(project: project, ticket: ticket)
+        case .ticket(let ticket):
+            if project.remoteMode { RemoteTicketSheet(ticket: ticket) }
+            else { TicketSheet(project: project, ticket: ticket) }
         case .settings(let page): SettingsSheet(project: project, page: page)
         case .search: SearchSheet(project: project)
         case .schedule(let schedule): ScheduleSheet(project: project, existing: schedule)
         case .preview(let file, let root): HTMLPreview(file: file, root: root)
         case .diff(let workspace): ChangesSheet(project: project, workspace: workspace)
         case .message(let to): PostSheet(project: project, targetID: to)
+        case .multiplayer: MultiplayerSheet(project: project)
         case .freshSession(let agent):
             SheetForm(title: "Start a new Codex session?", submit: "Start New Session",
                       allowed: agent.canStartFreshSession, action: {
@@ -141,7 +144,13 @@ private struct DispatchSheet: View {
     @State private var name = ""
     @State private var prompt = ""
     @State private var target: String?
+    @State private var machineID: String?
     @State private var model = ModelSelection()
+    private var remoteMachines: [MultiplayerPeer] {
+        let session = project.snapshot.multiplayer
+        guard session.mode == .hosting, role == .worker, treeID == nil, target == nil else { return [] }
+        return session.peers.filter { $0.id != session.machineID && $0.connected }
+    }
     private var work: Ticket? { project.tickets.first { $0.id == ticketID } }
     private var parent: String { project.state.agents[parentID]?.name ?? "Conductor" }
     private var title: String {
@@ -149,16 +158,23 @@ private struct DispatchSheet: View {
         return "New \(role.rawValue)"
     }
     private var allowed: Bool {
-        (target != nil || !name.clean.isEmpty || work != nil) && (role != .subagent || !prompt.clean.isEmpty)
+        (target != nil || !name.clean.isEmpty || work != nil) && (role != .subagent || !prompt.clean.isEmpty) &&
+            (machineID == nil || (work != nil || !prompt.clean.isEmpty) && remoteMachines.contains { $0.id == machineID })
     }
 
     var body: some View {
-        SheetForm(title: title, submit: target != nil ? "Assign" : "Create \(role.rawValue)", allowed: allowed, action: {
+        SheetForm(title: title, submit: target != nil || machineID != nil ? "Assign" : "Create \(role.rawValue)", allowed: allowed, action: {
             if let target, let ticketID {
                 try await project.engine.assign(ticketID: ticketID, to: target, prompt: prompt, from: parentID)
                 project.show(target)
             } else {
                 let title = name.clean.isEmpty ? String((work?.title ?? "").prefix(100)) : name
+                if let machineID {
+                    let worker = try await project.engine.delegate(
+                        Assignment(name: title, prompt: prompt, parentID: parentID, ticketID: ticketID), machineID: machineID)
+                    project.toast("Dispatched " + worker.name)
+                    return
+                }
                 let option = project.snapshot.models.first { $0.id == model.model }
                 let effort = model.effort.flatMap { option?.supports($0) == true ? $0 : nil }
                 let assignment = Assignment(name: title, prompt: prompt, role: role, parentID: parentID,
@@ -186,7 +202,18 @@ private struct DispatchSheet: View {
                 Labeled("Name") {
                     TextField(work?.title ?? "\(role.title) name", text: $name).textFieldStyle(.roundedBorder)
                 }
-                if role == .worker {
+                if !remoteMachines.isEmpty || machineID != nil {
+                    Labeled("Machine") {
+                        Picker("Machine", selection: $machineID) {
+                            Text("This Mac").tag(String?.none)
+                            ForEach(remoteMachines) { machine in Text(machine.name).tag(Optional(machine.id)) }
+                            if let machineID, !remoteMachines.contains(where: { $0.id == machineID }) {
+                                Text("Selected machine disconnected").tag(Optional(machineID))
+                            }
+                        }.labelsHidden()
+                    }
+                }
+                if role == .worker && machineID == nil {
                     Labeled("Worktree") {
                         Picker("Worktree", selection: $treeID) {
                             Text("New isolated branch from HEAD").tag(String?.none)
@@ -195,6 +222,9 @@ private struct DispatchSheet: View {
                             }
                         }.labelsHidden()
                     }
+                } else if machineID != nil {
+                    Text("The selected Mac creates a worktree from the shared base and uses its own model, account, and permissions.")
+                        .font(.callout).foregroundStyle(Color.mutedInk)
                 } else if role == .subagent && parentID == Agent.mainID {
                     Labeled("Inspect") {
                         Picker("Inspect", selection: $treeID) {
@@ -211,20 +241,52 @@ private struct DispatchSheet: View {
                               "Read-only Codex shell with access to all project threads.", systemImage: role.symbol)
                         .font(.callout).foregroundStyle(Color.mutedInk)
                 }
-                let enabled = project.snapshot.models
-                let preferred = project.state.settings.selection(for: role, models: project.snapshot.allModels)
-                let name = (enabled.first { $0.id == preferred.model } ?? ModelOption.automatic(in: enabled))?.name
-                ModelFields(models: enabled, selection: $model,
-                            fallback: name.map { "Default · " + $0 } ?? "Project default")
+                if machineID == nil {
+                    let enabled = project.snapshot.models
+                    let preferred = project.state.settings.selection(for: role, models: project.snapshot.allModels)
+                    let name = (enabled.first { $0.id == preferred.model } ?? ModelOption.automatic(in: enabled))?.name
+                    ModelFields(models: enabled, selection: $model,
+                                fallback: name.map { "Default · " + $0 } ?? "Project default")
+                }
             }
-            Labeled(work == nil ? (role == .subagent ? "Task" : "Initial task (optional)") : "Additional instructions (optional)") {
+            Labeled(work == nil ? (role == .subagent || machineID != nil ? "Task" : "Initial task (optional)") :
+                    "Additional instructions (optional)") {
                 MultilineEditor(text: $prompt, height: 106)
             }
-            if role == .worker {
+            if role == .worker && machineID == nil {
                 Text("Workers start from committed files. Assignments create or update a Git ticket in the main checkout.")
                     .font(.callout).foregroundStyle(Color.mutedInk).fixedSize(horizontal: false, vertical: true)
             }
+        }.onChange(of: target) { _, newValue in
+            if newValue != nil { machineID = nil }
         }
+    }
+}
+
+private struct RemoteTicketSheet: View {
+    let ticket: Ticket
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            Text(ticket.title).font(.title2.weight(.semibold))
+            Text("\(ticket.id) · \(ticket.status.title)").font(.callout).foregroundStyle(Color.mutedInk)
+                .textSelection(.enabled)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(verbatim: ticket.details).textSelection(.enabled)
+                    if let parent = ticket.parentID { Text("Parent: \(parent)") }
+                    if !ticket.dependencies.isEmpty { Text("Depends on: \(ticket.dependencies.joined(separator: ", "))") }
+                    if !ticket.labels.isEmpty { Text(ticket.labels.map { "#" + $0 }.joined(separator: " ")) }
+                    if let assignee = ticket.assignee { Text("Assigned to: \(assignee)") }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }.frame(maxHeight: 320)
+            HStack {
+                Text("The host manages this ticket.").foregroundStyle(Color.mutedInk)
+                Spacer()
+                Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
+            }
+        }.padding(22).frame(width: 490).background(Color.canvas)
     }
 }
 
@@ -297,8 +359,17 @@ private struct PostSheet: View {
             Labeled("Recipient") {
                 Picker("Recipient", selection: $targetID) {
                     Text("Everyone · post only").tag(String?.none)
-                    ForEach(project.state.orderedAgents.filter { !$0.retired }) {
+                    let directory = project.snapshot.multiplayer.agents
+                    let connected = Set(project.snapshot.multiplayer.peers.filter(\.connected).map(\.id))
+                    let local = project.visibleAgents.filter { !$0.retired }
+                    ForEach(local) {
                         Text("\($0.name) · \($0.role.title)").tag(Optional($0.id))
+                    }
+                    ForEach(directory.filter { agent in
+                        connected.contains(agent.machineID) && !local.contains { $0.id == agent.id }
+                    }) { agent in
+                        let machine = project.snapshot.multiplayer.peers.first { $0.id == agent.machineID }?.name ?? agent.machineID
+                        Text("\(agent.name) · \(agent.role.title) · \(machine)").tag(Optional(agent.path))
                     }
                 }.labelsHidden()
             }

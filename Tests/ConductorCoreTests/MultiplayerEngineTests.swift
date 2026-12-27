@@ -1,0 +1,452 @@
+import Foundation
+import XCTest
+@testable import ConductorCore
+
+private struct TestNetwork {
+    let incoming = AsyncThrowingStream<MultiplayerLink, Error>.makeStream()
+    var listener: MultiplayerListener {
+        MultiplayerListener(invite: "private-test-value", connections: incoming.stream, close: { incoming.continuation.finish() })
+    }
+
+    func connect(_ client: ProjectEngine, name: String = "Client", key: String = "client-key") async throws {
+        let up = AsyncThrowingStream<Data, Error>.makeStream()
+        let down = AsyncThrowingStream<Data, Error>.makeStream()
+        let close: @Sendable () -> Void = { up.continuation.finish(); down.continuation.finish() }
+        let server = MultiplayerLink(peerID: key, frames: up.stream, send: { down.continuation.yield($0) }, close: close)
+        let remote = MultiplayerLink(peerID: "host-key", frames: down.stream, send: { up.continuation.yield($0) }, close: close)
+        try await client.prepareJoin(name: name)
+        incoming.continuation.yield(server)
+        try await client.join(remote)
+    }
+}
+
+final class MultiplayerEngineTests: XCTestCase {
+    private func project(_ fixture: ProjectFixture) async throws -> (ProjectEngine, TestProvider) {
+        let provider = TestProvider()
+        let engine = try ProjectEngine(location: fixture.location, sideChatReply: { _ in
+            try await Task.sleep(for: .seconds(30))
+            return "Late answer"
+        }, provider: { provider })
+        await engine.connect()
+        addTeardownBlock {
+            await engine.shutdown()
+            withExtendedLifetime(fixture) {}
+        }
+        return (engine, provider)
+    }
+
+    private func copy(of host: ProjectFixture) throws -> ProjectFixture {
+        let local = try ProjectFixture()
+        // Both fixtures start with identical file contents. Copy the actual
+        // parent so commit timestamps cannot cause unrelated histories.
+        try local.git("fetch", "-q", host.location.root.path, "HEAD")
+        try local.git("update-ref", "refs/heads/main", "FETCH_HEAD")
+        return local
+    }
+
+    private func perform(_ tool: String, _ args: JSONValue, on engine: ProjectEngine, as id: String) async throws -> String {
+        let snapshot = await engine.snapshot()
+        let agent = try XCTUnwrap(snapshot.state.agents[id])
+        let call = ToolCall(id: 2, threadID: try XCTUnwrap(agent.threadID), turnID: try XCTUnwrap(agent.run?.turnID),
+                            name: tool, arguments: args)
+        return try await engine.perform(call, agentID: id)
+    }
+
+    func testHostingPreservesOlderSessionUntilExplicitReplacement() async throws {
+        let fixture = try ProjectFixture()
+        let network = TestNetwork()
+        let previous = "previous-codex-session"
+        do {
+            let journal = try ProjectJournal(storage: fixture.location.storage)
+            var state = ProjectState()
+            state.agents[Agent.mainID]?.threadID = previous
+            state.agents[Agent.mainID]?.toolsetVersion = 1
+            try journal.save(state)
+        }
+        let (host, provider) = try await project(fixture)
+        try await host.startHosting(network.listener, name: "Host")
+        try await host.submit("Continue on the existing session")
+        try await eventually { await host.snapshot().state.conductor.run?.turnID != nil }
+        let resumed = await host.snapshot().state.conductor
+        XCTAssertTrue(resumed.hasOlderTools)
+        XCTAssertEqual(resumed.threadID, previous)
+        try await provider.complete(Agent.mainID)
+        try await eventually { await host.snapshot().state.conductor.canStartFreshSession }
+        try await host.startFreshSession(Agent.mainID, replacing: previous)
+        try await host.submit("Start a new session")
+        try await eventually { await host.snapshot().state.conductor.run?.turnID != nil }
+        let fresh = await host.snapshot().state.conductor
+        XCTAssertFalse(fresh.hasOlderTools)
+        XCTAssertNotEqual(fresh.threadID, previous)
+        XCTAssertTrue(ProjectTools.definitions(for: fresh).contains { $0.name == "project_multiplayer" })
+        let turns = await provider.turns
+        XCTAssertEqual(turns.map(\.thread), [previous, try XCTUnwrap(fresh.threadID)])
+    }
+
+    func testJoinReviewIsExplicitCompleteAndDurable() async throws {
+        let network = TestNetwork()
+        let repo = try ProjectFixture()
+        let local = try copy(of: repo)
+        let (host, _) = try await project(repo)
+        var offered = ProjectSettings()
+        offered.maxWorkers = 20
+        offered.maxSubagents = 10
+        offered.modelOverrides = ["host-only": true]
+        offered.permissions.mode = .never
+        offered.memory = "host notes"
+        offered.instructions = "Host instructions"
+        let long = String(repeating: "Readable original text\n", count: 2200)
+        offered.prompts.add(.init(id: "intro", name: "Full instructions", text: long), to: [.worker])
+        offered.prompts.remove("supervision")
+        try await host.configure(offered)
+        try await host.startHosting(network.listener, name: "Host")
+        let localProvider = TestProvider()
+        do {
+            let client = try ProjectEngine(location: local.location, provider: { localProvider })
+            await client.connect()
+            var current = ProjectSettings()
+            current.maxWorkers = 2
+            current.maxSubagents = 1
+            current.modelOverrides = ["client-only": false]
+            current.defaultWorker = .init(model: "test", effort: "low")
+            current.sharedFiles = ["fixture.txt"]
+            try await client.configure(current)
+            try await network.connect(client)
+            let proposed = await client.snapshot()
+            let review = try XCTUnwrap(proposed.multiplayer.settingsReview)
+            XCTAssertEqual(review.changes.first { $0.id == "prompt-text-intro" }?.newValue, long)
+            let removed = try XCTUnwrap(review.changes.first { $0.id == "prompt-text-supervision" })
+            XCTAssertNotNil(removed.oldValue)
+            XCTAssertNil(removed.newValue)
+            XCTAssertEqual(proposed.state.settings, current)
+            let waiting = await host.snapshot()
+            XCTAssertTrue(waiting.multiplayer.peers.isEmpty)
+            try await client.resolveMultiplayerSettings(.cancel)
+            let cancelled = await client.snapshot()
+            XCTAssertEqual(cancelled.multiplayer.mode, .solo)
+            XCTAssertEqual(cancelled.state.settings, current)
+            try await eventually { await host.multiplayer.channels.isEmpty }
+            try await network.connect(client)
+            try await client.resolveMultiplayerSettings(.apply)
+            let joined = await client.snapshot()
+            XCTAssertEqual(joined.multiplayer.mode, .joined)
+            XCTAssertTrue(joined.multiplayer.isRemote)
+            XCTAssertEqual(joined.state.settings.prompts, offered.prompts)
+            XCTAssertEqual(joined.state.settings.instructions, offered.instructions)
+            XCTAssertEqual(joined.state.settings.memory, offered.memory)
+            XCTAssertEqual(joined.state.settings.maxWorkers, current.maxWorkers)
+            XCTAssertEqual(joined.state.settings.maxSubagents, current.maxSubagents)
+            XCTAssertEqual(joined.state.settings.modelOverrides, current.modelOverrides)
+            XCTAssertEqual(joined.state.settings.defaultWorker, current.defaultWorker)
+            XCTAssertEqual(joined.state.settings.permissions, current.permissions)
+            XCTAssertEqual(joined.state.settings.sharedFiles, current.sharedFiles)
+            await client.shutdown()
+        }
+        try await eventually { await host.multiplayer.channels.isEmpty }
+        offered.memory = "Changed after review"
+        try await host.configure(offered)
+        let (reopened, _) = try await project(local)
+        let restored = await reopened.snapshot()
+        XCTAssertTrue(restored.multiplayer.isRemote)
+        XCTAssertEqual(restored.multiplayer.mode, .disconnected)
+        XCTAssertEqual(restored.state.settings.maxSubagents, 1)
+        XCTAssertEqual(restored.state.settings.modelOverrides, ["client-only": false])
+        try await network.connect(reopened)
+        let rejoined = await reopened.snapshot()
+        XCTAssertEqual(rejoined.multiplayer.mode, .joined)
+        XCTAssertNil(rejoined.multiplayer.settingsReview)
+        XCTAssertEqual(rejoined.state.settings.memory, "host notes")
+        await reopened.leaveMultiplayer()
+        let detached = await reopened.snapshot()
+        XCTAssertFalse(detached.multiplayer.isRemote)
+        XCTAssertEqual(detached.multiplayer.mode, .solo)
+    }
+
+    func testRemoteDispatchUsesLocalCatalogAndKeepsSideChatCapacityPrivate() async throws {
+        let repo = try ProjectFixture()
+        let network = TestNetwork()
+        let (host, _) = try await project(repo)
+        let (client, provider) = try await project(try copy(of: repo))
+        let disabled = ModelOption(id: "off", name: "Disabled", efforts: ["high"], isDefault: true)
+        let enabled = ModelOption(id: "on", name: "Enabled", efforts: ["low"], defaultEffort: "low")
+        await provider.setModels([disabled, enabled])
+        try await client.refreshAccount()
+        var settings = ProjectSettings()
+        settings.maxWorkers = 1
+        settings.maxSubagents = 1
+        settings.modelOverrides = [disabled.id: false]
+        try await client.configure(settings)
+
+        let chat = try await client.openSideChat(title: "Local only")
+        try await client.sendSideChat(chat, text: "Private question")
+        do {
+            _ = try await client.prepareJoin(name: "Client")
+            XCTFail("Joined during an active side chat reply")
+        } catch is ConductorError {}
+        await client.cancelSideChat(chat)
+        try await eventually { await client.snapshot().activeCount == 0 }
+        try await host.startHosting(network.listener, name: "Host")
+        try await network.connect(client)
+        try await client.resolveMultiplayerSettings(.keepLocal)
+        try await eventually { await host.snapshot().multiplayer.peers.first?.connected == true }
+        let machine = await client.snapshot().multiplayer.machineID
+        do {
+            _ = try await host.delegate(.init(name: "Forced", prompt: "Run", model: .init(model: disabled.id)),
+                                        machineID: machine)
+            XCTFail("The host must not select a client model")
+        } catch is ConductorError {}
+        let remote = try await host.delegate(.init(name: "Worker", prompt: "Review"), machineID: machine)
+        try await eventually { await client.snapshot().state.agents[remote.id]?.run?.turnID != nil }
+        let started = await provider.startedModels
+        XCTAssertEqual(started, [.init(model: enabled.id, effort: "low")])
+        do {
+            _ = try await client.delegate(.init(name: "Disabled", prompt: "Review", role: .subagent,
+                                                parentID: remote.id, model: .init(model: disabled.id)))
+            XCTFail("Disabled model accepted for a remote worker’s helper")
+        } catch is ConductorError {}
+
+        let worker = await client.snapshot().state.agents[remote.id]
+        let approval = try XCTUnwrap(Approval(id: 12, method: Approval.Kind.command.rawValue, params: [
+            "threadId": .string(try XCTUnwrap(worker?.threadID)), "turnId": .string(try XCTUnwrap(worker?.run?.turnID)),
+            "command": "git status"
+        ]))
+        await client.handle(.approval(approval), from: provider)
+        let pending = await client.snapshot().approvals
+        _ = try await client.askAboutCommand(XCTUnwrap(pending.first))
+        let helper = try await client.delegate(.init(name: "Helper", prompt: "Check", role: .subagent, parentID: remote.id))
+        let active = await client.snapshot()
+        XCTAssertEqual(active.multiplayer.mode, .joined)
+        XCTAssertEqual(active.models, [enabled])
+        XCTAssertEqual(active.allModels, [disabled, enabled])
+        XCTAssertEqual(active.sideChats.map(\.isRunning), [false, true])
+        XCTAssertEqual(active.state.liveWorkers, 1)
+        XCTAssertEqual(active.liveSubagents, 1)
+        XCTAssertEqual(active.activeCount, 2)
+        XCTAssertNil(active.state.agents[helper.id]?.run)
+        try await eventually { await host.snapshot().multiplayer.agent(helper.id) != nil }
+        let directory = await host.snapshot()
+        XCTAssertEqual(directory.multiplayer.peers.first?.capacity, 1)
+        XCTAssertEqual(directory.multiplayer.peers.first?.active, 1)
+        XCTAssertTrue(directory.sideChats.isEmpty)
+        XCTAssertTrue(directory.approvals.isEmpty)
+        await client.shutdown()
+        let ended = await client.snapshot()
+        XCTAssertTrue(ended.sideChats.isEmpty)
+        XCTAssertTrue(ended.approvals.isEmpty)
+        XCTAssertEqual(ended.liveSubagents, 0)
+        let decisions = await provider.decisions
+        XCTAssertEqual(decisions[12], approval.denial)
+    }
+
+    func testRemoteToolsTicketApprovalsBoardAndCommittedResult() async throws {
+        let repo = try ProjectFixture()
+        let fork = try copy(of: repo)
+        let network = TestNetwork()
+        let (host, lead) = try await project(repo)
+        let (client, local) = try await project(fork)
+        try await host.startHosting(network.listener, name: "Primary")
+        for index in 0..<29 { try await host.post("Earlier update " + String(index)) }
+        try await network.connect(client)
+        try await client.resolveMultiplayerSettings(.keepLocal)
+        try await eventually { await host.snapshot().multiplayer.peers.first?.connected == true }
+        let joined = await client.snapshot()
+        let machine = joined.multiplayer.machineID
+        XCTAssertEqual(machine, MultiplayerRuntime.machineID("client-key"))
+        let history = try await client.posts()
+        XCTAssertEqual(history.count, 29)
+        do { try await client.submit("Start a second conductor"); XCTFail("Remote conductor accepted work") } catch {}
+        do { _ = try await client.delegate(.init(name: "Lead", prompt: "Work", role: .coordinator)); XCTFail() } catch {}
+        do { _ = try await host.delegate(.init(name: "Lead", prompt: "Work", role: .coordinator), machineID: machine); XCTFail() } catch {}
+        try await host.submit("Delegate this")
+        try await eventually { await host.snapshot().state.conductor.run?.turnID != nil }
+        let status = try await perform("project_multiplayer", ["action": "status"], on: host, as: "main")
+        XCTAssertTrue(status.contains(machine))
+        XCTAssertFalse(status.contains("private-test-value"))
+        let dispatched = try await perform("project_dispatch", ["role": "worker", "machine": .string(machine),
+            "name": "Fix issue", "prompt": "Implement the fix"], on: host, as: "main")
+        let record = try JSONDecoder().decode(JSONValue.self, from: Data(dispatched.utf8))
+        let id = try XCTUnwrap(record["id"].string)
+        try await eventually { await client.snapshot().state.agents[id]?.run?.turnID != nil }
+        let job = await client.snapshot()
+        let worker = try XCTUnwrap(job.state.agents[id])
+        let workspace = try XCTUnwrap(job.state.workspace(for: worker))
+        let ticket = try XCTUnwrap(job.tickets.first)
+        XCTAssertEqual(ticket.assignee, id)
+        XCTAssertEqual(ticket.status, .inProgress)
+        XCTAssertEqual(workspace.git.base, job.multiplayer.base)
+        XCTAssertEqual(try TicketStore(root: fork.location.root).load(), [])
+        let primary = await host.snapshot()
+        XCTAssertNil(primary.state.agents[id])
+        XCTAssertEqual(primary.state.workspaces.count, 0)
+        do { _ = try await host.delegate(.init(name: "Duplicate", prompt: "Again", ticketID: ticket.id), machineID: machine); XCTFail() } catch {}
+        let approval = try XCTUnwrap(Approval(id: 31, method: "item/commandExecution/requestApproval",
+            params: ["threadId": .string(try XCTUnwrap(worker.threadID)), "turnId": .string(try XCTUnwrap(worker.run?.turnID)),
+                     "command": "git status"]))
+        await local.emit(.approval(approval))
+        try await eventually { await client.snapshot().approvals.first?.agentID == id }
+        let hostApprovals = await host.snapshot().approvals
+        XCTAssertTrue(hostApprovals.isEmpty)
+        try await client.respond(31, result: approval.denial)
+        _ = try await perform("project_board", ["action": "dm", "target": "/main", "text": "Review me"], on: client, as: id)
+        try await eventually { await lead.steers.count == 1 }
+        let routed = await lead.steers.first?.message
+        XCTAssertEqual(routed?.author?.id, id)
+        XCTAssertEqual(routed?.author?.machineID, machine)
+        _ = try await host.post("Change plans", recipient: id)
+        try await eventually { await local.steers.count == 1 }
+        let board = try await client.posts()
+        let authoritative = try await host.posts()
+        XCTAssertEqual(board.map(\.id), authoritative.map(\.id))
+        XCTAssertEqual(board.suffix(2).map(\.text), ["Review me", "Change plans"])
+        _ = try await perform("project_tasks", ["action": "save", "edits": [
+            ["id": .string(ticket.id), "details": "Client update"]]], on: client, as: id)
+        XCTAssertEqual(try TicketStore(root: repo.location.root).load().first?.details, "Client update")
+        try "Worker result".write(to: workspace.git.path.appendingPathComponent("result.txt"), atomically: true, encoding: .utf8)
+        try fork.git("-C", workspace.git.path.path, "add", "result.txt")
+        try fork.git("-C", workspace.git.path.path, "commit", "-qm", "Worker change")
+        try await local.complete(id, "Fix complete")
+        try await eventually(.seconds(15)) { await lead.steers.count == 2 }
+        let result = await lead.steers.last?.message
+        XCTAssertEqual(result?.origin, .result)
+        XCTAssertTrue(result?.text.contains("Fix complete") == true)
+        let ended = await host.snapshot()
+        XCTAssertEqual(ended.tickets.first?.status, .review)
+        let ref = try XCTUnwrap(ended.multiplayer.agent(id)?.ref)
+        XCTAssertTrue(try repo.git("show", ref + ":result.txt").hasSuffix("Worker result"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: repo.location.root.appendingPathComponent("result.txt").path))
+        try await host.syncMultiplayer()
+        try await host.syncMultiplayer(machineID: machine)
+        let localTurns = await local.turns
+        XCTAssertEqual(localTurns.map(\.agent), [id])
+        let reports = try await host.history("main").filter { $0.kind == .result }
+        XCTAssertEqual(reports.count, 1)
+    }
+
+    func testTwoClientsAuthenticateDMsAndRejoinWithoutReplay() async throws {
+        let repo = try ProjectFixture()
+        let network = TestNetwork()
+        let (host, lead) = try await project(repo)
+        let (alice, clientA) = try await project(try copy(of: repo))
+        let (bob, clientB) = try await project(try copy(of: repo))
+        try await host.startHosting(network.listener, name: "Host")
+        try await alice.post("Solo history")
+        try await network.connect(alice, name: "Twin", key: "A")
+        try await alice.resolveMultiplayerSettings(.keepLocal)
+        try await network.connect(bob, name: "Twin", key: "B")
+        try await bob.resolveMultiplayerSettings(.keepLocal)
+        try await eventually { await host.snapshot().multiplayer.peers.count == 2 }
+        let first = try await host.delegate(.init(name: "First", prompt: "First job"), machineID: MultiplayerRuntime.machineID("A"))
+        let second = try await host.delegate(.init(name: "Second", prompt: "Second job"), machineID: MultiplayerRuntime.machineID("B"))
+        try await eventually { await bob.snapshot().state.agents[second.id]?.run?.turnID != nil }
+        try await eventually { await alice.snapshot().multiplayer.agent(second.id) != nil }
+        let environment = await alice.mailbox.environment(location: alice.location, agentID: first.id)
+        XCTAssertTrue(try ShellBoard.run(["agents"], environment: environment).contains(second.path))
+        XCTAssertTrue(try ShellBoard.run(["tasks"], environment: environment).contains("Second"))
+        _ = try ShellBoard.run(["dm", second.path, "Hello from Twin"], environment: environment)
+        try await eventually { await clientB.steers.count == 1 }
+        let delivered = await clientB.steers.first?.message.author
+        XCTAssertEqual(delivered?.id, first.id)
+        XCTAssertEqual(delivered?.machineID, first.machineID)
+        XCTAssertNotEqual(first.machineID, second.machineID)
+        // Machine A cannot claim machine B's agent, including via raw packets.
+        try await alice.send(.submit(id: UUID(), author: second.id, recipient: "/main", text: "Forged", tags: []), to: "host")
+        try await eventually { await alice.snapshot().multiplayer.error != nil }
+        let shellBoard = try ShellBoard.run(["board"], environment: environment)
+        XCTAssertTrue(shellBoard.contains("Hello from Twin"))
+        XCTAssertFalse(shellBoard.contains("Solo history"))
+        let hostPosts = try await host.posts()
+        XCTAssertEqual(hostPosts.map(\.text), ["Hello from Twin"])
+        let conductorTurns = await lead.turns
+        XCTAssertTrue(conductorTurns.isEmpty)
+        await bob.disconnectMultiplayer()
+        try await eventually { await bob.snapshot().state.agents[second.id]?.run == nil }
+        try await eventually { await host.snapshot().multiplayer.peers.contains { $0.id == second.machineID && !$0.connected } }
+        let paused = await bob.snapshot()
+        XCTAssertTrue(paused.multiplayer.isRemote)
+        XCTAssertEqual(paused.multiplayer.mode, .disconnected)
+        XCTAssertEqual(paused.state.agents[second.id]?.paused, true)
+        do { _ = try await host.post("Offline", recipient: second.id); XCTFail() } catch {}
+        try await host.post("While disconnected")
+        try await network.connect(bob, name: "Twin", key: "B")
+        let restored = try await bob.posts()
+        XCTAssertEqual(restored.map(\.text), ["Hello from Twin", "While disconnected"])
+        let held = await clientB.turns
+        XCTAssertEqual(held.count, 1)
+        try await bob.control(second.id, .resume)
+        try await eventually { await clientB.turns.count == 2 }
+        let resumed = await clientB.turns
+        XCTAssertEqual(resumed.map(\.agent), [second.id, second.id])
+        let steers = await clientB.steers
+        XCTAssertEqual(steers.count, 1)
+        let firstTurns = await clientA.turns
+        XCTAssertEqual(firstTurns.map(\.agent), [first.id])
+        await bob.leaveMultiplayer()
+        try await eventually { await bob.snapshot().state.activeCount == 0 }
+        do { try await bob.control(second.id, .resume); XCTFail("Remote work became local") } catch {}
+        try await bob.submit("Back to solo")
+        try await eventually { await clientB.turns.last?.agent == "main" }
+    }
+
+    func testHostCoordinatorWaitsForDependencyGatedRemoteWorker() async throws {
+        let repo = try ProjectFixture()
+        let network = TestNetwork()
+        let (host, provider) = try await project(repo)
+        let (client, remote) = try await project(try copy(of: repo))
+        try await host.startHosting(network.listener, name: "Host")
+        try await network.connect(client)
+        try await client.resolveMultiplayerSettings(.keepLocal)
+        try await eventually { await host.snapshot().multiplayer.peers.first?.connected == true }
+        let lead = try await host.delegate(.init(name: "Local lead", prompt: "Coordinate", role: .coordinator))
+        try await eventually { await host.snapshot().state.agents[lead.id]?.run?.turnID != nil }
+        let tasks = try await host.saveTickets([Ticket(id: "prereq", title: "Prepare"),
+                                                Ticket(id: "follow", title: "Verify", dependencies: ["prereq"])])
+        let helper = try await host.delegate(.init(name: "Review", prompt: "", parentID: lead.id, ticketID: "follow"),
+                                             machineID: MultiplayerRuntime.machineID("client-key"))
+        try await provider.complete(lead.id, "Waiting")
+        try await eventually { await host.snapshot().state.agents[lead.id]?.waitingForResults == true }
+        let pending = await remote.turns
+        XCTAssertTrue(pending.isEmpty)
+        var prereq = try XCTUnwrap(tasks.first { $0.id == "prereq" })
+        prereq.status = .done
+        try await host.saveTickets([prereq])
+        try await eventually { await client.snapshot().state.agents[helper.id]?.run?.turnID != nil }
+        try await remote.complete(helper.id, "Verified")
+        try await eventually { await provider.turns.count == 2 }
+        let turns = await provider.turns
+        XCTAssertEqual(turns.map(\.agent), [lead.id, lead.id])
+        XCTAssertEqual(turns.last?.message.author?.id, helper.id)
+        try await provider.complete(lead.id, "Lead summary")
+        try await eventually { await provider.turns.last?.agent == "main" }
+        let clientTurns = await remote.turns
+        XCTAssertEqual(clientTurns.map(\.agent), [helper.id])
+    }
+
+    func testCancellingAndStoppingQueuedRemoteTicketsReleasesReservations() async throws {
+        let repo = try ProjectFixture()
+        let network = TestNetwork()
+        let (host, _) = try await project(repo)
+        let (client, remote) = try await project(try copy(of: repo))
+        try await host.startHosting(network.listener, name: "Host")
+        try await network.connect(client)
+        try await client.resolveMultiplayerSettings(.keepLocal)
+        try await eventually { await host.snapshot().multiplayer.peers.first?.connected == true }
+        await client.setProjectPaused(true)
+        let machine = MultiplayerRuntime.machineID("client-key")
+        let first = try await host.delegate(.init(name: "Queued", prompt: "Never start"), machineID: machine)
+        let second = try await host.delegate(.init(name: "Stop", prompt: "Never start either"), machineID: machine)
+        let before = await host.snapshot()
+        var cancelled = try XCTUnwrap(before.tickets.first { $0.assignee == first.id })
+        cancelled.status = .cancelled
+        try await host.saveTickets([cancelled])
+        try await eventually { await client.snapshot().state.agents[first.id]?.queue.isEmpty == true }
+        try await client.control(second.id, .stop)
+        try await eventually { await host.snapshot().state.remoteJobs?.isEmpty == true }
+        try await eventually { await client.snapshot().state.pendingResults?.isEmpty == true }
+        await client.setProjectPaused(false)
+        let after = await host.snapshot()
+        XCTAssertEqual(after.tickets.first(where: { $0.assignee == second.id })?.status, .blocked)
+        XCTAssertEqual(after.tickets.first(where: { $0.assignee == first.id })?.status, .cancelled)
+        let turns = await remote.turns
+        XCTAssertTrue(turns.isEmpty)
+    }
+}

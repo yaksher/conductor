@@ -16,9 +16,9 @@ struct StudioCommands: Commands {
             }.disabled(studio.recent.isEmpty)
             Divider()
             Button("New Worker…") { studio.current?.addWorker() }.keyboardShortcut("n")
-                .disabled(studio.current == nil)
+                .disabled(studio.current?.remoteMode != false)
             Button("New Ticket…") { studio.current?.sheet = .ticket(Ticket(title: "")) }
-                .keyboardShortcut("t").disabled(studio.current == nil)
+                .keyboardShortcut("t").disabled(studio.current?.remoteMode != false)
             Button("Search Project…") { studio.current?.sheet = .search }
                 .keyboardShortcut("k").disabled(studio.current == nil)
         }
@@ -29,9 +29,11 @@ struct StudioCommands: Commands {
         }
         CommandMenu("Project") {
             Button("Conductor") { studio.current?.show(Agent.mainID) }.keyboardShortcut("1")
+                .disabled(studio.current?.remoteMode != false)
             Button("Overview") { studio.current?.select(.overview) }.keyboardShortcut("2")
             Button("Tickets") { studio.current?.select(.tickets) }.keyboardShortcut("3")
             Button("Board") { studio.current?.select(.board) }.keyboardShortcut("4")
+            Button("Multiplayer…") { studio.current?.sheet = .multiplayer }.disabled(studio.current == nil)
             Divider()
             Button(studio.current?.state.paused == true ? "Resume Project" : "Pause Project") { studio.current?.togglePause() }
                 .keyboardShortcut("p", modifiers: [.shift, .command])

@@ -27,7 +27,7 @@ extension ProjectEngine {
         guard !closing, !state.paused, storageFailure == nil, connection == .ready, let provider else { return }
         var candidates: [(agent: String, message: DispatchMessage)] = []
         var changedPauses = false
-        for agent in state.agents.values where !agent.retired && !agent.paused {
+        for agent in state.agents.values where !agent.retired && !agent.paused && mayRun(agent) {
             if agent.queue.isEmpty && agent.role != .coordinator { continue }
             if let workspace = agent.workspaceID, blockedWorkspaces.contains(workspace) { continue }
             if let run = agent.run {
@@ -110,7 +110,11 @@ extension ProjectEngine {
         do {
             if let ticketID = run.message.ticketID, var ticket = ticketByID[ticketID] {
                 guard runnable(run.message, for: agent) else { throw ConductorError("The ticket is no longer ready.") }
-                if ticket.status != .inProgress {
+                if let job = agent.multiplayerJob {
+                    _ = try await request(.begin(job: job.id), from: "host")
+                    guard self.provider === provider, state.agents[id]?.run?.id == runID else { return }
+                    guard !isSuspended(id) else { finish(id, .interrupted); return }
+                } else if ticket.status != .inProgress {
                     ticket.status = .inProgress
                     try saveTasks([ticket])
                     publish()
@@ -154,7 +158,7 @@ extension ProjectEngine {
     }
 
     private func isSuspended(_ id: String) -> Bool {
-        closing || state.paused || state.agents[id]?.paused == true || state.agents[id]?.run?.interrupting == true
+        closing || state.paused || state.agents[id].map(mayRun) != true || state.agents[id]?.paused == true || state.agents[id]?.run?.interrupting == true
     }
 
     private func deliver(_ message: DispatchMessage, to id: String, thread: String, turn: String, provider: any InferenceProvider) async {
@@ -203,7 +207,7 @@ extension ProjectEngine {
 
     public func control(_ id: String, _ command: AgentControl) throws {
         try writable()
-        guard let agent = state.agents[id], !agent.retired else { throw ConductorError("The agent is no longer active.") }
+        guard let agent = state.agents[id], !agent.retired, mayRun(agent) else { throw ConductorError("The agent is no longer active.") }
         switch command {
         case .resume:
             state.agents[id]?.paused = false
@@ -212,6 +216,15 @@ extension ProjectEngine {
             pump()
         case .pause, .stop:
             let stopping = command == .stop
+            if stopping, agent.run == nil, let job = agent.multiplayerJob {
+                if let message = agent.queue.first(where: { $0.ticketID == job.ticket }) {
+                    dropQueued(message, from: id, reason: "Stopped before starting")
+                } else {
+                    state.agents[id]?.assignment = nil
+                    saveResult(job, text: "Stopped while waiting for helpers.", success: false)
+                }
+                return
+            }
             state.agents[id]?.automaticPause = nil
             state.agents[id]?.paused = !stopping || !agent.queue.isEmpty
             state.agents[id]?.run?.discardOnInterrupt = stopping
@@ -266,7 +279,8 @@ extension ProjectEngine {
     /// Wait without occupying a concurrency slot. Scope the check to this
     /// assignment so unrelated work on long-lived threads cannot block it.
     func hasOutstandingChildren(_ assignment: ActiveAssignment) -> Bool {
-        state.agents.values.contains { child in
+        if state.remoteJobs?.values.contains(where: { $0.parentAssignment == assignment.id }) == true { return true }
+        return state.agents.values.contains { child in
             guard !child.retired, child.failure == nil else { return false }
             return child.assignment?.parentAssignmentID == assignment.id ||
                 child.queue.contains { $0.parentAssignmentID == assignment.id && [.assignment, .result].contains($0.origin) }
@@ -298,7 +312,7 @@ extension ProjectEngine {
         switch outcome {
         case .success:
             if let assignment, hasOutstandingChildren(assignment) { break }
-            if let key = ticketID, var ticket = ticketByID[key],
+            if agent.multiplayerSession == nil, let key = ticketID, var ticket = ticketByID[key],
                ticket.assignee == id, ticket.status == .inProgress {
                 ticket.status = .review
                 do { try saveTasks([ticket]) }
@@ -337,6 +351,14 @@ extension ProjectEngine {
             if recipient != nil { result = "Needs attention. \(message)" }
         }
         state.agents[id] = agent
+        if let job = agent.multiplayerJob {
+            if let result, agent.failure == nil {
+                saveResult(job, text: result, success: !run.discardOnInterrupt)
+            } else if run.discardOnInterrupt {
+                saveResult(job, text: "Stopped by request.", success: false)
+            } else if checkpoint() { pump() }
+            return
+        }
         if let result, let parentID = recipient, parentID != id, state.agents[parentID]?.retired == false {
             let label = ticketID.map { "Ticket \($0)\n" } ?? ""
             do {

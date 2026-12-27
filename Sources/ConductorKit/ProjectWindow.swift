@@ -102,6 +102,7 @@ final class ProjectWindow {
     var sheet: Sheet? {
         get { presentedSheet }
         set {
+            if case .multiplayer = presentedSheet, snapshot.multiplayer.mode == .joining { return }
             if let settingsDraft, newValue != nil || settingsDraft.isProtected { return }
             if case .settings = newValue { settingsDraft = SettingsDraft(state.settings) }
             else { settingsDraft = nil }
@@ -137,6 +138,7 @@ final class ProjectWindow {
         self.engine = engine
         self.location = engine.location
         self.snapshot = initial
+        if initial.multiplayer.isRemote { page = .overview }
         drafts[Agent.mainID] = draft
     }
 
@@ -162,7 +164,13 @@ final class ProjectWindow {
         return model.validDefaultEffort
     }
     var pending: [PendingApproval] { snapshot.approvals.filter { $0.agentID == selectedID } }
-    var children: [Agent] { state.orderedAgents.filter { $0.parentID == agent.id } }
+    var remoteMode: Bool { snapshot.multiplayer.isRemote || snapshot.multiplayer.mode == .joining }
+    var canUseAgentControls: Bool { !remoteMode || snapshot.multiplayer.mode == .joined }
+    var visibleAgents: [Agent] {
+        if snapshot.multiplayer.mode == .joining && !snapshot.multiplayer.isRemote { return [] }
+        return state.orderedAgents.filter(state.isCurrentMember)
+    }
+    var children: [Agent] { visibleAgents.filter { $0.parentID == agent.id } }
     var myTickets: [Ticket] { tickets.filter { $0.assignee == lastConversation } }
     var connected: Bool { snapshot.connection == .ready }
     var unsentDraftCount: Int {
@@ -178,7 +186,13 @@ final class ProjectWindow {
                 switch event {
                 case .snapshot(let snapshot):
                     self.sideChats.reconcile(self.snapshot.sideChats, with: snapshot.sideChats)
+                    let wasMarkedRemote = self.snapshot.multiplayer.isRemote
                     self.snapshot = snapshot
+                    if let id = self.selectedID, !self.canOpenConversation(id) { self.select(.overview) }
+                    if wasMarkedRemote != snapshot.multiplayer.isRemote, self.page == .board {
+                        self.board = []
+                        self.loadBoard()
+                    }
                 case .items(let items):
                     if let id = self.selectedID { self.conversation.receive(items, for: id) }
                     if self.selectedID != Agent.mainID,
@@ -196,7 +210,7 @@ final class ProjectWindow {
                 }
             }
         }
-        select(.conversation(Agent.mainID))
+        select(remoteMode ? .overview : .conversation(Agent.mainID))
         refreshBranch()
         Task { [engine] in await engine.connect() }
     }
@@ -209,6 +223,7 @@ final class ProjectWindow {
     }
 
     func select(_ destination: Destination, target: TranscriptItem? = nil) {
+        if case .conversation(let id) = destination, !canOpenConversation(id) { return }
         page = destination
         switch destination {
         case .conversation(let id):
@@ -225,8 +240,15 @@ final class ProjectWindow {
             }
             input.focus()
         case .board: loadBoard()
-        case .overview, .tickets: run { try await self.engine.refreshTickets() }
+        case .overview, .tickets:
+            if !remoteMode { run { try await self.engine.refreshTickets() } }
         }
+    }
+
+    private func canOpenConversation(_ id: String) -> Bool {
+        if id == Agent.mainID { return !remoteMode }
+        if snapshot.multiplayer.mode == .joining && !snapshot.multiplayer.isRemote { return false }
+        return state.agents[id].map(state.isCurrentMember) ?? !remoteMode
     }
 
     func show(_ id: String) { select(.conversation(id)) }
@@ -321,6 +343,7 @@ final class ProjectWindow {
     }
 
     func addWorker(workspace: String? = nil, ticket: String? = nil) {
+        guard !remoteMode else { return }
         sheet = .dispatch(.worker, parent: agent.role.isCoordinator ? agent.id : Agent.mainID,
                           workspace: workspace, ticket: ticket)
     }

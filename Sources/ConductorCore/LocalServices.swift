@@ -67,7 +67,7 @@ extension ProjectEngine {
     func tick(now: Date = Date()) {
         guard !closing else { return }
         consumeShell()
-        guard !state.paused, connection == .ready, storageFailure == nil else { return }
+        guard !isClient, !state.paused, connection == .ready, storageFailure == nil else { return }
         for var schedule in state.schedules where schedule.enabled && schedule.nextRun <= now {
             guard let index = state.schedules.firstIndex(where: { $0.id == schedule.id }) else { continue }
             if let interval = schedule.intervalMinutes, interval > 0 {
@@ -98,7 +98,7 @@ extension ProjectEngine {
     }
 
     func sendPost(_ text: String, tags: [String], from: String?, recipient: String?,
-                  id: String = UUID().uuidString.lowercased()) throws -> BoardPost {
+                  id: String = UUID().uuidString.lowercased(), machine: String? = nil) throws -> BoardPost {
         try writable()
         guard !text.trimmed.isEmpty, text.utf8.count <= 32_768 else {
             throw ConductorError("Enter a message up to 32 KiB.")
@@ -107,23 +107,73 @@ extension ProjectEngine {
         guard labels.count <= 16, labels.allSatisfy({ tag in
             !tag.isEmpty && tag.utf8.count <= 40 && tag.allSatisfy { $0.isLetter || $0.isNumber || "-_./".contains($0) }
         }) else { throw ConductorError("Use up to 16 short tags made of letters, digits, dashes, dots, slashes or underscores.") }
-        let sender = from.flatMap { state.agents[$0] }
+        let sender: Agent?
+        if let machine {
+            guard multiplayer.status.mode == .hosting else { throw ConductorError("Only hosts route peer posts.") }
+            sender = from.flatMap { multiplayer.status.agent($0) }.flatMap { $0.machineID == machine ? $0.agent : nil }
+        } else {
+            sender = from.flatMap { state.agents[$0] }.flatMap { mayRun($0) ? $0 : nil }
+        }
         if from != nil && sender == nil { throw ConductorError("Unknown message sender.") }
-        let target = recipient.flatMap { state.agent($0) }
-        if recipient != nil && (target == nil || target?.retired == true) {
-            throw ConductorError("Select an active recipient.")
+        let local = recipient.flatMap { state.agent($0) }.flatMap { mayRun($0) && !$0.retired ? $0 : nil }
+        let remote = recipient.flatMap { multiplayer.status.agent($0) }
+        let target = local ?? remote?.agent
+        if recipient != nil && target == nil { throw ConductorError("Select an active recipient.") }
+        if let remote, !multiplayer.status.peers.contains(where: { $0.id == remote.machineID && $0.connected }) {
+            throw ConductorError("The recipient is disconnected.")
         }
         if let target, sender?.id == target.id { throw ConductorError("Choose an agent other than yourself.") }
-        var post = BoardPost(sender: sender?.path ?? "/user", recipient: target?.path, tags: labels, text: text.trimmed)
-        post.author = MessageAuthor(sender)
+        let identity = machine ?? (multiplayer.status.mode == .solo ? nil : multiplayer.status.machineID)
+        let author = MessageAuthor(sender, machine: identity)
+        var post = BoardPost(sender: author.path, recipient: target?.path, tags: labels, text: text.trimmed)
+        post.author = author
         post.id = id
+        if isClient {
+            guard multiplayer.status.mode == .joined, let uuid = UUID(uuidString: id) else {
+                throw ConductorError("Reconnect before posting to the shared board.")
+            }
+            // The host's echo is the only write and direct delivery on a client.
+            try send(.submit(id: uuid, author: sender?.id, recipient: target?.id, text: post.text, tags: labels), to: "host")
+            return post
+        }
+        let saved = try deliverPost(post, to: local)
+        broadcast(.post(saved))
+        return saved
+    }
+
+    private func deliverPost(_ post: BoardPost, to target: Agent?) throws -> BoardPost {
         if let target {
-            let message = DispatchMessage(post.text, origin: .direct, from: from, steer: target.run != nil)
+            var message = DispatchMessage(post.text, origin: .direct,
+                                          from: post.author?.role == "user" ? nil : post.author?.id,
+                                          steer: target.run != nil)
+            message.author = post.author
             return try enqueue(message, to: target.id, post: post) ?? post
-        } else {
-            let saved = try journal.post(post)
-            output.yield(.post(saved))
+        }
+        let saved = try journal.transaction {
+            let saved = try journal.post(post, session: state.participation?.key)
+            if state.participation != nil { try journal.save(state) }
             return saved
+        }
+        output.yield(.post(saved))
+        return saved
+    }
+
+    func receivePost(_ post: BoardPost) throws {
+        guard let key = state.participation?.key, post.sequence > (state.boardCursors?[key] ?? 0),
+              UUID(uuidString: post.id) != nil, post.text.utf8.count <= 32_768 else { return }
+        var cursors = state.boardCursors ?? [:]
+        cursors[key] = post.sequence
+        let previous = state.boardCursors
+        state.boardCursors = cursors
+        do {
+            if try journal.hasPost(post.id) { try journal.save(state); return }
+            let target = post.recipient.flatMap { state.agent($0) }.flatMap {
+                $0.multiplayerSession == key && !$0.retired ? $0 : nil
+            }
+            _ = try deliverPost(post, to: target)
+        } catch {
+            state.boardCursors = previous
+            throw error
         }
     }
 }

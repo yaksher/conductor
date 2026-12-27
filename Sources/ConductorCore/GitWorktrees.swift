@@ -44,18 +44,38 @@ public struct GitWorktrees: Sendable {
     }
 
     public func create(id: String, title: String) throws -> GitWorkspace {
+        try create(id: id, title: title, requestedBase: nil)
+    }
+
+    func create(id: String, title: String, base: String) throws -> GitWorkspace {
+        try create(id: id, title: title, requestedBase: base)
+    }
+
+    private func create(id: String, title: String, requestedBase: String?) throws -> GitWorkspace {
         guard Self.isSafeID(id), storage.isFileURL else {
             throw GitFailure("Invalid worktree identifier or storage path.")
         }
         let git = try GitCommand(root: root)
-        let base = try baseCommit(using: git)
+        var base = try baseCommit(using: git)
+        if let requestedBase {
+            guard requestedBase.utf8.count == base.utf8.count,
+                  requestedBase.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+                  try git.run(["cat-file", "-t", requestedBase]).text == "commit" else {
+                throw GitFailure("Choose a full Git commit ID for the worktree base.")
+            }
+            base = requestedBase
+        }
         let directory = try storageDirectory(create: true)
         let path = directory.appendingPathComponent(id, isDirectory: true)
         // Reserve this ID atomically. "git worktree move" can nest its source
         // inside an existing destination if another worker wins a race.
         guard mkdir(path.path, 0o700) == 0 else {
             guard errno == EEXIST else { throw GitFailure("Cannot create \(path.path).") }
-            return try ownedWorkspace(at: path, git: git)
+            let workspace = try ownedWorkspace(at: path, git: git)
+            guard requestedBase == nil || workspace.base == base else {
+                throw GitFailure("This worktree ID is already assigned to another Git base.")
+            }
+            return workspace
         }
         let suffix = UUID().uuidString.lowercased()
         let branch = "conductor/\(Self.slug(title))-\(suffix.prefix(12))"
@@ -68,7 +88,7 @@ public struct GitWorktrees: Sendable {
         // Verify the linked checkout before writing files or attempting cleanup.
         let admin = try adminDirectory(of: path, git: git)
         do {
-            let count = try populate(path, base: base, git: git)
+            let count = try populate(path, base: base, cloneLocalFiles: requestedBase == nil, git: git)
             let workspace = GitWorkspace(path: path, branch: branch, base: base, clonedFiles: count)
             // An incomplete worktree cannot be selected for reuse.
             let marker = admin.appendingPathComponent(Self.marker)
@@ -319,10 +339,10 @@ public struct GitWorktrees: Sendable {
         return result
     }
 
-    private func populate(_ path: URL, base: String, git: GitCommand) throws -> Int {
+    private func populate(_ path: URL, base: String, cloneLocalFiles: Bool, git: GitCommand) throws -> Int {
         let git = try git.disablingFilters(at: path)
         try git.run(["read-tree", "--no-sparse-checkout", base], at: path)
-        let source = open(Self.gitPath(root), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW_ANY)
+        let source = cloneLocalFiles ? open(Self.gitPath(root), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW_ANY) : -1
         let target = open(Self.gitPath(path), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW_ANY)
         defer {
             if source >= 0 { close(source) }
@@ -452,6 +472,7 @@ struct GitOutput {
 /// Shared Git runner for isolated worktrees and the ticket index.
 struct GitCommand {
     private let root: URL
+    private let isolatedConfiguration: Bool
     private var options = [
         "--no-pager", "--literal-pathspecs",
         "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
@@ -459,9 +480,10 @@ struct GitCommand {
         "-c", "maintenance.auto=false", "-c", "gc.auto=0", "-c", "commit.gpgSign=false"
     ]
 
-    init(root: URL) throws {
+    init(root: URL, isolatedConfiguration: Bool = false) throws {
         guard root.isFileURL else { throw GitFailure("Choose a local Git repository.") }
         self.root = root
+        self.isolatedConfiguration = isolatedConfiguration
         options = try disablingFilters(at: root).options
     }
 
@@ -482,7 +504,7 @@ struct GitCommand {
     @discardableResult
     func run(_ arguments: [String], at path: URL? = nil, accepting: Set<Int32> = [0],
              limit: Int = 128 * 1024 * 1024, truncate: Bool = false,
-             input: Data? = nil, index: URL? = nil) throws -> GitOutput {
+             input: Data? = nil, index: URL? = nil, stopOnOverflow: Bool = false) throws -> GitOutput {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
         process.arguments = options + ["-C", (path ?? root).path] + arguments
@@ -493,6 +515,11 @@ struct GitCommand {
             "GIT_TERMINAL_PROMPT": "0", "GIT_LFS_SKIP_SMUDGE": "1"
         ]
         if let index { process.environment?["GIT_INDEX_FILE"] = index.path }
+        if isolatedConfiguration {
+            process.environment?["GIT_CONFIG_NOSYSTEM"] = "1"
+            process.environment?["GIT_CONFIG_GLOBAL"] = "/dev/null"
+            process.environment?["GIT_GRAFT_FILE"] = "/dev/null"
+        }
         let output = Pipe()
         process.standardOutput = output
         // Use anonymous files for stdin/stderr so a large path list or a Git
@@ -522,7 +549,15 @@ struct GitCommand {
         var overflow = false
         while let chunk = try output.fileHandleForReading.read(upToCount: 65536), !chunk.isEmpty {
             let remaining = limit - data.count
-            if chunk.count > remaining { overflow = true }
+            if chunk.count > remaining {
+                overflow = true
+                if stopOnOverflow {
+                    if process.isRunning { process.terminate() }
+                    try? output.fileHandleForReading.close()
+                    exited.wait()
+                    throw GitFailure("The Git output exceeds the supported size.")
+                }
+            }
             data.append(chunk.prefix(remaining))
         }
         exited.wait()
