@@ -48,6 +48,7 @@ public enum AgentControl: Sendable { case pause, resume, stop }
 /// One serialized dispatcher owns a project's durable state. Every provider wait
 /// may be interleaved with pause, message delivery, turn completion and shutdown.
 public actor ProjectEngine {
+    nonisolated let mobileAccess = MobileAccess()
     public nonisolated let location: ProjectLocation
     public nonisolated let events: AsyncStream<ProjectEvent>
     let output: AsyncStream<ProjectEvent>.Continuation
@@ -155,6 +156,8 @@ public actor ProjectEngine {
         state = recovered
         catalog = ModelCatalog(nil, settings: recovered.settings)
         try journal.save(recovered)
+        mobileAccess.update(ready: false, generation: multiplayer.generation, mode: multiplayer.status.mode,
+                            participation: state.participation?.key, accountGeneration: accountGeneration)
     }
 
     deinit {
@@ -178,6 +181,7 @@ public actor ProjectEngine {
     }
 
     func publish() {
+        refreshMobileAccess()
         publishMultiplayer()
         output.yield(.snapshot(snapshot()))
     }
@@ -299,6 +303,7 @@ public actor ProjectEngine {
         streamFlush?.cancel()
         consumeShell()
         closing = true
+        mobileAccess.invalidate()
         let replies = Array(sideChatTasks.values)
         sideChats.removeAll()
         for task in replies { task.cancel() }

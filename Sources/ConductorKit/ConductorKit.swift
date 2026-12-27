@@ -60,6 +60,7 @@ private final class AppLifecycle: NSObject, NSApplicationDelegate {
             warning.addButton(withTitle: "Quit")
             guard warning.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
         }
+        for project in projects { project.mobile.stop() }
         Task {
             for project in studio.projects.values { await project.engine.shutdown() }
             sender.reply(toApplicationShouldTerminate: true)
@@ -182,6 +183,7 @@ enum Sheet: Identifiable {
     case dispatch(AgentRole, parent: String, workspace: String?, ticket: String?)
     case ticket(Ticket)
     case settings(SettingsPage)
+    case mobile
     case search
     case schedule(ProjectSchedule?)
     case preview(URL, root: URL)
@@ -195,6 +197,7 @@ enum Sheet: Identifiable {
         case .dispatch: "dispatch"
         case .ticket(let value): "ticket-\(value.id)"
         case .settings: "settings"
+        case .mobile: "mobile"
         case .search: "search"
         case .schedule: "schedule"
         case .preview(let file, _): file.path

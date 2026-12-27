@@ -1,0 +1,388 @@
+import CryptoKit
+import Foundation
+
+/// Pairing is synchronous and can precede the first phone request. Rotate the
+/// capability on scope transitions even if no phone polls during the change.
+final class MobileAccess: @unchecked Sendable {
+    private let lock = NSLock()
+    private struct Scope: Equatable {
+        let ready: Bool
+        let generation: UUID
+        let mode: MultiplayerMode
+        let participation: String?
+        let accountGeneration: Int
+    }
+    private var scope: Scope?
+    private var token: UUID?
+
+    var current: UUID? { lock.withLock { token } }
+
+    func update(ready: Bool, generation: UUID, mode: MultiplayerMode, participation: String?, accountGeneration: Int) {
+        guard mode != .joining, mode != .disconnected else { invalidate(); return }
+        set(Scope(ready: ready, generation: generation, mode: mode, participation: participation,
+                  accountGeneration: accountGeneration))
+    }
+
+    private func set(_ next: Scope?) {
+        lock.withLock {
+            guard scope != next else { return }
+            scope = next
+            token = next == nil ? nil : UUID()
+        }
+    }
+
+    func invalidate() { set(nil) }
+}
+
+extension ProjectEngine {
+    public nonisolated var mobileScopeID: UUID? { mobileAccess.current }
+
+    func refreshMobileAccess() {
+        guard !closing, connection != .ready || account != nil else {
+            mobileAccess.invalidate()
+            return
+        }
+        mobileAccess.update(ready: connection == .ready, generation: multiplayer.generation,
+                            mode: multiplayer.status.mode, participation: state.participation?.key,
+                            accountGeneration: accountGeneration)
+    }
+
+    private func mobileIncludes(_ agent: Agent) -> Bool { mayRun(agent) }
+}
+
+/// Per-device authority. The transport authenticates first and invalidates on
+/// logout, expiry or revocation. All mutable fields are protected by lock.
+public final class MobileControlSession: @unchecked Sendable {
+    private let engine: ProjectEngine
+    private let scope: UUID?
+    fileprivate let allowApprovals: Bool
+    private let lock = NSLock()
+    private var revoked = false
+    private var revisions = [String: MobileRevision]()
+    private struct Receipt {
+        let digest: SHA256.Digest
+        var response: MobileResponse?
+    }
+    private var receipts = [String: Receipt]()
+
+    public init(engine: ProjectEngine, allowApprovals: Bool = false) {
+        self.engine = engine
+        self.scope = engine.mobileAccess.current
+        self.allowApprovals = allowApprovals
+    }
+
+    public func invalidate() {
+        lock.withLock {
+            revoked = true
+            revisions.removeAll()
+            receipts.removeAll()
+        }
+    }
+
+    var valid: Bool {
+        lock.withLock { !revoked && scope != nil && scope == engine.mobileAccess.current }
+    }
+
+    public func handle(_ data: Data) async -> Data {
+        guard data.count <= 16 * 1024,
+              let fields = try? JSONDecoder().decode([String: String].self, from: data),
+              let request = try? JSONDecoder().decode(MobileRequest.self, from: data),
+              request.valid(fields.keys) else {
+            return MobileResponse.failure("", "Invalid request.").encoded
+        }
+        let closed = MobileResponse.failure(request.id, "Session closed. Pair again.")
+        guard valid, !Task.isCancelled else { return closed.encoded }
+        let mutation = ![.snapshot, .history, .board].contains(request.action)
+        if mutation {
+            let digest = SHA256.hash(data: data)
+            let previous: MobileResponse? = lock.withLock {
+                if let receipt = receipts[request.id] {
+                    guard receipt.digest == digest else { return .failure(request.id, "Request ID already used.") }
+                    return receipt.response ?? .failure(request.id, "Request in progress.")
+                }
+                // Never evict a live session's replay protection to make room.
+                guard receipts.count < 4096 else { return .failure(request.id, "Request limit reached. Pair again.") }
+                receipts[request.id] = Receipt(digest: digest)
+                return nil
+            }
+            if let previous { return valid ? previous.encoded : closed.encoded }
+        }
+        let response: MobileResponse
+        do {
+            response = try await engine.mobile(request, session: self)
+        } catch {
+            // Provider and storage errors may include local paths or credentials.
+            response = .failure(request.id, "Could not complete the request. Check the Mac.")
+        }
+        if mutation { lock.withLock { receipts[request.id]?.response = response } }
+        let encoded = response.encoded
+        return valid && !Task.isCancelled ? encoded : closed.encoded
+    }
+
+    fileprivate func issue(_ next: [String: MobileRevision]) -> [String: MobileRevision] {
+        lock.withLock {
+            guard !revoked else { return [:] }
+            revisions = next.mapValues { value in
+                if let prior = revisions[value.state.id], prior.matches(value.state) { return prior }
+                return value
+            }
+            return revisions
+        }
+    }
+
+    /// Linearization point for a mutation. The engine checks current authority
+    /// and consumes the displayed revision before yielding to the provider.
+    fileprivate func consume(_ request: MobileRequest, state: MobileRevision.State) -> Bool {
+        lock.withLock {
+            guard !revoked, scope != nil, scope == engine.mobileAccess.current, !Task.isCancelled,
+                  let prior = revisions[state.id], prior.token == request.revision,
+                  prior.matches(state), state.actions.contains(request.action) else { return false }
+            if let approvalID = request.approvalID, !prior.state.approvals.contains(approvalID) { return false }
+            revisions[state.id] = nil
+            return true
+        }
+    }
+}
+
+private struct MobileRevision {
+    struct State: Equatable {
+        let id: String
+        let thread, run, turn: String?
+        let lastActivity: Date
+        let queued: Int
+        let actions: [MobileRequest.Action]
+        let approvals: [String]
+    }
+    let state: State
+    let token = UUID().uuidString
+    let expires = ContinuousClock.now.advanced(by: .seconds(120))
+
+    func matches(_ current: State) -> Bool { expires > .now && state == current }
+}
+
+private extension MobileRequest {
+    func valid(_ keys: Dictionary<String, String>.Keys) -> Bool {
+        guard (1...64).contains(id.utf8.count),
+              id.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) ||
+                  (97...122).contains($0) || $0 == 45 || $0 == 95 }),
+              (agentID?.utf8.count ?? 0) <= 128 else { return false }
+        let expected: Set<String>
+        switch action {
+        case .snapshot: expected = []
+        case .history, .board:
+            if let before {
+                guard let n = Int64(before), n > 0, String(n) == before else { return false }
+            }
+            var fields: Set<String> = action == .history ? ["agentID"] : []
+            if before != nil { fields.insert("before") }
+            if audience != nil {
+                guard action == .history, agentID == Agent.mainID else { return false }
+                fields.insert("audience")
+            }
+            expected = fields
+        case .send, .steer:
+            guard let text, text.utf8.count <= 8192, !text.trimmed.isEmpty, !text.utf8.contains(0) else { return false }
+            expected = ["agentID", "revision", "text"]
+        case .pause, .resume, .stop: expected = ["agentID", "revision"]
+        case .approve, .decline: expected = ["agentID", "revision", "approvalID"]
+        }
+        return Set(keys) == expected.union(["id", "action"])
+    }
+}
+
+private extension MobileResponse {
+    static func failure(_ id: String, _ error: String) -> Self { Self(id: id, ok: false, error: error) }
+
+    var encoded: Data {
+        if let data = try? JSONEncoder().encode(self), data.count <= 256 * 1024 { return data }
+        return Data(#"{"id":"","ok":false,"error":"Response unavailable."}"#.utf8)
+    }
+}
+
+private extension ProjectEngine {
+    func mobile(_ request: MobileRequest, session: MobileControlSession) async throws -> MobileResponse {
+        refreshMobileAccess()
+        guard !closing, session.valid, !Task.isCancelled else { return .failure(request.id, "Session closed.") }
+        let cursor = request.before.flatMap(Int64.init) ?? .max
+        let pageSize = 24
+        switch request.action {
+        case .snapshot:
+            return MobileResponse(id: request.id, snapshot: mobileSnapshot(session))
+        case .board:
+            let rows = try posts(before: cursor, limit: pageSize + 1)
+            let page = rows.suffix(pageSize)
+            return MobileResponse(id: request.id, board: page.map(MobilePost.init),
+                                  before: rows.count > pageSize ? page.first.map { String($0.sequence) } : nil)
+        default: break
+        }
+        guard let id = request.agentID, let agent = state.agents[id], mobileIncludes(agent) else {
+            return .failure(request.id, "Thread unavailable.")
+        }
+        if request.action == .history {
+            let forUserOnly = id == Agent.mainID && request.audience != .fullStream
+            // Read a bounded number of extra pages when tool activity would
+            // otherwise leave the most recent conversation page empty.
+            var messages = [MobileMessage]()
+            var before: Int64? = cursor
+            for _ in 0..<4 {
+                guard let end = before else { break }
+                let rows = try history(id, before: end, limit: pageSize + 1)
+                let page = rows.suffix(pageSize)
+                let visible = page.filter { !forUserOnly || [.user, .assistant, .report].contains($0.kind) }
+                messages.insert(contentsOf: visible.compactMap(MobileMessage.init), at: 0)
+                before = rows.count > pageSize ? page.first?.sequence : nil
+                if messages.count >= pageSize {
+                    if messages.count > pageSize {
+                        messages.removeFirst(messages.count - pageSize)
+                        before = messages.first.flatMap { Int64($0.id) }
+                    }
+                    break
+                }
+            }
+            return MobileResponse(id: request.id, history: messages, before: before.map(String.init))
+        }
+        let pending = mobileApprovals(session)
+        let revision = mobileRevision(agent, pending)
+        guard session.consume(request, state: revision.state) else {
+            return .failure(request.id, "Thread changed or action unavailable. Refresh and try again.")
+        }
+        switch request.action {
+        case .send, .steer:
+            guard let text = request.text else { return .failure(request.id, "Missing message.") }
+            try submit(text, to: id, steer: request.action == .steer)
+        case .pause: try control(id, .pause)
+        case .resume: try control(id, .resume)
+        case .stop: try control(id, .stop)
+        case .approve, .decline:
+            guard let approval = approvals.first(where: {
+                $0.agentID == id && $0.lifetimeID.uuidString == request.approvalID
+            }) else { return .failure(request.id, "Approval expired.") }
+            let result: JSONValue = request.action == .approve ? ["decision": "accept"] : ["decision": "decline"]
+            try await respond(approval.id, result: result, lifetimeID: approval.lifetimeID)
+        default: return .failure(request.id, "Invalid action.")
+        }
+        try writable()
+        return MobileResponse(id: request.id)
+    }
+
+    var mobileReady: Bool { connection == .ready && provider != nil && storageFailure == nil && !closing }
+
+    func mobileRevision(_ agent: Agent, _ pending: [MobileApproval]) -> MobileRevision {
+        let ids = pending.filter { $0.agentID == agent.id }.map(\.id)
+        var actions = [MobileRequest.Action]()
+        if mobileReady, !state.paused, !agent.retired, agent.run?.interrupting != true,
+           agent.workspaceID.map({ !blockedWorkspaces.contains($0) }) ?? true {
+            if agent.paused || agent.failure != nil {
+                actions.append(.resume)
+            } else {
+                actions += [.send, .pause]
+                if agent.run != nil { actions.append(.stop) }
+                if agent.run?.turnID != nil, agent.run?.steering == nil, pendingEnds[agent.id] == nil {
+                    actions.append(.steer)
+                }
+                if !ids.isEmpty { actions += [.approve, .decline] }
+            }
+        }
+        return MobileRevision(state: .init(id: agent.id, thread: agent.threadID, run: agent.run?.id,
+                                            turn: agent.run?.turnID, lastActivity: agent.lastActivity,
+                                            queued: agent.queue.count, actions: actions, approvals: ids))
+    }
+
+    func mobileSnapshot(_ session: MobileControlSession) -> MobileSnapshot {
+        let pending = mobileApprovals(session)
+        let awaiting = Set(pending.map(\.agentID))
+        func rank(_ agent: Agent) -> Int {
+            if agent.id == Agent.mainID { return 0 }
+            if awaiting.contains(agent.id) { return 1 }
+            if agent.run != nil { return 2 }
+            return agent.retired ? 4 : 3
+        }
+        let agents = state.agents.values.filter(mobileIncludes).sorted {
+            let a = rank($0), b = rank($1)
+            return a == b ? $0.lastActivity > $1.lastActivity : a < b
+        }
+        let visible = agents.prefix(96)
+        let revisions = session.issue(Dictionary(uniqueKeysWithValues: visible.map { ($0.id, mobileRevision($0, pending)) }))
+        let threads = visible.compactMap { agent -> MobileThread? in
+            guard let revision = revisions[agent.id] else { return nil }
+            return MobileThread(id: agent.id, name: agent.name.limited(160), role: agent.role.rawValue,
+                                status: agent.status, revision: revision.token, paused: agent.paused,
+                                running: agent.run != nil, queued: agent.queue.count, actions: revision.state.actions)
+        }
+        let tasks = tickets.sorted { $0.updatedAt > $1.updatedAt }.prefix(96).map {
+            MobileTicket(id: $0.id, title: $0.title.limited(256), status: $0.status.rawValue,
+                         assignee: $0.assignee?.limited(128))
+        }
+        return MobileSnapshot(project: location.name.limited(160), ready: mobileReady, paused: state.paused,
+                              threads: threads, tickets: tasks, approvals: pending,
+                              truncated: agents.count > threads.count || tickets.count > tasks.count ||
+                                  (session.allowApprovals && approvals.count > pending.count))
+    }
+
+    /// Only fully displayable, current command requests offering both exact
+    /// decisions are eligible. Other reviews stay on the Mac.
+    func mobileApprovals(_ session: MobileControlSession) -> [MobileApproval] {
+        guard session.allowApprovals, mobileReady, !state.paused else { return [] }
+        var result = [MobileApproval]()
+        for approval in approvals {
+            let request = approval.request
+            guard request.kind == .command, let agent = state.agents[approval.agentID], mobileIncludes(agent),
+                  !agent.retired, !agent.paused, agent.failure == nil, let run = agent.run, !run.interrupting,
+                  let turn = run.turnID, request.turnID == turn, let thread = request.threadID,
+                  agent.threadID == thread, active(thread, turn) == agent.id, pendingEnds[agent.id] == nil,
+                  !responsesInFlight.contains(approval.id),
+                  let review = MobileApproval(approval) else { continue }
+            result.append(review)
+            if result.count == 6 { break }
+        }
+        return result
+    }
+}
+
+private extension MobileApproval {
+    init?(_ pending: PendingApproval) {
+        let request = pending.request
+        let params = request.params
+        if params["availableDecisions"] != .null {
+            guard let offered = params["availableDecisions"].array,
+                  offered.contains("accept"), offered.contains("decline") else { return nil }
+        }
+        guard params["kind"] == .null || params["kind"] == "command",
+              params["networkApprovalContext"] == .null, params["additionalPermissions"] == .null,
+              params["environmentId"] == .null, params["grantRoot"] == .null,
+              let command = request.command, command.utf8.count <= 4096 else { return nil }
+        let cwd = params["cwd"].string ?? request.item["cwd"].string
+        let reason = params["reason"].string
+        guard (cwd?.utf8.count ?? 0) <= 512, (reason?.utf8.count ?? 0) <= 1024,
+              [command, cwd, reason].compactMap({ $0 }).allSatisfy({ text in
+                  text.unicodeScalars.allSatisfy {
+                      $0 == "\n" || $0 == "\t" || !CharacterSet.controlCharacters.contains($0)
+                  }
+              }) else { return nil }
+        let options = request.options
+        guard options.contains(where: { $0.effect == .once && $0.response == ["decision": "accept"] }),
+              options.contains(where: { $0.effect == .decline && $0.response == ["decision": "decline"] })
+        else { return nil }
+        self.init(id: pending.lifetimeID.uuidString, agentID: pending.agentID, command: command, cwd: cwd, reason: reason)
+    }
+}
+
+private extension MobileMessage {
+    init?(_ item: TranscriptItem) {
+        switch item.kind {
+        case .user, .assistant, .update, .plan, .direct, .assignment, .result, .report: break
+        default: return nil
+        }
+        self.init(id: String(item.sequence), kind: item.kind.rawValue, text: item.text.limited(4096),
+                  timestamp: item.timestamp.timeIntervalSince1970, streaming: item.streaming,
+                  truncated: item.text.utf8.count > 4096)
+    }
+}
+
+private extension MobilePost {
+    init(_ post: BoardPost) {
+        self.init(id: String(post.sequence), sender: post.sender.limited(128), recipient: post.recipient?.limited(128),
+                  tags: post.tags.prefix(6).map { $0.limited(48) }, text: post.text.limited(3584),
+                  timestamp: post.timestamp.timeIntervalSince1970, truncated: post.text.utf8.count > 3584)
+    }
+}

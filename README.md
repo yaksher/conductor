@@ -88,6 +88,10 @@ Use the branch name in the title bar to review changes. A worker finishing typic
 
 Choose **Project → Multiplayer…** to host a project or join from another Mac over direct TLS or SSH. The host owns the Conductor and ticket queue, and clients run assigned workers with local accounts and permissions. Clients can review and optionally apply shared settings before accepting work. See the [multiplayer guide](docs/multiplayer.md) for invite handling, Git sync, and disconnecting or detaching.
 
+## Control from a phone
+
+Open **Project → Mobile Control…** on the Mac to pair a trusted phone with this project. Follow the [mobile setup guide](docs/mobile.md) for private access with Tailscale Serve, a public HTTPS domain or an IP with a matching certificate. The phone can read chats, tickets and board posts and direct agents using the Mac’s account and permissions. Mobile access and phone command approvals both start off. Closing the window keeps paired sessions active. Stop mobile control or quit to revoke them.
+
 ## Build and check
 
 The deployment target is macOS 14 or later. Use a recent Xcode toolchain with SwiftPM’s `swiftbuild` build system, Git and a local Codex CLI or supported desktop installation. The development machine used Swift 6.4, Xcode 27 and Codex CLI 0.178.0. SwiftMath is pinned in [Package.resolved](Package.resolved).
@@ -105,6 +109,6 @@ The build script produces an ad-hoc signed app for local use. The doctor command
 ## Boundaries
 
 - Codex owns shell sandboxing and approval decisions. Conductor provides native review cards for supported app-server requests. **Full access** removes the worker sandbox. Managed Codex policies can apply additional restrictions. Project tools have their own role checks and can commit tickets or dispatch workers even from a read-only coordinator.
-- Chat, tickets, settings, queues and worktrees have [different storage and recovery rules](docs/architecture.md). Conductor stores local state in the current Mac user account. The documented [ChatGPT remote connection setup](https://learn.chatgpt.com/docs/remote-connections) does not describe registering an individual third-party conductor as a mobile chat.
+- Chat, tickets, settings, queues and worktrees have [different storage and recovery rules](docs/architecture.md). Conductor stores local state in the current Mac user account. When you enable mobile control, that Mac serves the phone interface. Keep the Mac awake and protect access to your HTTPS endpoint.
 - The UI uses SwiftUI, AppKit and native Markdown and math layouts. Unsupported formulas fall back to source. An offline WebKit preview runs HTML demos with local assets in the demo’s folder. Ask for `Demos/<name>/index.html` and open its link or use **Project → Preview HTML…**.
 - Codex saves the tools available when a session starts. On an older idle thread, use **New Codex Session…** to get the current tools. Earlier messages remain in local history. The new model context starts with project settings, without replaying the previous chat.

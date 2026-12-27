@@ -92,6 +92,7 @@ final class ProjectWindow {
     let location: ProjectLocation
     let artifacts: ProjectArtifacts
     let conversation = Conversation()
+    let mobile: ProjectMobileControl
     private(set) var snapshot: ProjectSnapshot
     private(set) var branch = ""
     private(set) var page: Destination = .conversation(Agent.mainID)
@@ -137,6 +138,7 @@ final class ProjectWindow {
 
     init(engine: ProjectEngine, initial: ProjectSnapshot) {
         self.engine = engine
+        self.mobile = ProjectMobileControl(engine: engine)
         self.location = engine.location
         self.artifacts = ProjectArtifacts(location: engine.location)
         self.snapshot = initial
