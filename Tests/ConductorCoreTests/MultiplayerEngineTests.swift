@@ -89,7 +89,7 @@ final class MultiplayerEngineTests: XCTestCase {
         try await eventually { await host.snapshot().state.conductor.run?.turnID != nil }
         let fresh = await host.snapshot().state.conductor
         XCTAssertFalse(fresh.hasOlderTools)
-        XCTAssertEqual(fresh.toolsetVersion, 4)
+        XCTAssertEqual(fresh.toolsetVersion, Agent.currentToolset)
         XCTAssertNotEqual(fresh.threadID, previous)
         XCTAssertTrue(ProjectTools.definitions(for: fresh).contains { $0.name == "project_multiplayer" })
         let turns = await provider.turns
@@ -449,6 +449,50 @@ final class MultiplayerEngineTests: XCTestCase {
         do { try await bob.control(second.id, .resume); XCTFail("Remote work became local") } catch {}
         try await bob.submit("Back to solo")
         try await eventually { await clientB.turns.last?.agent == "main" }
+    }
+
+    func testReportRoutingHostUsesReservedRemoteThreadAndLocalCoordinator() async throws {
+        let repo = try ProjectFixture()
+        let network = TestNetwork()
+        let (host, provider) = try await project(repo)
+        let (client, remote) = try await project(try copy(of: repo))
+        try await host.startHosting(network.listener, name: "Host")
+        try await network.connect(client)
+        try await client.resolveMultiplayerSettings(.keepLocal)
+        try await eventually { await host.snapshot().multiplayer.peers.first?.connected == true }
+        try await host.submit("Route remote work")
+        let lead = try await host.delegate(.init(name: "Lead", prompt: "", role: .coordinator))
+        let worker = try await host.delegate(.init(name: "Remote", prompt: "Check"),
+                                             machineID: MultiplayerRuntime.machineID("client-key"))
+        try await eventually { await client.snapshot().state.agents[worker.id]?.run?.turnID != nil }
+        let checkout = await client.snapshot().state.agents[worker.id]?.workspaceID
+        let request: JSONValue = ["reportRouting": ["action": "set", "thread": .string(worker.path),
+                                                    "coordinator": .string(lead.id)]]
+        do {
+            _ = try await perform("project_settings", request, on: client, as: worker.id)
+            XCTFail("Client selected its own destination")
+        } catch is ConductorError {}
+        do {
+            _ = try await perform("project_settings", ["reportRouting": ["action": "set",
+                "workspace": .string(try XCTUnwrap(checkout)), "coordinator": .string(lead.id)]], on: host, as: "main")
+            XCTFail("Host accepted an untrusted workspace ID")
+        } catch is ConductorError {}
+        _ = try await perform("project_settings", request, on: host, as: "main")
+        try await remote.complete(worker.id, "Remote check complete")
+        try await eventually(.seconds(15)) { await host.snapshot().state.agents[lead.id]?.run?.turnID != nil }
+        let state = await host.snapshot().state
+        let report = try XCTUnwrap(state.agents[lead.id]?.run?.message)
+        XCTAssertEqual(report.author?.id, worker.id)
+        XCTAssertEqual(report.author?.machineID, worker.machineID)
+        XCTAssertTrue(report.text.contains("Remote check complete"))
+        XCTAssertFalse(report.isForUser)
+        XCTAssertNil(state.remoteJobs?[worker.id])
+        XCTAssertTrue(state.agents.values.allSatisfy { $0.queue.isEmpty && $0.run?.steering == nil })
+        let steers = await provider.steers
+        XCTAssertTrue(steers.isEmpty)
+        let cleared = try await perform("project_settings", ["reportRouting": ["action": "clear",
+            "thread": .string(worker.id)]], on: host, as: "main")
+        XCTAssertFalse(cleared.contains(worker.id))
     }
 
     func testHostCoordinatorWaitsForDependencyGatedRemoteWorker() async throws {
