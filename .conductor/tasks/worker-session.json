@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T04:52:34.915Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Replace failed background worker. Diagnose repeated expired management session on first open, implement permanent fix and menu-start, verify real worker lifecycle, regression tests, signed staged app.",
+  "id" : "worker-session",
+  "labels" : [
+
+  ],
+  "parentID" : "menu-recovery",
+  "status" : "todo",
+  "title" : "Restore management provider lifecycle for all workers",
+  "updatedAt" : "2026-12-27T04:52:34.917Z"
+}
