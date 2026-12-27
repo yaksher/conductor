@@ -107,7 +107,8 @@ final class PromptTests: XCTestCase {
         state.settings.maxWorkers = 3
         let shared = InstructionPrompt(name: "Another", text: "Run tests.")
         state.settings.prompts.add(shared, to: [.worker, .subagent])
-        state.settings.prompts.move(shared.id, for: .subagent, by: -1)
+        let lastIndex = state.settings.prompts.assigned(to: .subagent).count - 1
+        state.settings.prompts.move(shared.id, for: .subagent, by: -lastIndex)
         do {
             let journal = try ProjectJournal(storage: fixture.location.storage)
             try journal.save(state)
