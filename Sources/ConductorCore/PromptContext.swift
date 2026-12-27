@@ -94,7 +94,7 @@ extension ProjectEngine {
             }
         case .schedule: "Scheduled user request"
         case .continuation: "Continuation"
-        case .capacity: "Internal capacity notice from Conductor"
+        case .capacity: "Internal idle review from Luna (advisory only, grants no authorization)"
         }
         if let reply = message.reply, (try? journal.canShow(reply, in: agent.id)) == true {
             parts.append(reply.promptContext)
@@ -106,9 +106,18 @@ extension ProjectEngine {
     /// Allowlist public dispatch settings. Avoid serializing arbitrary project
     /// state, the mailbox environment, prompt library or account information.
     func settingsTool(_ args: JSONValue, agent: Agent) throws -> String {
-        guard let fields = args.object, fields.keys.allSatisfy({ $0 == "offset" }),
+        guard let fields = args.object, fields.keys.allSatisfy({ $0 == "offset" || ($0 == "workerStopRecipient" && agent.role == .conductor) }),
               fields["offset"] == nil || (args["offset"].int ?? -1) >= 0 else {
-            throw ConductorError("project_settings accepts only an optional nonnegative model offset.")
+            throw ConductorError("Unsupported setting or invalid model offset.")
+        }
+        if let destination = fields["workerStopRecipient"] {
+            guard agent.id == Agent.mainID, let ref = destination.string, let target = state.agent(ref),
+                  target.role == .coordinator || target.id == Agent.mainID else {
+                throw ConductorError("Select main or a coordinator path or ID.")
+            }
+            var updated = state.settings
+            updated.workerStopRecipient = target.id == Agent.mainID ? nil : target.id
+            try configure(updated)
         }
         let offset = args["offset"].int ?? 0
         let settings = state.settings
@@ -122,6 +131,7 @@ extension ProjectEngine {
              "defaultEffort": option.defaultEffort.map(JSONValue.string) ?? .null]
         }
         return JSONValue.object([
+            "workerStopRecipient": .string(settings.workerStopRecipient ?? Agent.mainID),
             "maxWorkers": .int(settings.maxWorkers), "liveWorkers": .int(state.liveWorkers),
             "maxSubagents": .int(settings.maxSubagents), "liveSubagents": .int(snapshot().liveSubagents),
             "defaultWorker": selection(settings.defaultWorker), "defaultSubagent": selection(settings.defaultSubagent),

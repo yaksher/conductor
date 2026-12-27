@@ -38,6 +38,12 @@ extension ProjectEngine {
             if !added.isEmpty, !settings.memory.isEmpty, !added.hasPrefix("\n") { settings.memory += "\n" }
             settings.memory += added
         }
+        if let target = settings.workerStopRecipient, target != current.workerStopRecipient {
+            guard let lead = state.agents[target], lead.role == .coordinator,
+                  !lead.retired, state.isCurrentMember(lead) else {
+                throw ConductorError("Choose a coordinator in this project.")
+            }
+        }
         try settings.validateLimits()
         guard settings.instructions.utf8.count <= 32_768, settings.memory.utf8.count <= 65_536 else {
             throw ConductorError("Instructions can contain up to 32 KiB and project memory up to 64 KiB.")

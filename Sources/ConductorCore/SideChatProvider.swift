@@ -81,7 +81,13 @@ struct SideChatRPC: Sendable {
         try await transport.start()
         let provider = CodexProvider(transport: transport)
         guard try await provider.account() != nil else { throw SideChatFailure.signedOut }
-        let thread = try await isolatedThread(model: chat.model, attached: chat.access != nil)
+        let review = chat.idleReview == true
+        if review {
+            guard chat.model.model == CapacityMonitor.model, chat.access != nil else { throw SideChatFailure.isolation }
+        }
+        let tools = review ? CapacityMonitor.tools : (chat.access == nil ? [] : SideAccess.tools)
+        let thread = try await isolatedThread(model: chat.model, tools: tools,
+                                              instructions: review ? CapacityMonitor.instructions : Self.instructions)
         try Task.checkCancellation()
         var turn: JSONValue = [
             "threadId": thread, "environments": [], "approvalPolicy": "never", "approvalsReviewer": "user",
@@ -92,10 +98,10 @@ struct SideChatRPC: Sendable {
         let response = try await transport.call("turn/start", params: turn)
         let turnID = response["turn"]["id"]
         guard turnID.string?.isEmpty == false else { throw SideChatFailure.noAnswer }
-        return try await answer(thread: thread, turn: turnID, access: chat.access)
+        return try await answer(thread: thread, turn: turnID, access: chat.access, tools: tools, review: review)
     }
 
-    private func isolatedThread(model: ModelSelection, attached: Bool) async throws -> JSONValue {
+    private func isolatedThread(model: ModelSelection, tools: [JSONValue], instructions: String) async throws -> JSONValue {
         let cwd = JSONValue.string(directory.path)
         let config = try await transport.call("config/read", params: ["cwd": cwd])["config"]
         guard config["web_search"] == "disabled", config["history"]["persistence"] == "none",
@@ -103,9 +109,9 @@ struct SideChatRPC: Sendable {
         // CLI table overrides merge. Disable every inherited server by name
         // before opening the thread, then check the actual runtime below.
         var params: JSONValue = [
-            "cwd": cwd, "modelProvider": "openai", "ephemeral": true, "environments": [], "dynamicTools": .array(attached ? SideAccess.tools : []),
+            "cwd": cwd, "modelProvider": "openai", "ephemeral": true, "environments": [], "dynamicTools": .array(tools),
             "sandbox": "read-only", "approvalPolicy": "never", "approvalsReviewer": "user",
-            "baseInstructions": .string(Self.instructions), "developerInstructions": .string(Self.instructions),
+            "baseInstructions": .string(instructions), "developerInstructions": .string(instructions),
             "config": ["mcp_servers": .object(servers.mapValues { _ in ["enabled": false] })]
         ]
         if let name = model.model { params["model"] = .string(name) }
@@ -128,7 +134,7 @@ struct SideChatRPC: Sendable {
         return thread
     }
 
-    private func answer(thread: JSONValue, turn: JSONValue, access: SideAccess?) async throws -> String {
+    private func answer(thread: JSONValue, turn: JSONValue, access: SideAccess?, tools: [JSONValue], review: Bool) async throws -> String {
         var answer: String?
         for await event in transport.events {
             try Task.checkCancellation()
@@ -136,8 +142,16 @@ struct SideChatRPC: Sendable {
             case .request(let id, let method, let params):
                 guard method == "item/tool/call", let access, params["threadId"] == thread,
                       params["turnId"] == turn, let name = params["tool"].string,
-                      SideAccess.tools.contains(where: { $0["name"].string == name }) else {
+                      tools.contains(where: { $0["name"].string == name }) else {
                     throw SideChatFailure.isolation
+                }
+                if review, name == "send_to_conductor" {
+                    guard params["arguments"].object?.count == 1,
+                          let reason = params["arguments"]["message"].string?.trimmed,
+                          !reason.isEmpty, reason.count <= 1000 else { throw SideChatFailure.isolation }
+                    // Leave the tool request outstanding. The caller closes
+                    // this private server before the model can take another step.
+                    return reason
                 }
                 let text = try? await access.read(name, params["arguments"])
                 try Task.checkCancellation()
@@ -150,6 +164,7 @@ struct SideChatRPC: Sendable {
                 guard params["threadId"] == thread else { continue }
                 if method == "thread/closed" { throw SideChatFailure.noAnswer }
                 if method == "turn/completed", params["turn"]["id"] == turn {
+                    if review, params["turn"]["status"] == "completed" { return "" }
                     guard params["turn"]["status"] == "completed", let answer, !answer.isEmpty else {
                         throw SideChatFailure.noAnswer
                     }
@@ -160,7 +175,7 @@ struct SideChatRPC: Sendable {
                 switch item["type"] {
                 case "userMessage", "reasoning": continue
                 case "dynamicToolCall":
-                    guard access != nil, SideAccess.tools.contains(where: { $0["name"] == item["tool"] })
+                    guard access != nil, tools.contains(where: { $0["name"] == item["tool"] })
                     else { throw SideChatFailure.isolation }
                 case "agentMessage":
                     if method == "item/completed", item["phase"] == .null || item["phase"] == "final_answer" {

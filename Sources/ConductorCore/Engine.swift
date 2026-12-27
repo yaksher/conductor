@@ -63,7 +63,7 @@ public actor ProjectEngine {
     let worktrees: GitWorktrees
     let mailbox: ShellMailbox
     var state: ProjectState
-    var tickets: [Ticket] { didSet { capacity.backlog = nil } }
+    var tickets: [Ticket] { didSet { capacity.open = nil } }
     var capacity = CapacityMonitor()
     var ticketByID: [String: Ticket]
     var connection: Connection = .offline
@@ -145,11 +145,9 @@ public actor ProjectEngine {
                 agent.run = nil
                 recovered.agents[agent.id] = agent
             }
-            if agent.role.usesEphemeralSession {
-                // Includes projects saved with a durable conductor by older builds.
-                agent.clearEphemeralSession()
-                recovered.agents[agent.id] = agent
-            } else if let thread = agent.threadID, !agent.retired, agent.role != .coordinator { threadMap[thread] = agent.id }
+            // Discard legacy durable IDs without changing the user's Codex history.
+            agent.clearEphemeralSession()
+            recovered.agents[agent.id] = agent
         }
         guard recovered.agents[Agent.mainID]?.role == .conductor else {
             throw ConductorError("The saved project is missing its conductor.")
@@ -306,7 +304,7 @@ public actor ProjectEngine {
         account = nil
         approvals.removeAll()
         responsesInFlight.removeAll()
-        for agent in state.agents.values where agent.role.usesEphemeralSession {
+        for agent in state.agents.values {
             forgetEphemeralSession(agent.id)
         }
         for id in state.agents.keys where state.agents[id]?.run != nil {
@@ -325,6 +323,7 @@ public actor ProjectEngine {
         consumeShell()
         closing = true
         mobileAccess.invalidate()
+        let review = capacity.timer
         capacity.cancel()
         let replies = Array(sideChatTasks.values)
         sideChats.removeAll()
@@ -343,6 +342,7 @@ public actor ProjectEngine {
             try? await client?.respond(approval.id, result: approval.request.denial)
         }
         await client?.stop()
+        await review?.value
         for task in replies { await task.value }
         output.finish()
     }

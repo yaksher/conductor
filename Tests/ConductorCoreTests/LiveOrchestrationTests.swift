@@ -108,7 +108,7 @@ final class LiveOrchestrationTests: XCTestCase {
         }
         let fixture = try ProjectFixture()
         defer { withExtendedLifetime(fixture) {} }
-        let client = CodexProvider(ephemeralSessions: true)
+        let client = CodexProvider()
         let engine = try ProjectEngine(location: fixture.location, provider: { client })
         do {
             await engine.connect()

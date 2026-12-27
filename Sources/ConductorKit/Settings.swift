@@ -184,6 +184,21 @@ struct SettingsSheet: View {
         Labeled("Main checkout") {
             Text(project.location.root.path).font(.callout.monospaced()).textSelection(.enabled)
         }
+        Labeled("Worker stop messages") {
+            let state = project.snapshot.state
+            let leads = state.orderedAgents.filter { $0.role == .coordinator && !$0.retired && state.isCurrentMember($0) }
+            Picker("Send to", selection: $settings.workerStopRecipient) {
+                Text("Conductor").tag(String?.none)
+                ForEach(leads) { lead in
+                    Text(lead.path).tag(Optional(lead.id))
+                }
+                if let old = settings.workerStopRecipient, !leads.contains(where: { $0.id == old }) {
+                    Text("Conductor (coordinator unavailable)").tag(Optional(old))
+                }
+            }
+            Text("Conductor receives the message if the selected coordinator is paused or unavailable.")
+                .font(.callout).foregroundStyle(Color.mutedInk)
+        }
         Labeled("Concurrent turns") {
             SlotLimitFields(workers: Bindable(draft).workerLimitText, subagents: Bindable(draft).subagentLimitText,
                             workerFallback: settings.maxWorkers, subagentFallback: settings.maxSubagents)

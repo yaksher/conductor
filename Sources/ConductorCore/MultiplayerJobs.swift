@@ -131,6 +131,9 @@ extension ProjectEngine {
             message.author = MessageAuthor(peer.agent, machine: machine)
             message.parentAssignmentID = job.parentAssignment
             state.remoteJobs?[job.agent] = nil
+            stageWorkerStop(MessageAuthor(peer.agent, machine: machine), ticket: job.ticket,
+                            reason: (result.success ? "Completed. " : "Needs attention. ") + result.summary,
+                            alreadySentTo: job.parent)
             do { try enqueue(message, to: job.parent) }
             catch { state.remoteJobs?[job.agent] = job; throw error }
             return "Delivered"
@@ -150,6 +153,10 @@ extension ProjectEngine {
         var message = DispatchMessage("Remote assignment " + (job.ticket ?? job.agent) + " stopped. " + reason,
                                       origin: .result, from: job.agent, steer: true)
         message.parentAssignmentID = job.parentAssignment
+        if let peer = multiplayer.status.agent(job.agent) {
+            stageWorkerStop(MessageAuthor(peer.agent, machine: job.machine), ticket: job.ticket,
+                            reason: reason, alreadySentTo: job.parent)
+        }
         do { try enqueue(message, to: job.parent) }
         catch { state.remoteJobs?[job.agent] = job; throw error }
     }

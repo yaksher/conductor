@@ -220,7 +220,11 @@ final class DispatcherTests: XCTestCase {
         let a = try await engine.delegate(.init(name: "A", prompt: "Check A", role: .subagent, parentID: worker.id))
         let b = try await engine.delegate(.init(name: "B", prompt: "Check B", role: .subagent, parentID: worker.id))
         try await provider.complete(worker.id, "Waiting for the helpers")
-        try await eventually { await provider.turns.count == 3 }
+        try await eventually { await provider.turns.count == 4 }
+        let waitingNotice = await provider.turns.first { $0.agent == Agent.mainID }
+        XCTAssertTrue(waitingNotice?.message.text.contains("Waiting for child results") == true)
+        try await provider.complete(Agent.mainID)
+        try await eventually { await engine.snapshot().state.conductor.run == nil }
         try await eventually { await engine.snapshot().state.agents[worker.id]?.waitingForResults == true }
         let waiting = await engine.snapshot()
         XCTAssertEqual(waiting.state.liveWorkers, 0)
@@ -230,24 +234,27 @@ final class DispatcherTests: XCTestCase {
         XCTAssertNil(waiting.state.conductor.run)
         XCTAssertEqual(waiting.tickets.first?.status, .inProgress)
         try await provider.complete(a.id, "Findings 1")
-        try await eventually { await provider.turns.count == 5 }
+        try await eventually { await provider.turns.count == 6 }
         let resumed = await engine.snapshot().state
         XCTAssertNotNil(resumed.agents[worker.id]?.run)
         XCTAssertNotNil(resumed.agents[b.id]?.run)
         try await provider.complete(b.id, "Findings 2")
         try await eventually { await provider.steers.last?.message.text == "Findings 2" }
         try await provider.complete(worker.id, "Verified both")
-        try await eventually { await provider.turns.last?.agent == lead.id }
+        try await eventually { await provider.turns.count == 8 }
         let reviewing = await engine.snapshot()
-        XCTAssertNil(reviewing.state.conductor.run)
+        XCTAssertEqual(reviewing.state.conductor.run?.message.from, worker.id)
+        XCTAssertTrue(reviewing.state.conductor.run?.message.text.contains("Verified both") == true)
+        try await provider.complete(Agent.mainID)
+        try await eventually { await engine.snapshot().state.conductor.run == nil }
         XCTAssertEqual(reviewing.tickets.first?.status, .review)
         XCTAssertEqual(reviewing.state.agents[lead.id]?.run?.message.text, "Ticket issue\nVerified both")
         try await provider.complete(lead.id, "All checks complete")
-        try await eventually { await provider.turns.last?.agent == "main" }
+        try await eventually { await provider.turns.count == 9 }
         let main = try await engine.history("main")
         XCTAssertEqual(main.filter { $0.kind == .result }.map(\.text), ["All checks complete"])
         let all = await provider.turns
-        XCTAssertEqual(all.count, 7)
+        XCTAssertEqual(all.filter { $0.agent == Agent.mainID }.map(\.message.from), [worker.id, worker.id, lead.id])
     }
 
     func testRepeatedPauseDoesNotAccumulateInstructionsOrLeakOldAnswers() async throws {
@@ -261,15 +268,20 @@ final class DispatcherTests: XCTestCase {
         try await engine.saveTickets([.init(id: "second", title: "Task two")])
         try await engine.assign(ticketID: "second", to: worker.id)
         try await eventually { await engine.snapshot().state.agents[worker.id]?.run?.turnID != nil }
-        for turn in 3...4 {
+        for count in 3...4 {
             try await engine.control(worker.id, .pause)
-            try await eventually { await engine.snapshot().state.agents[worker.id]?.run == nil }
+            try await eventually { await engine.snapshot().state.conductor.run?.turnID != nil }
+            let notice = await engine.snapshot().state.conductor.run?.message
+            XCTAssertEqual(notice?.from, worker.id)
+            XCTAssertTrue(notice?.text.contains("Interrupted") == true)
+            try await provider.complete(Agent.mainID)
+            try await eventually { await engine.snapshot().state.conductor.run == nil }
             try await engine.control(worker.id, .resume)
-            try await eventually { await provider.turns.count == turn + 1 }
+            try await eventually { await provider.turns.filter { $0.agent == worker.id }.count == count }
         }
-        let turns = await provider.turns
+        let turns = await provider.turns.filter { $0.agent == worker.id }
         let last = try XCTUnwrap(turns.last)
-        XCTAssertEqual(last.message.text, turns[3].message.text)
+        XCTAssertEqual(last.message.text, turns[2].message.text)
         XCTAssertEqual(last.message.text.components(separatedBy: "Resume your interrupted task").count, 2)
         await provider.emit(.ended(thread: last.thread, turn: last.turn, outcome: .success))
         try await eventually { await provider.turns.last?.agent == "main" }

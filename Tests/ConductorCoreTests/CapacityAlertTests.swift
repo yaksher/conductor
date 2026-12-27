@@ -2,8 +2,8 @@ import Foundation
 import XCTest
 @testable import ConductorCore
 
-private extension ProjectEngine {
-    func shortenCapacityDelay() { capacity.delay = .milliseconds(100) }
+extension ProjectEngine {
+    func shortenCapacityDelay() { capacity.delay = .milliseconds(100); capacity.interval = .milliseconds(220) }
 
     func setCapacityMode(_ mode: MultiplayerMode, remoteActive: Int = 0) {
         multiplayer.status.mode = mode
@@ -13,10 +13,11 @@ private extension ProjectEngine {
 }
 
 final class CapacityAlertTests: XCTestCase {
-    private func project() async throws -> (ProjectEngine, TestProvider) {
+    func lunaProject(reply: @escaping @Sendable (SideChat) async throws -> String = { _ in "Review tickets" }) async throws -> (ProjectEngine, TestProvider) {
         let fixture = try ProjectFixture()
         let provider = TestProvider()
-        let engine = try ProjectEngine(location: fixture.location, provider: { provider })
+        await provider.setModels([.init(id: CapacityMonitor.model, name: "Luna", efforts: ["low"])])
+        let engine = try ProjectEngine(location: fixture.location, sideChatReply: reply, provider: { provider })
         addTeardownBlock {
             await engine.shutdown()
             withExtendedLifetime(fixture) {}
@@ -28,52 +29,67 @@ final class CapacityAlertTests: XCTestCase {
 
     private func settle() async throws { try await Task.sleep(for: .milliseconds(250)) }
 
-    func testIdleInternalWakeDescribesBacklogWithoutDispatchOrRepetition() async throws {
-        let (engine, provider) = try await project()
-        var saved = try await engine.saveTickets([
-            Ticket(id: "ready", title: "Do not forward title", details: "Private body"),
-            Ticket(id: "ongoing", title: "Ongoing", status: .inProgress),
-            Ticket(id: "later", title: "Wait", dependencies: ["ongoing"]),
-            Ticket(id: "held", title: "Hold", status: .blocked),
-            Ticket(id: "review", title: "Review", status: .review),
-            Ticket(id: "done", title: "Done", status: .done),
-            Ticket(id: "cancelled", title: "Cancelled", status: .cancelled)
-        ])
-        try await eventually { await provider.turns.count == 1 }
-        let turns = await provider.turns
-        let first = try XCTUnwrap(turns.first)
-        XCTAssertEqual(first.agent, Agent.mainID)
-        XCTAssertEqual(first.message.origin, .capacity)
-        XCTAssertFalse(first.message.shouldSteer)
-        let prompts = await provider.receivedPrompts
-        let prompt = try XCTUnwrap(prompts[first.message.id])
-        for phrase in ["Internal capacity notice", "Running workers: 0", "slots: 4 of 4", "3 (2 todo, 1 in progress)",
-                       "Ready unassigned todo (1): ready", "later needs ongoing", "In progress: ongoing"] {
-            XCTAssertTrue(prompt.contains(phrase), prompt)
+    func testSilentReviewRepeatsWithBlockedAndReviewWorkAndStopsWhenClosed() async throws {
+        XCTAssertEqual(CapacityMonitor().delay, .seconds(30))
+        XCTAssertEqual(CapacityMonitor().interval, .seconds(300))
+        let checks = AsyncStream<SideChat>.makeStream()
+        let gate = AsyncStream<Void>.makeStream()
+        defer { gate.continuation.finish(); checks.continuation.finish() }
+        let (engine, provider) = try await lunaProject { chat in
+            checks.continuation.yield(chat)
+            for await _ in gate.stream { break }
+            return ""
         }
-        XCTAssertFalse(prompt.contains("User request") || prompt.contains("Private body") || prompt.contains("Do not forward"))
-        let board = try await engine.posts(), history = try await engine.history(Agent.mainID)
-        let snapshot = await engine.snapshot()
-        XCTAssertTrue(board.isEmpty && history.isEmpty)
-        XCTAssertEqual(snapshot.state.agents.count, 1)
-        await provider.emit(.ended(thread: first.thread, turn: first.turn, outcome: .success))
-        try await eventually { await engine.snapshot().state.conductor.run == nil }
-        saved[0].title = "Edited title"
+        var iterator = checks.stream.makeAsyncIterator()
+        var saved = try await engine.saveTickets([
+            Ticket(id: "held", title: "Hold", details: "Private body", status: .blocked),
+            Ticket(id: "review", title: "Review", status: .review),
+            Ticket(id: "closed", title: "Closed", status: .done),
+            Ticket(id: "cancel", title: "Cancelled", status: .cancelled)
+        ])
+        let start = ContinuousClock.now
+        for _ in 0..<5 { await engine.publish() }
+        let first = await iterator.next()
+        let check = try XCTUnwrap(first)
+        XCTAssertEqual(check.model.model, "gpt-6-luna")
+        XCTAssertEqual(check.idleReview, true)
+        XCTAssertTrue(check.context.contains("held") && check.context.contains("review"))
+        XCTAssertFalse(check.context.contains("Private body") || check.context.contains("closed"))
+        let detail = try await check.access?.read("read_tickets", [:])
+        XCTAssertTrue(detail?.contains("Private body") == true)
+        do { _ = try await check.access?.read("project_dispatch", [:]); XCTFail() } catch {}
+        saved[0].status = .done
         try await engine.saveTickets([saved[0]])
-        for _ in 0..<5 { await engine.publish(); await engine.pump() }
-        try await settle()
-        let count = await provider.turns.count
-        XCTAssertEqual(count, 1)
-        saved[1].status = .done
+        gate.continuation.finish()
+        let next = await iterator.next()
+        XCTAssertFalse(try XCTUnwrap(next).context.contains("held"))
+        XCTAssertGreaterThanOrEqual(start.duration(to: .now), .milliseconds(250))
+        saved[1].status = .cancelled
         try await engine.saveTickets([saved[1]])
-        try await eventually { await provider.turns.count == 2 }
-        let next = await provider.turns.last?.message.text
-        let ready = try XCTUnwrap(next?.components(separatedBy: "\n").first { $0.hasPrefix("Ready unassigned todo (2): ") })
-        XCTAssertEqual(Set(ready.components(separatedBy: ": ")[1].components(separatedBy: ", ")), ["ready", "later"])
+        let timer = await engine.capacity.timer
+        XCTAssertNil(timer)
+        let turns = await provider.turns
+        XCTAssertTrue(turns.isEmpty)
+        do { _ = try await check.access?.read("read_agents", [:]); XCTFail() } catch {}
+    }
+
+    func testLateReviewCannotWakeAfterPause() async throws {
+        let gate = AsyncStream<Void>.makeStream()
+        let (engine, provider) = try await lunaProject { _ in
+            gate.continuation.yield(())
+            try? await Task.sleep(for: .seconds(1))
+            return "Stale wake"
+        }
+        try await engine.saveTickets([Ticket(id: "task", title: "Task")])
+        for await _ in gate.stream { break }
+        await engine.setProjectPaused(true)
+        try await settle()
+        let turns = await provider.turns
+        XCTAssertTrue(turns.isEmpty)
     }
 
     func testAcceptedUserSteerSurvivesInterruptionOfCapacityTurn() async throws {
-        let (engine, provider) = try await project()
+        let (engine, provider) = try await lunaProject()
         try await engine.saveTickets([Ticket(id: "todo", title: "Task")])
         try await eventually { await engine.snapshot().state.conductor.run?.turnID != nil }
         try await engine.submit("Review only")
@@ -89,7 +105,7 @@ final class CapacityAlertTests: XCTestCase {
     }
 
     func testUserTurnTakesPriorityAndTransientDemandDoesNotWake() async throws {
-        let (engine, provider) = try await project()
+        let (engine, provider) = try await lunaProject()
         var ticket = try await engine.saveTickets([Ticket(id: "task", title: "Task")])[0]
         try await engine.submit("Keep working")
         try await eventually { await engine.snapshot().state.conductor.run?.turnID != nil }
@@ -118,34 +134,19 @@ final class CapacityAlertTests: XCTestCase {
         XCTAssertEqual(count, 3)
     }
 
-    func testRealWorkerCoversTicketButCoordinatorAndHelperDoNot() async throws {
-        let (engine, provider) = try await project()
+    func testFullWorkerPoolStillAllowsReview() async throws {
+        let (engine, provider) = try await lunaProject()
         var settings = ProjectSettings()
-        settings.maxWorkers = 2
+        settings.maxWorkers = 1
         try await engine.configure(settings)
         _ = try await engine.delegate(.init(name: "Worker", prompt: "Work"))
-        try await eventually { await provider.turns.count == 1 }
-        try await settle()
-        let covered = await provider.turns.count
-        XCTAssertEqual(covered, 1)
-        _ = try await engine.delegate(.init(name: "Coordinator", prompt: "Coordinate", role: .coordinator))
-        _ = try await engine.delegate(.init(name: "Helper", prompt: "Help", role: .subagent))
-        try await engine.saveTickets([Ticket(id: "extra", title: "Extra")])
-        try await eventually { await provider.turns.count == 3 }
-        try await settle()
-        let full = await provider.turns.count
-        XCTAssertEqual(full, 3)
-        settings.maxWorkers = 3
-        try await engine.configure(settings)
-        try await eventually { await provider.turns.count == 4 }
-        let notice = await provider.turns.last?.message
-        XCTAssertEqual(notice?.origin, .capacity)
-        XCTAssertTrue(notice?.text.contains("Running workers: 1") == true)
-        XCTAssertTrue(notice?.text.contains("slots: 1 of 3") == true)
+        try await eventually { await provider.turns.count == 2 }
+        let turns = await provider.turns
+        XCTAssertEqual(turns.first(where: { $0.agent == Agent.mainID })?.message.origin, .capacity)
     }
 
     func testLateOpenYieldsToUserAndDropsObsoleteNotice() async throws {
-        let (engine, provider) = try await project()
+        let (engine, provider) = try await lunaProject()
         let gate = AsyncStream<Void>.makeStream()
         defer { gate.continuation.finish() }
         await provider.delayOpen(until: gate.stream)
@@ -162,7 +163,7 @@ final class CapacityAlertTests: XCTestCase {
     }
 
     func testPauseDisconnectMembershipAndShutdownSuppressPendingWakes() async throws {
-        let (engine, provider) = try await project()
+        let (engine, provider) = try await lunaProject()
         try await engine.control("main", .pause)
         try await engine.saveTickets([Ticket(id: "wait", title: "Wait")])
         try await settle()
@@ -171,7 +172,7 @@ final class CapacityAlertTests: XCTestCase {
         try await settle()
         await engine.setProjectPaused(false)
         _ = try await engine.prepareJoin(name: "Fixture")
-        for mode: MultiplayerMode in [.joining, .joined, .disconnected, .hosting] {
+        for mode: MultiplayerMode in [.joining, .joined, .disconnected] {
             await engine.setCapacityMode(mode, remoteActive: 1)
             try await settle()
         }
@@ -186,7 +187,7 @@ final class CapacityAlertTests: XCTestCase {
         try await settle()
         let disconnected = await provider.turns.count
         XCTAssertEqual(disconnected, 1)
-        let (other, second) = try await project()
+        let (other, second) = try await lunaProject()
         try await other.saveTickets([Ticket(id: "pending", title: "Pending")])
         await other.shutdown()
         try await settle()

@@ -18,7 +18,7 @@ A native Mac workspace for running a team of local Codex threads. Talk to the co
 
 **Ticket edits make local Git commits automatically** under `.conductor/tasks/` on the primary checkout’s current branch. Each ticket has its own JSON file. Keep secrets out of tickets, assignments, shared notes, board messages and prompts. Model calls use your ChatGPT account allowance. Local execution still sends model inputs and tool results to Codex.
 
-The main chat stays in Conductor. It uses an ephemeral Codex thread and restores [recent chat excerpts](docs/architecture.md#main-chat-continuity) after the project host or its Codex session restarts. Earlier Codex chats remain untouched. Workers and coordinators keep their resumable Codex threads.
+Conductor uses ephemeral Codex sessions for every role. It keeps local transcripts and restores [recent excerpts](docs/architecture.md#main-chat-continuity) when a new session is needed. Previously saved Codex chats remain untouched.
 
 ## Models
 
@@ -91,6 +91,10 @@ Conductor supplies the concatenated role text at Codex’s developer-instruction
 In **Tickets** (⌘3), open **All statuses** to check any combination of statuses. **Clear All** leaves the list empty until you check a status or choose **Select All**. Search narrows the selected statuses. The count includes matches inside collapsed branches. Parents appear for context even when they don't match. Changing statuses keeps your search and collapsed branches. Editing the search expands the tree.
 
 The **Worktrees** heading and the inspector’s **Delegated threads** heading show how many workers are running across the project. Starting workers count, as do workers with an active turn and queued follow-ups. Paused, stopping, idle and queued-only workers are excluded. Coordinators can occupy worker slots but are excluded from this count, as are the conductor and subagents. Filtering tickets leaves the inspector’s ticket and artifact lists unchanged.
+
+In **Project Settings → Worker stop messages**, choose Conductor or a coordinator to receive internal notifications when workers finish, pause, stop or fail. Conductor can also change the recipient. Assignment results still go to whoever assigned the work.
+
+While there are unfinished tickets, Luna checks the project 30 seconds after Conductor goes idle and every five minutes thereafter. Each check uses your signed-in account and requires the enabled `gpt-6-luna` model. Luna can read ticket and agent details and send one internal message to wake Conductor. Pausing the project stops checks.
 
 Pause stops new dispatches and requests interruption of active turns. Review any partial work before resuming. Closing the project window (⌘W) follows the same checks as quitting (⌘Q). Both stop local services by default. Turn on [Run Conductor in the background](docs/daemons.md) in **Global Settings** to keep work and multiplayer hosting active after you quit. The menu bar item lets you reopen Conductor and reconnect. Interrupted threads require explicit review and resume after restart. Schedules run while the project is open and the Mac is awake, with missed runs coalesced.
 

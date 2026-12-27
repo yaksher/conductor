@@ -2,17 +2,21 @@ import Foundation
 import XCTest
 @testable import ConductorCore
 
-private extension ProjectEngine {
-    func triggerCapacityWake() throws {
-        capacity.delay = .milliseconds(30)
-        try saveTickets([Ticket(id: "ready", title: "Ready to assign")])
-    }
-}
-
 extension DispatcherTests {
+    private func setupLuna() async throws -> (ProjectEngine, TestProvider) {
+        let fixture = try ProjectFixture()
+        let provider = TestProvider()
+        await provider.setModels([.init(id: CapacityMonitor.model, name: "Luna", efforts: ["low"])])
+        let engine = try ProjectEngine(location: fixture.location, sideChatReply: { _ in "Review tickets" }, provider: { provider })
+        addTeardownBlock { await engine.shutdown(); withExtendedLifetime(fixture) {} }
+        await engine.shortenCapacityDelay()
+        await engine.connect()
+        return (engine, provider)
+    }
+
     private func capacityWake() async throws -> (ProjectEngine, TestProvider, String) {
-        let (engine, provider) = try await setup()
-        try await engine.triggerCapacityWake()
+        let (engine, provider) = try await setupLuna()
+        try await engine.saveTickets([Ticket(id: "ready", title: "Ready to assign")])
         try await eventually { await engine.snapshot().state.conductor.run?.turnID != nil }
         let main = await engine.snapshot().state.conductor
         let run = try XCTUnwrap(main.run)
@@ -103,8 +107,8 @@ extension DispatcherTests {
         XCTAssertTrue(paused.queue.isEmpty)
         XCTAssertFalse(paused.hasPendingReports)
         try await engine.control(Agent.mainID, .resume)
-        let pending = await engine.capacity.pending
-        XCTAssertNil(pending, "An unchanged backlog should not schedule another wake on resume")
+        let pending = await engine.capacity.timer
+        XCTAssertNotNil(pending, "Resuming starts a fresh idle period")
         try await engine.submit("Next question")
         try await eventually { await engine.snapshot().state.conductor.run?.turnID != nil }
         let turns = await provider.turns.filter { $0.agent == Agent.mainID }

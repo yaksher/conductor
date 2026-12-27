@@ -346,6 +346,25 @@ extension ProjectEngine {
         }
     }
 
+    // Stage with the terminal state and any parent result, so a crash cannot
+    // save a completed worker without its notification. Preserve parent routing.
+    func stageWorkerStop(_ author: MessageAuthor, ticket: String?, reason: String, alreadySentTo parent: String?) {
+        guard author.role == AgentRole.worker.rawValue, !isClient else { return }
+        var target = Agent.mainID
+        if let id = state.settings.workerStopRecipient, let lead = state.agents[id],
+           lead.role == .coordinator, !lead.retired, !lead.paused, lead.failure == nil, mayRun(lead) {
+            target = id
+        }
+        guard target != parent else { return }
+        let label = ticket.map { "Ticket \($0)\n" } ?? ""
+        var notice = DispatchMessage(label + "Worker \(author.path) stopped. " + reason.limited(1024),
+                                     origin: .result, from: author.id, steer: true)
+        notice.author = author
+        state.agents[target]?.queue.append(notice)
+        state.agents[target]?.lastActivity = Date()
+        if target != Agent.mainID { state.agents[target]?.hasUnread = true }
+    }
+
     func finish(_ id: String, _ outcome: TurnOutcome, retry: Bool = true) {
         // A helper may have just returned from posting through its shell.
         // Accept the signed submission before retiring the sender.
@@ -390,7 +409,6 @@ extension ProjectEngine {
                 releaseEphemeral(&agent)
             }
         case .interrupted:
-            if run.message.origin == .capacity && run.turnID == nil { capacity.delivered = nil }
             if !run.discardOnInterrupt {
                 if run.message.origin != .capacity { agent.queue.insert(Self.continuation(run), at: 0) }
                 if !run.interrupting { agent.paused = true }
@@ -432,7 +450,18 @@ extension ProjectEngine {
             } else if checkpoint() { pump() }
             return
         }
-        if let result, let parentID = recipient, parentID != id, state.agents[parentID]?.retired == false {
+        let delivering = result != nil && recipient != id && recipient.flatMap { state.agents[$0] }?.retired == false
+        if agent.role == .worker {
+            let reason: String = switch outcome {
+            case .success: agent.waitingForResults ? "Waiting for child results." : "Completed. " + (answer ?? "")
+            case .failure(let error): "Needs attention. " + error
+            case .interrupted: run.discardOnInterrupt ? "Stopped by request. Do not restart automatically." :
+                "Interrupted. Respect pauses and do not restart automatically."
+            }
+            stageWorkerStop(MessageAuthor(agent), ticket: ticketID, reason: reason,
+                            alreadySentTo: delivering ? recipient : nil)
+        }
+        if delivering, let result, let parentID = recipient {
             let label = ticketID.map { "Ticket \($0)\n" } ?? ""
             do {
                 let duplicate = parentID == Agent.mainID && reported == result.trimmed

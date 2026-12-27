@@ -10,7 +10,7 @@ The app's `Studio` keeps a `ProjectWindow` with a `ProjectClient` for each open 
 | --- | --- |
 | Agent ID and hierarchical path | Persistent project identity, stable across models and provider sessions |
 | Workspace ID | One managed Git worktree that multiple workers can share |
-| Codex thread ID | Resumable for workers and coordinators, in memory for the main conductor and one-shot helpers |
+| Codex thread ID | In memory only for every role |
 | Assignment ID | A delegated goal that can span multiple turns and nested assignments |
 | Run and turn IDs | One local dispatch and the exact provider turn it starts |
 
@@ -18,9 +18,11 @@ The dispatcher reserves capacity before opening a thread. Workers and coordinato
 
 Each limit accepts 1 through 64 and defaults to four. Global preferences seed only the first open of a project. Older journals retain `maxWorkers` and decode a missing `maxSubagents` as four.
 
-[CapacityAlert.swift](../Sources/ConductorCore/CapacityAlert.swift) compares running workers with the combined number of `todo` and `inProgress` tickets. Connected client workers contribute to coverage. Local workers and coordinators consume the host’s shared slots. A solo project or host with spare capacity waits three seconds for a stable deficit and an idle main queue, then sends a bounded internal prompt through the dispatcher. It lists ready, assigned, in-progress and dependency-gated ticket IDs without copying ticket bodies or posting to the board. The dispatcher rechecks the notice after opening the provider thread. Active turns keep priority.
+[CapacityAlert.swift](../Sources/ConductorCore/CapacityAlert.swift) schedules a dedicated Luna review on the solo project or host after 30 seconds of idle time and every five minutes from each check's start. It requires an empty main queue, an unpaused project and conductor, an enabled `gpt-6-luna` model and at least one ticket outside Done and Cancelled. Worker and helper slot usage does not block it. Project updates refresh the overview without resetting the timer. New work for Conductor, disconnects, pauses and closing the backlog cancel the check.
 
-Within the project session, unchanged work triggers one wake. Editing titles or notes and completing the notice itself do not repeat it. A change in work or dependency readiness can trigger a new notice. Covering demand or filling the worker pool rearms the check. A notification alone never becomes a queued continuation after interruption. If another request successfully steers that turn, normal recovery applies to the request.
+Each review uses the isolated ephemeral side chat transport with its own tool list. Luna can page through agents and open tickets. Only `send_to_conductor` returns a wake reason and ends the review immediately. Ordinary output is discarded. The dispatcher rechecks eligibility before dispatch and after opening the thread. A wake alone never becomes a queued continuation after interruption.
+
+Worker stop notifications default to Conductor. In Project Settings the user can designate a local coordinator. Conductor can set `project_settings.workerStopRecipient` to a coordinator ID or path, or reset it to `main`. A paused or unavailable coordinator falls back to Conductor. A regular result to the same recipient serves as the notification.
 
 Each side chat reply, including a command explanation, calls `ProjectEngine.reserveSubagentSlot(_:)` with a fresh UUID before opening its connection. A full pool leaves the question available for retry and the approval controls usable. Completion, failure or cancellation calls `releaseSubagentSlot(_:)` with the same UUID. Reservations count toward `ProjectSnapshot.liveSubagents` and `activeCount` and stay out of the journal. Releasing a reservation wakes queued helpers.
 
@@ -53,11 +55,11 @@ Worktrees isolate ordinary edits. They are not security boundaries between proce
 
 ## Main chat continuity
 
-The main conductor uses `thread/start` with `ephemeral: true` and its current dynamic tools. Conductor checks the returned `thread.ephemeral` flag before sending any turn. The live thread supports follow-ups, steering and approvals. It receives no Codex chat title. Older saved main thread IDs are discarded locally, leaving existing Codex chats untouched.
+Every agent uses `thread/start` with `ephemeral: true` and its current dynamic tools. Conductor checks the returned `thread.ephemeral` flag before sending any turn. The live thread supports follow-ups, steering and approvals. It receives no Codex chat title. Older saved thread IDs are discarded locally, leaving existing Codex chats untouched.
 
-Reopening the UI while the host is still connected leaves the live thread intact. After a host restart, Codex disconnect or thread closure, the next turn includes a short text reference from the local journal. [PrivateSession.swift](../Sources/ConductorCore/PrivateSession.swift) selects up to 12 recent user-visible excerpts within 16 KiB. It uses confirmed user inputs, assistant replies and delivered reports. Older projects lack input delivery records, so their earlier user requests remain available only in local history. Internal chatter, command output, attachments and provider state are excluded. **New Codex Session…** starts a clean context and keeps the local transcript.
+Reopening the UI while the host is still connected leaves the live thread intact. After a host restart, Codex disconnect or thread closure, the next turn includes a short text reference from the local journal. [PrivateSession.swift](../Sources/ConductorCore/PrivateSession.swift) selects up to 12 recent excerpts within 16 KiB. Conductor restores only user-visible rows. Workers and coordinators can restore their own prior coordination. It uses confirmed user inputs, assistant replies and delivered reports. Older projects lack input delivery records, so their earlier user requests remain available only in local history. Command output, attachments and provider state are excluded. **New Codex Session…** starts a clean context and keeps the local transcript.
 
-Ephemeral mode keeps new main chats out of durable Codex thread history. Model inputs, including restored excerpts, still go to Codex and use the signed-in account. The project journal remains on disk.
+Ephemeral mode keeps new conversations out of durable Codex thread history. Model inputs, including restored excerpts, still go to Codex and use the signed-in account. The project journal remains on disk.
 
 ## Side chats
 

@@ -21,6 +21,8 @@ enum ProjectTools {
             "status": choices(TicketStatus.allCases.map(\.rawValue)), "parent": text,
             "dependencies": strings, "labels": strings
         ], ["id"])
+        var settingsFields: [String: JSONValue] = ["offset": ["type": "integer", "minimum": 0]]
+        if role == .conductor { settingsFields["workerStopRecipient"] = text }
         var tools = [
             ToolDefinition(name: "project_tasks", description: """
                 Query shared Git tickets with list, ready or show. Use 'save' and edits to create or patch many tickets \
@@ -47,7 +49,8 @@ enum ProjectTools {
             ToolDefinition(name: "project_settings", description: """
                 Read local worker and subagent limits and usage, dispatch defaults, sandbox and enabled model IDs and efforts. \
                 Use offset for the next 25 models. For notes and shared paths use project_memory read.
-                """, schema: schema(["offset": ["type": "integer", "minimum": 0]])),
+                """ + (role == .conductor ? " Set workerStopRecipient to a coordinator path or ID, or main to reset." : ""),
+               schema: schema(settingsFields)),
             ToolDefinition(name: "project_memory", description: """
                 Read shared notes, standing instructions and shared paths. Append durable project facts for other threads. \
                 Never store secrets. Only the user can change standing instructions.

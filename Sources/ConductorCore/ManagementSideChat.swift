@@ -7,6 +7,7 @@ private struct SideReplyRequest: Codable, Sendable {
 
 private enum SideReply: Codable, Sendable {
     case answer(String)
+    case idleDecision(String)
     case failure(SideChatFailure)
 }
 
@@ -53,7 +54,9 @@ actor HostSideChat {
         }
         return try await withTaskCancellationHandler {
             switch try await pending.value {
-            case .answer(let answer): return answer
+            case .answer(let answer) where chat.idleReview != true: return answer
+            case .idleDecision(let reason) where chat.idleReview == true: return reason
+            case .answer, .idleDecision: throw SideChatFailure.isolation
             case .failure(let error): throw error
             }
         } onCancel: {
@@ -107,7 +110,8 @@ actor ManagementSideChats {
                 chat.access = SideAccess { tool, arguments in
                     try await host.call("side.read", SideRead(token: token, tool: tool, arguments: arguments))
                 }
-                return .answer(try await answer(chat))
+                let text = try await answer(chat)
+                return chat.idleReview == true ? .idleDecision(text) : .answer(text)
             } catch { return .failure((error as? SideChatFailure) ?? .noAnswer) }
         }
         running[token] = task

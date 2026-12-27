@@ -25,6 +25,7 @@ public struct SideChat: Codable, Identifiable, Equatable, Sendable {
     var checkout: SideAccess.Checkout?
     var override: ModelSelection?
     public var usesProjectDefault: Bool { override == nil }
+    var idleReview: Bool?
     var access: SideAccess?
     public internal(set) var isRunning = false
     public internal(set) var error: String?
@@ -32,7 +33,7 @@ public struct SideChat: Codable, Identifiable, Equatable, Sendable {
     // A client receives the conversation, never the capability or checkout
     // identity used by the engine to authorize reads during a reply.
     private enum CodingKeys: String, CodingKey {
-        case id, title, context, approvalID, messages, model, parentID, parentName, override, isRunning, error
+        case idleReview, id, title, context, approvalID, messages, model, parentID, parentName, override, isRunning, error
     }
 }
 

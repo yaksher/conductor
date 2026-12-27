@@ -122,17 +122,15 @@ actor CodexProvider: InferenceProvider {
     nonisolated let events: AsyncStream<ProviderEvent>
     private let sink: AsyncStream<ProviderEvent>.Continuation
     private let transport: CodexTransport
-    private let ephemeralSessions: Bool
     private var relay: Task<Void, Never>?
     private var loginID: String?
     private var decoder = CodexEventDecoder()
     private var loaded: [String: (agentID: String, session: ThreadSession)] = [:]
     private var installedPrompts: [String: String] = [:]
 
-    init(transport: CodexTransport = CodexTransport(), ephemeralSessions: Bool = false) {
+    init(transport: CodexTransport = CodexTransport()) {
         (events, sink) = AsyncStream.makeStream()
         self.transport = transport
-        self.ephemeralSessions = ephemeralSessions
     }
 
     deinit {
@@ -252,16 +250,11 @@ actor CodexProvider: InferenceProvider {
             ]
         ]
         if let model = agent.model.model { params["model"] = .string(model) }
-        if let id = agent.threadID, !agent.role.usesEphemeralSession {
-            params["threadId"] = .string(id)
-            params["excludeTurns"] = true
-        } else {
-            params["ephemeral"] = .bool(agent.role.usesEphemeralSession)
-            params["dynamicTools"] = .array(config.tools.map {
-                ["type": "function", "name": .string($0.name), "description": .string($0.description),
-                 "inputSchema": $0.schema, "deferLoading": false]
-            })
-        }
+        params["ephemeral"] = true
+        params["dynamicTools"] = .array(config.tools.map {
+            ["type": "function", "name": .string($0.name), "description": .string($0.description),
+             "inputSchema": $0.schema, "deferLoading": false]
+        })
         return params
     }
 
@@ -272,16 +265,12 @@ actor CodexProvider: InferenceProvider {
             return existing.session
         }
         try await requireChatGPT()
-        var params = Self.openParams(config)
-        let resumeID = params["threadId"].string
-        if ephemeralSessions && resumeID == nil { params["ephemeral"] = true }
-        let response = try await transport.call(resumeID == nil ? "thread/start" : "thread/resume",
-                                                params: params, timeout: 120)
+        let response = try await transport.call("thread/start", params: Self.openParams(config), timeout: 120)
         guard response["modelProvider"] == "openai", let id = response["thread"]["id"].string,
-              resumeID == nil || resumeID == id, loaded[id] == nil else {
+              !id.isEmpty, loaded[id] == nil else {
             throw ConductorError("Codex did not open the expected OpenAI thread. No message was sent.")
         }
-        if params["ephemeral"] == true, response["thread"]["ephemeral"] != true {
+        if response["thread"]["ephemeral"] != true {
             _ = try? await transport.call("thread/unsubscribe", params: ["threadId": .string(id)], timeout: 5)
             throw ConductorError("Codex did not confirm an ephemeral session. No message was sent.")
         }
@@ -291,10 +280,7 @@ actor CodexProvider: InferenceProvider {
         }
         let session = ThreadSession(id: id, model: response["model"].string)
         loaded[id] = (agent.id, session)
-        if resumeID == nil { installedPrompts[id] = config.systemPrompt }
-        if params["ephemeral"] == false {
-            _ = try? await transport.call("thread/name/set", params: ["threadId": .string(id), "name": .string(agent.name)], timeout: 5)
-        }
+        installedPrompts[id] = config.systemPrompt
         return session
     }
 
@@ -364,10 +350,8 @@ actor CodexProvider: InferenceProvider {
     }
 
     func suspend(thread: String) async {
-        // A persistent coordinator resumes the same Codex thread. Retain the
-        // prompt comparison so waking it does not inject identical instructions.
-        guard !ephemeralSessions, loaded.removeValue(forKey: thread) != nil else { return }
-        _ = try? await transport.call("thread/unsubscribe", params: ["threadId": .string(thread)], timeout: 10)
+        // Unsubscribing destroys an ephemeral session. Preserve the live
+        // coordinator's context while the dispatcher releases its slot.
     }
 
     func release(thread: String) async {

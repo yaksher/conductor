@@ -29,14 +29,14 @@ final class SideChatProviderTests: XCTestCase {
             reply({'config': {'web_search': 'disabled', 'history': {'persistence':'none'},
                               'mcp_servers': {'inherited': {}}}})
         elif method == 'thread/start':
-            assert p['model'] == 'test' and p['modelProvider'] == 'openai'
+            assert p['model'] == ('gpt-6-luna' if mode.startswith('luna') else 'test') and p['modelProvider'] == 'openai'
             assert p['cwd'] != '/untrusted' and p['ephemeral'] and p['environments'] == []
-            assert [t['name'] for t in p['dynamicTools']] == (['read_checkout','read_chat'] if mode == 'attached' else [])
+            assert [t['name'] for t in p['dynamicTools']] == (['read_checkout','read_chat'] if mode == 'attached' else ['read_tickets','read_agents','send_to_conductor'] if mode.startswith('luna') else [])
             assert p['config']['mcp_servers']['inherited']['enabled'] == False
             assert 'untrusted data' in p['developerInstructions'] and 'LEAK' not in line
             assert p['sandbox'] == 'read-only' and p['approvalPolicy'] == 'never'
             reply({'thread':{'id':'chat', 'environments':[], 'ephemeral':mode != 'persistent'},
-                   'modelProvider':'openai', 'model':'test', 'cwd':p['cwd'], 'instructionSources':[],
+                   'modelProvider':'openai', 'model':p['model'], 'cwd':p['cwd'], 'instructionSources':[],
                    'sandbox':{'type':'readOnly','networkAccess':mode == 'network'},
                    'approvalPolicy':'never', 'approvalsReviewer':'user'})
         elif method == 'experimentalFeature/list':
@@ -54,6 +54,11 @@ final class SideChatProviderTests: XCTestCase {
             body = json.loads(p['input'][0]['text'])
             assert body == {'messages':[{'role':'user','text':'question'}],'context':'/untrusted'}
             reply({'turn': {'id': 'answer'}})
+            if mode == 'luna-send':
+                params = {'threadId':'chat','turnId':'answer','tool':'send_to_conductor','arguments':{'message':'Check task'}}
+                event('item/started',dict(params,item={'type':'dynamicToolCall','tool':params['tool']}))
+                emit({'id':42, 'method':'item/tool/call','params':params})
+                continue
             if mode == 'attached':
                 for tool, args in [('read_checkout',{'path':'fixture.txt'}),('read_chat',{})]:
                     params = {'threadId':'chat','turnId':'answer','tool':tool,'arguments':args}
@@ -85,10 +90,22 @@ final class SideChatProviderTests: XCTestCase {
     private func reply(_ mode: String, timeout: Duration = .seconds(5)) async throws -> String {
         let transport = CodexTransport(executable: URL(fileURLWithPath: "/usr/bin/python3"),
             arguments: ["-I", "-u", "-c", Self.script, mode] + SideChatRPC.disabled)
-        let chat = SideChat(title: "LEAK", context: "/untrusted", approvalID: nil,
+        var chat = SideChat(title: "LEAK", context: "/untrusted", approvalID: nil,
                             messages: [.init(isUser: true, text: "question")],
                             model: .init(model: "test", effort: "low"))
+        if mode.hasPrefix("luna") {
+            chat.idleReview = true
+            chat.model.model = CapacityMonitor.model
+            chat.access = SideAccess { _, _ in throw SideChatFailure.isolation }
+        }
         return try await CodexProvider.sideChatReply(chat, transport: transport, timeout: timeout)
+    }
+
+    func testLunaOnlyTerminalToolCanWake() async throws {
+        let text = try await reply("luna-silent")
+        XCTAssertEqual(text, "")
+        let sent = try await reply("luna-send")
+        XCTAssertEqual(sent, "Check task")
     }
 
     func testAttachedRPCReadsProjectAndChat() async throws {

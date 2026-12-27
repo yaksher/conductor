@@ -472,12 +472,16 @@ final class MultiplayerEngineTests: XCTestCase {
         try await host.saveTickets([prereq])
         try await eventually { await client.snapshot().state.agents[helper.id]?.run?.turnID != nil }
         try await remote.complete(helper.id, "Verified")
-        try await eventually { await provider.turns.count == 2 }
-        let turns = await provider.turns
+        try await eventually { await provider.turns.count == 3 }
+        let notice = await provider.turns.first { $0.agent == Agent.mainID }
+        XCTAssertEqual(notice?.message.author?.id, helper.id)
+        try await provider.complete(Agent.mainID)
+        try await eventually { await host.snapshot().state.conductor.run == nil }
+        let turns = await provider.turns.filter { $0.agent == lead.id }
         XCTAssertEqual(turns.map(\.agent), [lead.id, lead.id])
         XCTAssertEqual(turns.last?.message.author?.id, helper.id)
         try await provider.complete(lead.id, "Lead summary")
-        try await eventually { await provider.turns.last?.agent == "main" }
+        try await eventually { await provider.turns.last?.message.text == "Lead summary" }
         let clientTurns = await remote.turns
         XCTAssertEqual(clientTurns.map(\.agent), [helper.id])
     }

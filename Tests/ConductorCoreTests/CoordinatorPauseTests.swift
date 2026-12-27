@@ -70,9 +70,13 @@ extension DispatcherTests {
         try await eventually { await engine.snapshot().state.agents[lead.id]?.queue.count == 1 }
         let pending = await engine.snapshot().state
         XCTAssertEqual(pending.liveWorkers, 0)
+        try await eventually { await provider.turns.contains { $0.agent == Agent.mainID } }
+        let notice = await provider.turns.first { $0.agent == Agent.mainID }
+        XCTAssertEqual(notice?.message.from, worker.id)
+        XCTAssertTrue(notice?.message.text.contains("Found the cause") == true)
         gate.continuation.finish()
-        try await eventually { await provider.turns.count == 3 }
-        let turns = await provider.turns
+        try await eventually { await provider.turns.count == 4 }
+        let turns = await provider.turns.filter { $0.agent != Agent.mainID }
         XCTAssertEqual(turns.map(\.agent), [lead.id, worker.id, lead.id])
         XCTAssertEqual(turns.first?.thread, turns.last?.thread)
         XCTAssertTrue(turns.last?.message.text.contains("Found the cause") == true)

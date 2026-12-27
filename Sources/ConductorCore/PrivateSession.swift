@@ -1,12 +1,7 @@
 import Foundation
 
-extension AgentRole {
-    var usesEphemeralSession: Bool { self == .conductor || self == .subagent }
-}
-
 extension Agent {
     mutating func clearEphemeralSession() {
-        guard role.usesEphemeralSession else { return }
         threadID = nil
         toolsetVersion = nil
         deliveredContext = nil
@@ -15,7 +10,7 @@ extension Agent {
     // User rows enter the journal at enqueue, even if later dropped. Only
     // carry inputs that reached an actual turn into a new provider session.
     mutating func confirmInput(_ message: DispatchMessage) {
-        guard role == .conductor, message.origin == .user else { return }
+        guard message.origin == .user else { return }
         confirmedUserInputs = Array(((confirmedUserInputs ?? []) + [message.id]).suffix(24))
     }
 }
@@ -23,7 +18,7 @@ extension Agent {
 extension ProjectState {
     var forStorage: Self {
         var saved = self
-        for agent in agents.values where agent.role.usesEphemeralSession {
+        for agent in agents.values {
             saved.agents[agent.id]?.clearEphemeralSession()
         }
         return saved
@@ -32,7 +27,7 @@ extension ProjectState {
 
 extension ProjectEngine {
     func forgetEphemeralSession(_ id: String) {
-        guard let agent = state.agents[id], agent.role.usesEphemeralSession else { return }
+        guard let agent = state.agents[id] else { return }
         if let thread = agent.threadID { threadMap.removeValue(forKey: thread) }
         state.agents[id]?.clearEphemeralSession()
         completedTurns[id] = nil
@@ -41,9 +36,9 @@ extension ProjectEngine {
     /// Give the new thread a bounded reference in the first user-level input.
     /// An unacknowledged start leaves completedTurns empty for explicit retry.
     func restoredContext(for agent: Agent) throws -> String {
-        guard agent.role == .conductor, completedTurns[agent.id] == nil else { return "" }
+        guard agent.role != .subagent, completedTurns[agent.id] == nil else { return "" }
         let confirmed = Set(agent.confirmedUserInputs ?? [])
-        let rows = try journal.history(agent.id, limit: 64, forUserOnly: true)
+        let rows = try journal.history(agent.id, limit: 64, forUserOnly: agent.role == .conductor)
         var excerpts = [String]()
         var remaining = 16_384
         for row in rows.reversed() {
@@ -52,6 +47,9 @@ extension ProjectEngine {
             let role: String
             switch row.kind {
             case .user where confirmed.contains(row.id): role = "user"
+            case _ where [.assignment, .direct, .result].contains(row.kind) && agent.role != .conductor:
+                guard row.id != agent.run?.message.id, !agent.queue.contains(where: { $0.id == row.id }) else { continue }
+                role = "prior coordination"
             case .assistant: role = "assistant"
             case .report where row.linkedAgent == agent.id: role = "assistant"
             // Pending reports have their own delivery path and cursor.

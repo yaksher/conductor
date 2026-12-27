@@ -113,6 +113,7 @@ public struct ProjectSettings: Codable, Hashable, Sendable {
     public static let workerLimitRange = 1...64
     public static let defaultMaxWorkers = 4
     public static let defaultMaxSubagents = 4
+    public var workerStopRecipient: String?
     public var maxWorkers = Self.defaultMaxWorkers
     public var maxSubagents = Self.defaultMaxSubagents
     /// A missing ID follows the automatic policy, including for new provider models.
@@ -128,6 +129,7 @@ public struct ProjectSettings: Codable, Hashable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
+        workerStopRecipient = try values.decodeIfPresent(String.self, forKey: .workerStopRecipient)
         maxWorkers = try values.decode(Int.self, forKey: .maxWorkers)
         modelOverrides = try values.decodeIfPresent([String: Bool].self, forKey: .modelOverrides) ?? [:]
         maxSubagents = try values.decodeIfPresent(Int.self, forKey: .maxSubagents) ?? Self.defaultMaxSubagents

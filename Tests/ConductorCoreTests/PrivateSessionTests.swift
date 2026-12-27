@@ -3,7 +3,7 @@ import XCTest
 @testable import ConductorCore
 
 final class PrivateSessionTests: XCTestCase {
-    func testOnlyDurableAgentIDsSurviveJournalCheckpoints() throws {
+    func testNoProviderIDsSurviveJournalCheckpoints() throws {
         let fixture = try ProjectFixture()
         let journal = try ProjectJournal(storage: fixture.location.storage)
         var state = ProjectState()
@@ -19,14 +19,8 @@ final class PrivateSessionTests: XCTestCase {
         for agent in state.agents.values {
             let saved = try XCTUnwrap(recovered.agents[agent.id])
             XCTAssertNotNil(agent.threadID)
-            switch agent.role {
-            case .conductor, .subagent:
-                XCTAssertNil(saved.threadID)
-                XCTAssertNil(saved.toolsetVersion)
-            case .coordinator, .worker:
-                XCTAssertEqual(saved.threadID, agent.threadID)
-                XCTAssertEqual(saved.toolsetVersion, agent.toolsetVersion)
-            }
+            XCTAssertNil(saved.threadID)
+            XCTAssertNil(saved.toolsetVersion)
         }
         withExtendedLifetime(fixture) {}
     }
@@ -65,7 +59,7 @@ final class PrivateSessionTests: XCTestCase {
         await engine.shutdown()
     }
 
-    func testProviderRequiresEphemeralConfirmationAndKeepsWorkerDurable() async throws {
+    func testProviderRequiresEphemeralConfirmationForEveryRole() async throws {
         // This app-server double uses the real transport without an account.
         let script = #"""
         import json, sys
@@ -118,12 +112,21 @@ final class PrivateSessionTests: XCTestCase {
         await provider.release(thread: worker.id)
         config.agent.threadID = worker.id
         let resumed = try await provider.open(config)
-        XCTAssertEqual(resumed, worker)
+        XCTAssertNotEqual(resumed, worker)
+        for role in [AgentRole.coordinator, .subagent] {
+            config.agent = Agent(id: role.rawValue, name: "Agent", path: "/main/agent", role: role)
+            config.agent.threadID = "legacy"
+            _ = try await provider.open(config)
+        }
         let trace = try await transport.call("trace", params: [:])
         let calls = try XCTUnwrap(trace.array?.compactMap(\.array))
         XCTAssertEqual(calls.map { $0[0] }, ["thread/start", "thread/unsubscribe", "thread/start", "thread/unsubscribe",
                                             "thread/start", "thread/unsubscribe", "thread/start",
-                                            "thread/start", "thread/name/set", "thread/unsubscribe", "thread/resume"])
+                                            "thread/start", "thread/unsubscribe", "thread/start", "thread/start", "thread/start"])
+        for call in calls where call[0] == "thread/start" {
+            XCTAssertEqual(call[1]["ephemeral"], true)
+            XCTAssertEqual(call[1]["threadId"], .null)
+        }
         for call in calls.prefix(7) where call[0] == "thread/start" {
             XCTAssertEqual(call[1]["ephemeral"], true)
             XCTAssertEqual(call[1]["threadId"], .null)
@@ -131,9 +134,6 @@ final class PrivateSessionTests: XCTestCase {
             XCTAssertEqual(call[1]["approvalPolicy"], "on-request")
             XCTAssertTrue(call[1]["dynamicTools"].array?.contains { $0["name"] == "project_dispatch" } == true)
         }
-        XCTAssertEqual(calls[7][1]["ephemeral"], false)
-        XCTAssertEqual(calls[8][1]["name"], "Worker")
-        XCTAssertEqual(calls.last?[1]["threadId"].string, worker.id)
     }
 
     func testRestartRestoresOnlyConfirmedMainChatAndOnlyOnceAfterRetry() async throws {
