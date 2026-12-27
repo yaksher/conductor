@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-f4249eaf-207",
   "createdAt" : "2026-12-27T01:05:40.902Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "command-help",
   "status" : "todo",
   "title" : "Connect approval card to isolated local explanation subagent",
-  "updatedAt" : "2026-12-27T01:05:40.903Z"
+  "updatedAt" : "2026-12-27T01:05:41.228Z"
 }
