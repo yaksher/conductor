@@ -6,6 +6,7 @@ import AppKit
 enum ComposerMarkdown {
     static let font = NSFont.systemFont(ofSize: 15)
     static let plain: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.labelColor]
+    private static let trailingSpaces = try! NSRegularExpression(pattern: "(?<! ) +$", options: .anchorsMatchLines)
 
     static func refresh(_ editor: NSTextView) {
         guard !editor.hasMarkedText(), let storage = editor.textStorage else { return }
@@ -28,6 +29,11 @@ enum ComposerMarkdown {
         // separators) stays visible at a lower contrast than the content.
         storage.setAttributes([.font: NSFont.monospacedSystemFont(ofSize: font.pointSize - 1, weight: .regular),
                                .foregroundColor: NSColor.secondaryLabelColor], range: full)
+        // Markdown omits trailing prose spaces until the next word is typed.
+        // Give them their normal advance, letting explicit runs (e.g. code) win.
+        for match in trailingSpaces.matches(in: source, range: full) {
+            storage.setAttributes(plain, range: match.range)
+        }
         for run in parsed.runs {
             guard let position = run.markdownSourcePosition,
                   let span = Range<String.Index>(position, in: source), !span.isEmpty else { continue }
