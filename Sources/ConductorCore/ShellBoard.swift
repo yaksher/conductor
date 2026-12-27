@@ -36,9 +36,8 @@ final class ShellMailbox: Sendable {
     }
 
     func environment(location: ProjectLocation, agentID: String) -> [String: String] {
-        let cli = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("conductorctl")
-        return [
-            "CONDUCTOR_CTL": cli?.path ?? "conductorctl",
+        [
+            "CONDUCTOR_CTL": ConductorInstallation.executable("conductorctl").path,
             "CONDUCTOR_ROOT": location.root.path, "CONDUCTOR_DATA": location.storage.path,
             "CONDUCTOR_AGENT": agentID, "CONDUCTOR_OUTBOX": directory.path,
             "CONDUCTOR_MAIL_KEY": keyData(for: agentID).base64EncodedString()

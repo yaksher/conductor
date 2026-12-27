@@ -12,15 +12,7 @@ enum MobileWeb {
             file = String(path.dropFirst())
         default: return nil
         }
-        // The signed app carries its own bundle in Contents/Resources. SwiftPM
-        // builds and tests use the generated module accessor.
-        let resources: Bundle?
-        if Bundle.main.bundleURL.pathExtension == "app" {
-            resources = Bundle.main.url(forResource: "Conductor_ConductorCore", withExtension: "bundle")
-                .flatMap(Bundle.init(url:))
-        } else {
-            resources = .module
-        }
+        let resources = ConductorInstallation.coreResources
         guard let url = resources?.url(forResource: file, withExtension: nil, subdirectory: "MobileWeb")
         else { return nil }
         return try? Data(contentsOf: url)
