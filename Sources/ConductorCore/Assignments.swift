@@ -160,7 +160,7 @@ extension ProjectEngine {
         case .direct: .direct
         case .result: .result
         case .assignment, .schedule: .assignment
-        case .continuation: .notice
+        case .continuation, .capacity: .notice
         }
         var item = TranscriptItem(id: message.id, agentID: id, kind: kind, text: fullResult ?? message.text, detail: sender?.path)
         item.files = message.files

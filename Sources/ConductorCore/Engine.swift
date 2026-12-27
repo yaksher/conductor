@@ -58,7 +58,8 @@ public actor ProjectEngine {
     let worktrees: GitWorktrees
     let mailbox: ShellMailbox
     var state: ProjectState
-    var tickets: [Ticket]
+    var tickets: [Ticket] { didSet { capacity.backlog = nil } }
+    var capacity = CapacityMonitor()
     var ticketByID: [String: Ticket]
     var connection: Connection = .offline
     var account: AccountSummary?
@@ -132,7 +133,7 @@ public actor ProjectEngine {
                 agent.paused = true
                 agent.failure = "The previous session stopped mid-turn. Review the worktree before resuming."
                 if let steering = run.steering { agent.queue.insert(steering, at: 0) }
-                agent.queue.insert(Self.continuation(run), at: 0)
+                if run.message.origin != .capacity { agent.queue.insert(Self.continuation(run), at: 0) }
                 agent.run = nil
                 recovered.agents[agent.id] = agent
             }
@@ -161,6 +162,7 @@ public actor ProjectEngine {
     }
 
     deinit {
+        capacity.timer?.cancel()
         for task in sideChatTasks.values { task.cancel() }
         listener?.cancel()
         clock?.cancel()
@@ -183,6 +185,7 @@ public actor ProjectEngine {
     func publish() {
         refreshMobileAccess()
         publishMultiplayer()
+        monitorCapacity()
         output.yield(.snapshot(snapshot()))
     }
     func issue(_ message: String) { output.yield(.issue(message)) }
@@ -304,6 +307,7 @@ public actor ProjectEngine {
         consumeShell()
         closing = true
         mobileAccess.invalidate()
+        capacity.cancel()
         let replies = Array(sideChatTasks.values)
         sideChats.removeAll()
         for task in replies { task.cancel() }

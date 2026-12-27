@@ -43,6 +43,8 @@ Click the gauge beside Settings to see Codex limits and local reset times. The g
 
 **Overview** shows running turns against each limit. The Workers count includes coordinators. Set each limit from 1 to 64. Lowering a limit lets running turns finish, and a full pool leaves the other pool free to start work. Existing projects keep their worker limit and start with four subagent slots.
 
+When **To do** and **In progress** tickets outnumber running workers and a local worker or coordinator slot is free, Conductor can wake your idle main thread. After three seconds of stable demand, it sends an internal summary of ready work and unmet dependencies. This uses a Codex turn. The scheduler leaves delegation decisions to the conductor and respects project and thread pauses.
+
 Choose **Spawn Subagent…** in the thread menu to run a focused check. Open its name in the chat or inspector to see its own transcript. The conductor can dispatch these checks itself. Subagents cannot delegate further.
 
 Every message between agents carries the sender’s identity, role and path. Addressed messages are **public on the project board**. They steer the active turn or queue a turn for an idle recipient. A coordinator or direct conductor helper can use `project_message_user` for an immediate main-chat update without posting to the board or waking the conductor.

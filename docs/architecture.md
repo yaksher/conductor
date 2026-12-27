@@ -16,6 +16,10 @@ The dispatcher reserves capacity before opening a thread. Workers and coordinato
 
 Each limit accepts 1 through 64 and defaults to four. Global preferences seed only the first open of a project. Older journals retain `maxWorkers` and decode a missing `maxSubagents` as four.
 
+[CapacityAlert.swift](../Sources/ConductorCore/CapacityAlert.swift) compares running workers with the combined number of `todo` and `inProgress` tickets. Connected client workers contribute to coverage. Local workers and coordinators consume the host’s shared slots. A solo project or host with spare capacity waits three seconds for a stable deficit and an idle main queue, then sends a bounded internal prompt through the dispatcher. It lists ready, assigned, in-progress and dependency-gated ticket IDs without copying ticket bodies or posting to the board. The dispatcher rechecks the notice after opening the provider thread. Active turns keep priority.
+
+Within the project session, unchanged work triggers one wake. Editing titles or notes and completing the notice itself do not repeat it. A change in work or dependency readiness can trigger a new notice. Covering demand or filling the worker pool rearms the check. A notification alone never becomes a queued continuation after interruption. If another request successfully steers that turn, normal recovery applies to the request.
+
 Each side chat reply, including a command explanation, calls `ProjectEngine.reserveSubagentSlot(_:)` with a fresh UUID before opening its connection. A full pool leaves the question available for retry and the approval controls usable. Completion, failure or cancellation calls `releaseSubagentSlot(_:)` with the same UUID. Reservations count toward `ProjectSnapshot.liveSubagents` and `activeCount` and stay out of the journal. Releasing a reservation wakes queued helpers.
 
 A result is routed to the coordinator that assigned the work, which may differ from the original creator of a reusable worker. An agent waiting on children yields its slot.

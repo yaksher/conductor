@@ -98,6 +98,7 @@ extension ProjectEngine {
             }
         case .schedule: "Scheduled user request"
         case .continuation: "Continuation"
+        case .capacity: "Internal capacity notice from Conductor"
         }
         parts.append(label + ":\n" + message.text)
         return (parts.joined(separator: "\n\n"), context)

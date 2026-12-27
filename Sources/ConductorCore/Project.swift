@@ -193,7 +193,7 @@ public struct MessageAuthor: Hashable, Codable, Sendable {
 }
 
 public struct DispatchMessage: Identifiable, Hashable, Codable, Sendable {
-    public enum Origin: String, Codable, Sendable { case user, assignment, direct, result, schedule, continuation }
+    public enum Origin: String, Codable, Sendable { case user, assignment, direct, result, schedule, continuation, capacity }
     public let id: String
     public let origin: Origin
     public var text: String
@@ -239,7 +239,7 @@ struct ActiveAssignment: Hashable, Codable, Sendable {
 /// A run is a single unit of scheduled work, independent of the durable thread.
 public struct Run: Codable, Hashable, Sendable {
     public var id = UUID().uuidString.lowercased()
-    public let message: DispatchMessage
+    public internal(set) var message: DispatchMessage
     public var turnID: String?
     public var startedAt = Date()
     public var interrupting = false

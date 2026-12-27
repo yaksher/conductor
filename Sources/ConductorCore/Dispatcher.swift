@@ -138,6 +138,11 @@ extension ProjectEngine {
             // Opening a thread may wait on Codex. Use settings as of actual
             // dispatch, including any prompt edits made while it was opening.
             guard let current = state.agents[id] else { return }
+            if run.message.origin == .capacity && !capacityStillCurrent(run.message) {
+                state.agents[id]?.run = nil
+                if checkpoint() { pump() }
+                return
+            }
             let latest = try configuration(for: current)
             state.agents[id]?.actualModel = latest.agent.model.model ?? session.model
             guard checkpoint() else { return }
@@ -187,6 +192,9 @@ extension ProjectEngine {
         state.agents[id]?.run?.steering = nil
         if let accepted {
             state.agents[id]?.deliveredContext = accepted
+            // An internal wake is disposable. Once real work steers the turn,
+            // recover that request normally if the turn is interrupted.
+            if agent.run?.message.origin == .capacity { state.agents[id]?.run?.message = message }
         } else {
             // The exact-turn precondition rejected this message. Deliver it as
             // the next turn once, never steer a different turn by accident.
@@ -339,8 +347,9 @@ extension ProjectEngine {
                 releaseEphemeral(&agent)
             }
         case .interrupted:
+            if run.message.origin == .capacity && run.turnID == nil { capacity.delivered = nil }
             if !run.discardOnInterrupt {
-                agent.queue.insert(Self.continuation(run), at: 0)
+                if run.message.origin != .capacity { agent.queue.insert(Self.continuation(run), at: 0) }
                 if !run.interrupting { agent.paused = true }
             } else {
                 agent.assignment = nil
@@ -357,7 +366,7 @@ extension ProjectEngine {
         case .failure(let message):
             agent.paused = true
             agent.failure = message
-            agent.queue.insert(Self.continuation(run), at: 0)
+            if run.message.origin != .capacity { agent.queue.insert(Self.continuation(run), at: 0) }
             record(TranscriptItem(agentID: id, kind: .problem, text: message))
             if agent.role == .subagent { releaseEphemeral(&agent) }
             if recipient != nil { result = "Needs attention. \(message)" }
