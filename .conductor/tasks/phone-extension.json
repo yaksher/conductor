@@ -1,0 +1,14 @@
+{
+  "createdAt" : "2026-12-27T04:43:13.738Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Mac-selectable lifetime through 7 days, refresh without re-pairing, verified app.",
+  "id" : "phone-extension",
+  "labels" : [
+
+  ],
+  "status" : "inProgress",
+  "title" : "Longer renewable phone access",
+  "updatedAt" : "2026-12-27T04:43:13.739Z"
+}
