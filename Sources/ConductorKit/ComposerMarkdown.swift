@@ -40,6 +40,23 @@ enum ComposerMarkdown {
             // Direct NSRange(position, in: source) can truncate runs to one character.
             let range = NSRange(span, in: source)
             storage.addAttributes(attributes(for: run), range: range)
+            for component in run.presentationIntent?.components ?? [] {
+                guard case .codeBlock(let hint) = component.kind,
+                      let language = hint?.split(whereSeparator: \.isWhitespace).first,
+                      let newline = source[span].firstIndex(where: \.isNewline) else { continue }
+                // Foundation includes both fences in the source span. While typing,
+                // the last line may still be code, including its trailing spaces.
+                var content = source[source.index(after: newline)..<span.upperBound]
+                let fence = source[span].prefix { $0 == source[span.lowerBound] }
+                if let last = content.lastIndex(where: \.isNewline) {
+                    let line = content[content.index(after: last)...].trimmingCharacters(in: .whitespaces)
+                    if line.hasPrefix(fence), line.allSatisfy({ $0 == fence.first }) {
+                        content = content[..<last]
+                    }
+                }
+                CodeStyle.highlight(storage, range: NSRange(content.startIndex..<content.endIndex, in: source),
+                                    language: String(language))
+            }
         }
     }
 
