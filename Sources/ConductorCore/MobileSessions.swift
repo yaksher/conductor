@@ -1,0 +1,183 @@
+import CryptoKit
+import Foundation
+
+public struct MobilePairing: Sendable {
+    public let code: String
+    public let expiresAt: Date
+}
+
+public struct MobileDevice: Identifiable, Sendable, Equatable {
+    public let id: UUID
+    public let name: String
+    public let pairedAt: Date
+    public let expiresAt: Date
+    public fileprivate(set) var lastSeen: Date
+}
+
+/// Owned by a single listener generation. Only the Mac can issue a code.
+/// Neither the displayed code nor session cookies are persisted.
+@MainActor
+final class MobileSessions {
+    private struct Challenge {
+        let digest: SHA256.Digest
+        let expiresAt: Date
+        var attempts = 10
+    }
+
+    private final class Session {
+        var device: MobileDevice
+        let control: MobileControlSession
+        var requests = Set<UUID>()
+        var expiry: Task<Void, Never>?
+
+        init(device: MobileDevice, control: MobileControlSession) {
+            self.device = device
+            self.control = control
+        }
+
+        func invalidate() {
+            expiry?.cancel()
+            control.invalidate()
+        }
+    }
+
+    private static let lifetime = 12 * 60 * 60
+    private let makeSession: @MainActor () -> MobileControlSession
+    private let now: () -> Date
+    private var pending: Challenge?
+    private var sessions = [SHA256.Digest: Session]()
+
+    init(now: @escaping () -> Date = Date.init, makeSession: @escaping @MainActor () -> MobileControlSession) {
+        self.now = now
+        self.makeSession = makeSession
+    }
+
+    deinit { for session in sessions.values { session.invalidate() } }
+
+    var devices: [MobileDevice] {
+        expire()
+        return sessions.values.map(\.device).sorted { $0.pairedAt < $1.pairedAt }
+    }
+
+    var pairingExpiresAt: Date? {
+        expire()
+        return pending?.expiresAt
+    }
+
+    func issuePairing() throws -> MobilePairing {
+        expire()
+        guard sessions.count < 8 else { throw ConductorError("Revoke a device before pairing another phone.") }
+        let alphabet = Array("0123456789ABCDEFGHJKMNPQRSTVWXYZ")
+        var random = SystemRandomNumberGenerator()
+        let code = String((0..<26).map { _ in alphabet.randomElement(using: &random)! })
+        let expiry = now().addingTimeInterval(300)
+        pending = Challenge(digest: SHA256.hash(data: Data(code.utf8)), expiresAt: expiry)
+        var display = code
+        for index in [20, 15, 10, 5] {
+            display.insert("-", at: display.index(display.startIndex, offsetBy: index))
+        }
+        return MobilePairing(code: display, expiresAt: expiry)
+    }
+
+    func cancelPairing() { pending = nil }
+
+    func revoke(_ id: UUID) {
+        guard let key = sessions.first(where: { $0.value.device.id == id })?.key else { return }
+        sessions.removeValue(forKey: key)?.invalidate()
+    }
+
+    func stop() {
+        cancelPairing()
+        for session in sessions.values { session.invalidate() }
+        sessions.removeAll()
+    }
+
+    private func expire() {
+        let date = now()
+        if let pending, pending.expiresAt <= date { cancelPairing() }
+        for (key, session) in sessions where session.device.expiresAt <= date || !session.control.valid {
+            sessions.removeValue(forKey: key)?.invalidate()
+        }
+    }
+
+    private func pair(_ request: MobileHTTPRequest) throws -> MobileHTTPResponse {
+        guard let challenge = pending else { throw MobileHTTPError.unauthorized }
+        guard request.body.count <= 1024,
+              let fields = try? JSONDecoder().decode([String: String].self, from: request.body),
+              fields.count == 2, let submittedName = fields["name"], let submittedCode = fields["code"],
+              submittedCode.utf8.allSatisfy({ $0 < 128 })
+        else { throw MobileHTTPError.invalid }
+        let name = submittedName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...64).contains(name.utf8.count), name.rangeOfCharacter(from: .controlCharacters) == nil
+        else { throw MobileHTTPError.invalid }
+        let code = submittedCode.filter { $0 != "-" && $0 != " " }.uppercased()
+        guard code.utf8.count == 26, SHA256.hash(data: Data(code.utf8)) == challenge.digest else {
+            pending?.attempts -= 1
+            if challenge.attempts == 1 {
+                cancelPairing()
+                throw MobileHTTPError.limited
+            }
+            throw MobileHTTPError.unauthorized
+        }
+        cancelPairing()
+        let token = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0).base64EncodedString() }
+        let date = now()
+        let device = MobileDevice(id: UUID(), name: name, pairedAt: date,
+                                  expiresAt: date.addingTimeInterval(Double(Self.lifetime)), lastSeen: date)
+        let session = Session(device: device, control: makeSession())
+        guard session.control.valid else {
+            session.invalidate()
+            throw MobileHTTPError.unavailable
+        }
+        sessions[SHA256.hash(data: Data(token.utf8))] = session
+        session.expiry = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.lifetime))
+            if !Task.isCancelled { self?.revoke(device.id) }
+        }
+        var response = Self.info(device)
+        response.setCookie = Self.cookie(token, seconds: Self.lifetime)
+        return response
+    }
+
+    private static func info(_ device: MobileDevice) -> MobileHTTPResponse {
+        .init(body: Data("{\"expiresAt\":\(Int(device.expiresAt.timeIntervalSince1970))}".utf8))
+    }
+
+    private static func cookie(_ token: String, seconds: Int) -> String {
+        "\(MobileHTTPResponse.cookie)=\(token); Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=\(seconds)"
+    }
+
+    func respond(_ request: MobileHTTPRequest) async throws -> MobileHTTPResponse {
+        expire()
+        if request.path == "/pair" { return try pair(request) }
+        guard ["/session", "/logout", "/api"].contains(request.path) else { throw MobileHTTPError.missing }
+        guard let token = request.token, let requestID = request.requestID else { throw MobileHTTPError.unauthorized }
+        let key = SHA256.hash(data: Data(token.utf8))
+        guard let session = sessions[key] else { throw MobileHTTPError.unauthorized }
+        // Never evict older IDs and reopen a replay window. Bound state even
+        // for an authenticated client making more than three calls per second.
+        guard session.requests.count < 131_072 else {
+            revoke(session.device.id)
+            throw MobileHTTPError.limited
+        }
+        if request.path != "/api" {
+            guard let fields = try? JSONDecoder().decode([String: String].self, from: request.body),
+                  fields.isEmpty else { throw MobileHTTPError.invalid }
+        }
+        guard session.requests.insert(requestID).inserted else { throw MobileHTTPError.replay }
+        session.device.lastSeen = now()
+        switch request.path {
+        case "/logout":
+            revoke(session.device.id)
+            return .init(body: Data("{}".utf8), setCookie: Self.cookie("", seconds: 0))
+        case "/session":
+            return Self.info(session.device)
+        default:
+            let body = await session.control.handle(request.body)
+            expire()
+            guard sessions[key] === session else { throw MobileHTTPError.unauthorized }
+            guard body.count <= 256 * 1024 else { throw MobileHTTPError.tooLarge }
+            return .init(body: body)
+        }
+    }
+}
