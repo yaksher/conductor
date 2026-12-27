@@ -96,6 +96,9 @@ extension ProjectEngine {
         }
         guard multiplayer.status.mode == .hosting else { throw invalid }
         switch operation {
+        case let .humanChat(project, request):
+            guard project == state.hostedProject else { throw invalid }
+            return try hostHumanChat(request, from: machine, link: link).wireValue()
         case let .tasks(id, args):
             guard let peer = multiplayer.status.agent(id), peer.machineID == machine,
                   Self.remoteRole(peer.role) || peer.role == .subagent else { throw invalid }
