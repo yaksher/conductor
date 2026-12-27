@@ -8,7 +8,7 @@
     "private-session",
     "ticket-multi"
   ],
-  "details" : "Integrate audience branch + cefb1a6. Main For You vs Full Stream, mobile via reviewed /private/tmp/phone-core-audience.patch. Filter search, queue, previews, artifacts and source jumps. Keep multiplayer canOpenConversation and canUseAgentControls. Verify 800pt ProjectBar picker before multiplayer with side chat, mobile. Approval lifetimeID, explanation and geometry/layoutPriority. Agent.clearEphemeralSession clears deliveredContext; report cursor respects contextStartSequence. Preserve worker count inside moved Delegated threads header, TicketAgents, artifacts. Test tool versions, routing, private restart, counts, selections. Use 3b4581f and toolset 4. Move prompt hints to PromptContext only on internal turns. Preserve reportContext acknowledgements across retries. Test joined client messages via host-authenticated delivery or explicitly reject them. No public board fallback or dormant client main delivery. Remote results stay internal.",
+  "details" : "Integrate audience branch + cefb1a6. Main For You vs Full Stream, mobile via reviewed /private/tmp/phone-core-audience.patch. Filter search, queue, previews, artifacts and source jumps. Keep multiplayer canOpenConversation and canUseAgentControls. Verify 800pt ProjectBar picker before multiplayer with side chat, mobile. Approval lifetimeID, explanation and geometry/layoutPriority. Agent.clearEphemeralSession clears deliveredContext; report cursor respects contextStartSequence. Preserve worker count inside moved Delegated threads header, TicketAgents, artifacts. Test tool versions, routing, private restart, counts, selections. Use 3b4581f and toolset 4. Move prompt hints to PromptContext only on internal turns. Preserve reportContext acknowledgements across retries. Test joined client messages via host-authenticated delivery or explicitly reject them. No public board fallback or dormant client main delivery. Remote results stay internal. At candidate landing, classify .capacity as false in DispatchMessage.isForUser and preserve its Assignments and PromptContext labels. Test that a capacity wake and ordinary response stay internal, including For You and mobile filtering.",
   "id" : "combined-audience",
   "labels" : [
     "P1"
@@ -16,5 +16,5 @@
   "parentID" : "audiences",
   "status" : "inProgress",
   "title" : "Integrate message audiences, session visibility, ticket filters and counts",
-  "updatedAt" : "2026-12-27T02:11:31.298Z"
+  "updatedAt" : "2026-12-27T02:17:16.034Z"
 }
