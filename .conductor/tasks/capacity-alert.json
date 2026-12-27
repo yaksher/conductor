@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T02:06:10.560Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Count running workers vs todo + inProgress, check available worker/coordinator slots. Deliver internal actionable conductor notification with counts, ready IDs and dependency context. Deduplicate unchanged states, rearm on recovery, avoid self-trigger loops, respect paused, disconnected, joined and shutdown states. Test real delivery and negative cases.",
+  "id" : "capacity-alert",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "capacity-models",
+  "status" : "todo",
+  "title" : "Notify conductor of unused worker capacity",
+  "updatedAt" : "2026-12-27T02:06:10.561Z"
+}

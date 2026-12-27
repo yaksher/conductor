@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T02:06:10.560Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Review interrupted edits on candidate, verify attached transcript and read-only worktree, model retention and isolation. Commit scoped changes.",
+  "id" : "side-context",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "capacity-models",
+  "status" : "todo",
+  "title" : "Complete scoped side chats and model picker",
+  "updatedAt" : "2026-12-27T02:06:10.561Z"
+}
