@@ -38,6 +38,8 @@ public actor CodexTransport {
     private var reader: Task<Void, Never>?
     private var frame = Data()
     private var nextID = 0
+    private var awaitingInitialAccount: Bool
+    private var initialAccountRequest: Int?
 
     private struct Pending {
         let result: CheckedContinuation<JSONValue, Error>
@@ -47,7 +49,9 @@ public actor CodexTransport {
     }
     private var pending: [Int: Pending] = [:]
 
-    public init(executable: URL? = nil, arguments: [String] = ["app-server", "--stdio"]) {
+    public init(executable: URL? = nil, arguments: [String] = ["app-server", "--stdio"],
+                validatingInitialAccount: Bool = false) {
+        awaitingInitialAccount = validatingInitialAccount
         (events, output) = AsyncStream.makeStream()
         self.executable = executable
         self.arguments = arguments
@@ -166,6 +170,9 @@ public actor CodexTransport {
         }
         nextID += 1
         let id = nextID
+        if awaitingInitialAccount && method == "account/read" && initialAccountRequest == nil {
+            initialAccountRequest = id
+        }
         var message = envelope
         if expectsReply { message["id"] = .int(id) }
         var line = try JSONEncoder().encode(message)
@@ -263,6 +270,10 @@ public actor CodexTransport {
                 return
             }
             if fields["id"] == nil {
+                // The management handshake verifies the first account/read against
+                // the host. Codex announces that initial account before replying.
+                // Use wire order, since the event consumer can lag the reply.
+                if awaitingInitialAccount && method == "account/updated" { return }
                 output.yield(.notification(method: method, params: message["params"]))
             } else {
                 output.yield(.request(id: id, method: method, params: message["params"]))
@@ -276,6 +287,7 @@ public actor CodexTransport {
         // Late responses to cancelled or timed-out IDs cannot satisfy a
         // newer request. Client IDs are never recycled within a connection.
         guard pending[number]?.expectsReply == true else { return }
+        if number == initialAccountRequest { awaitingInitialAccount = false }
         if let error = fields["error"] {
             guard let code = error["code"].int, let message = error["message"].string else {
                 close(reason: "Codex sent an invalid JSON-RPC error.")
