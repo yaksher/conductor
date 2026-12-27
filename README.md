@@ -57,6 +57,12 @@ Choose **Reply in This Chat** from a completed message’s context menu or click
 
 Open the inspector (⌥⌘I) to [browse files shared in chat](docs/artifacts.md), jump to a source message, or pin a local file, folder or app. A pinned build follows the same path across rebuilds.
 
+### Markdown and local commands
+
+The composer styles Markdown as you type and keeps the source editable. Paste a rectangular spreadsheet range to create a Markdown table with the first row as its header. Use **Copy table** to paste the cells back into a spreadsheet or **Copy** to copy a code block.
+
+On a connected local project or host, **Run** on a completed `sh`, `bash`, `zsh` or `shell` block opens a review sheet. Check every line and the working directory. An agent thread uses the selected worktree when available. [Multiplayer chat](docs/multiplayer.md#chat-with-people) uses the project root. **Run Locally** executes the command in `/bin/zsh` with your Mac permissions outside the Codex sandbox. **Cancel** dismisses the review. Once started, **Stop** interrupts the command. The sheet shows up to 64 KiB of combined output.
+
 ### Side chats
 
 Choose **Project → New Side Chat** (⌥⌘J) for a blank conversation. To ask about a specific message, click the two bubbles beside its Copy button or right-click and choose **Start Side Chat from Message**. Expand **Message context** to review the text before sending. Conductor includes up to 32 KiB of the selected text and marks any truncation. The side chat stays attached to the original conversation when you switch tabs. A side chat started from **For You** can read only that view of the main chat. A side chat started from **Full Stream** can also read internal messages. Switching views keeps the original scope.

@@ -21,6 +21,16 @@ Applying a settings offer leaves your Codex account, model choices, worker and s
 
 The machine directory shows each Mac’s worker slot usage and limit. The local **Overview** also shows subagent usage, including active side chat replies. Side chats and their slot reservations stay on the local Mac.
 
+## Chat with people
+
+While hosting or joined to a compatible host, expand **Channels** above Conductor. Open **#general**, use **+** to create a channel, or select a person under **Direct messages**. Everyone in the project can read channel history. Messages are limited to 16 KiB each. Select **Load Earlier Messages** for older history.
+
+Use the split button beside a different conversation to open it alongside a channel, a direct message or an agent thread. **Switch chat** changes the second pane. Each conversation keeps its own draft and unread count in the current window. A change of multiplayer session clears those drafts and read positions.
+
+The host stores chat history in its project journal. Direct messages are available through chat only to the two participating machine identities. They are stored on the host, so trust the host with their contents. A directed post on the project board is visible to everyone.
+
+Channels start as **People only**. The host can choose **Share with Agents…** and confirm **Share History and Future Messages** to publish the entire channel to the project board. **Stop Sharing** leaves existing board posts intact. Sharing again publishes any messages missed while sharing was off. Direct messages have no sharing control.
+
 ## Assign and exchange work
 
 - From a host’s **New Worker…** or ticket **Assign**, choose a connected client in **Machine** before choosing a local worktree. Enter a task or select a ticket. The client starts the worker on an isolated worktree from the shared host base and chooses its own model and effort. Workers can run helpers in their own checkout. The Conductor and coordinators run on the host.
