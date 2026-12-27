@@ -5,13 +5,13 @@
     "scroll-view",
     "scroll-query"
   ],
-  "details" : "P1. Integrate startup repair and scroll changes, run regression suite and native long-history checks measuring viewport continuity and memory. Separate signed build.",
+  "details" : "Verified b0e1615 including startup recovery 6553068 plus a34a694 and fb5411d. Regression 399 passed, 6 skipped, zero failures. Native offscreen 12k synthetic rows, 396 page changes with zero settled anchor drift, max 180 messages and 24 document subviews, XCTest RSS 92.7 to 107.6 MiB. Separate release app in wt-8f601b15-99a/dist/Conductor.app ad hoc signed and codesign --verify --deep --strict passed. Probe, log and verification notes in dist. No installation or launch.",
   "id" : "scroll-check",
   "labels" : [
 
   ],
   "parentID" : "scroll",
-  "status" : "inProgress",
+  "status" : "review",
   "title" : "Verify long transcript behavior and stage app",
-  "updatedAt" : "2026-12-27T05:27:51.971Z"
+  "updatedAt" : "2026-12-27T05:34:31.264Z"
 }
