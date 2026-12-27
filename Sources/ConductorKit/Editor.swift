@@ -6,6 +6,7 @@ import SwiftUI
 struct ComposerEditor: NSViewRepresentable {
     var draft: Draft
     var placeholder: String
+    var pasteAttachment: ((NSPasteboard) -> Bool)? = nil
     @Binding var height: CGFloat
     let submit: (Bool) -> Void
 
@@ -13,6 +14,24 @@ struct ComposerEditor: NSViewRepresentable {
         var submit: ((Bool) -> Void)?
         var hint = "" { didSet { if oldValue != hint { needsDisplay = true } } }
         var onResize: (() -> Void)?
+        var pasteAttachment: ((NSPasteboard) -> Bool)?
+
+        private var attachmentTypes: [NSPasteboard.PasteboardType] {
+            pasteAttachment == nil ? [] : [.fileURL, .png, .tiff]
+        }
+
+        override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
+            attachmentTypes + super.readablePasteboardTypes
+        }
+
+        override var acceptableDragTypes: [NSPasteboard.PasteboardType] {
+            attachmentTypes + super.acceptableDragTypes
+        }
+
+        override func readSelection(from board: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+            if attachmentTypes.contains(type), pasteAttachment?(board) == true { return true }
+            return super.readSelection(from: board, type: type)
+        }
 
         override func keyDown(with event: NSEvent) {
             guard (event.keyCode == 36 || event.keyCode == 76), !hasMarkedText() else {
@@ -94,6 +113,7 @@ struct ComposerEditor: NSViewRepresentable {
         let editor = Editor(frame: .zero)
         editor.textContainerInset = NSSize(width: 2, height: 3)
         editor.textContainer?.lineFragmentPadding = 0
+        editor.pasteAttachment = pasteAttachment
         editor.isRichText = false
         editor.isEditable = true
         editor.isSelectable = true
@@ -128,6 +148,7 @@ struct ComposerEditor: NSViewRepresentable {
         coordinator.parent = self
         editor.hint = placeholder
         editor.setAccessibilityPlaceholderValue(placeholder)
+        editor.pasteAttachment = pasteAttachment
         editor.submit = submit
         if coordinator.lastDraft != draft.text, !editor.hasMarkedText() {
             coordinator.lastDraft = draft.text

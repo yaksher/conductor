@@ -59,6 +59,7 @@ struct MessageRow: View {
             }
             .font(.system(size: 12.5)).foregroundStyle(Color.brand)
             TranscriptMarkdown(text: row.text) { path in project.follow(path, in: root) }
+            attachments
             copyStrip.opacity(hover ? 1 : 0.72)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -68,15 +69,16 @@ struct MessageRow: View {
         }
     }
 
+    private var attachments: some View {
+        MessageAttachments(project: project, artifacts: project.artifacts(for: row))
+    }
+
     private var user: some View {
         HStack(alignment: .top) {
             Spacer(minLength: 38)
             VStack(alignment: .trailing, spacing: 6) {
                 VStack(alignment: .leading, spacing: 6) {
-                    ForEach(row.files, id: \.self) { file in
-                        Label(file.lastPathComponent, systemImage: "paperclip").font(.callout)
-                            .foregroundStyle(Color.mutedInk).lineLimit(1).truncationMode(.middle)
-                    }
+                    attachments
                     if !row.text.isEmpty {
                         Text(verbatim: row.text).font(.system(size: 14)).lineSpacing(3)
                             .multilineTextAlignment(.leading).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
@@ -91,9 +93,12 @@ struct MessageRow: View {
 
     private var response: some View {
         VStack(alignment: .leading, spacing: 6) {
-            TranscriptMarkdown(text: row.text, streaming: row.streaming) { path in
-                project.follow(path, in: project.directory)
+            if !row.text.isEmpty {
+                TranscriptMarkdown(text: row.text, streaming: row.streaming) { path in
+                    project.follow(path, in: project.directory)
+                }
             }
+            attachments
             if row.kind == .assistant && !row.streaming {
                 copyStrip.opacity(hover ? 1 : 0.72)
             }
@@ -143,6 +148,7 @@ struct MessageRow: View {
                 Text(verbatim: String(row.text.prefix(500)) + "…").lineLimit(5).textSelection(.enabled)
                 Button("Read full message") { expanded = true }.buttonStyle(.borderless)
             }
+            attachments
         }
         .padding(13).background(Color.tintPanel, in: RoundedRectangle(cornerRadius: 12))
     }

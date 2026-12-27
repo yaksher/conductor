@@ -5,12 +5,13 @@ import SwiftUI
 struct Composer: View {
     var project: ProjectWindow
     @State private var height: CGFloat = 45
+    @State private var pendingPastes = 0
     @State private var targeted = false
     @State private var showPermissions = false
     private var draft: Draft { project.draft }
     private var agent: Agent { project.agent }
     private var running: Bool { agent.run != nil }
-    private var canSend: Bool { project.connected && draft.canSend && !agent.retired }
+    private var canSend: Bool { pendingPastes == 0 && project.connected && draft.canSend && !agent.retired }
     private var placeholder: String {
         if project.state.paused || agent.paused { return "Queue a message for when work resumes…" }
         if agent.automaticPause != nil { return "\(agent.name) is auto-paused. Send a message to resume…" }
@@ -22,8 +23,11 @@ struct Composer: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             if !project.connected { ConnectionBanner(project: project) }
+            if pendingPastes > 0 {
+                ProgressView("Attaching image…").controlSize(.small)
+            }
             if !draft.files.isEmpty { attachments }
-            ComposerEditor(draft: draft, placeholder: placeholder, height: $height) { steer in
+            ComposerEditor(draft: draft, placeholder: placeholder, pasteAttachment: paste, height: $height) { steer in
                 if canSend { project.submit(steer: steer) }
             }.frame(height: height).padding(.horizontal, 3)
             HStack(spacing: 5) {
@@ -93,28 +97,98 @@ struct Composer: View {
             .strokeBorder(targeted ? Color.brand : Color.strongStroke, lineWidth: targeted ? 2 : 1))
         .shadow(color: Color.black.opacity(0.045), radius: 8, y: 3)
         .dropDestination(for: URL.self) { items, _ in
-            for file in items where file.isFileURL && !draft.files.contains(file) { draft.files.append(file) }
-            draft.focus()
-            return items.contains(where: \.isFileURL)
+            draft.addAttachments(items)
         } isTargeted: { targeted = $0 }
+    }
+
+    private func paste(_ board: NSPasteboard) -> Bool {
+        let input = draft
+        if let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+           input.addAttachments(urls) { return true }
+        guard let type = board.availableType(from: [.png, .tiff]), let data = board.data(forType: type) else {
+            return false
+        }
+        pendingPastes += 1
+        project.run {
+            defer { pendingPastes -= 1 }
+            do {
+                let file = try await LocalMedia.shared.savePaste(data, in: project.location.storage)
+                input.addAttachments([file])
+            } catch let error as LocalMedia.Failure {
+                throw ConductorError(error == .tooLarge ? "Pasted image is too large. Attach the file instead."
+                                     : "Couldn’t read the pasted image. Attach the file instead.")
+            }
+        }
+        return true
     }
 
     private var attachments: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack {
+            LazyHStack {
                 ForEach(draft.files, id: \.self) { file in
-                    HStack(spacing: 4) {
-                        Symbol("paperclip", size: 12)
-                        Text(file.lastPathComponent).lineLimit(1).truncationMode(.middle).frame(maxWidth: 185)
-                        IconButton("xmark", "Remove \(file.lastPathComponent)", size: 10) {
-                            draft.files.removeAll { $0 == file }
-                        }
+                    if let artifact = ProjectArtifact(selectedFile: file) {
+                        DraftAttachment(artifact: artifact) { draft.files.removeAll { $0 == file } }
                     }
-                    .font(.callout).padding(.leading, 8).padding(.trailing, 2).padding(.vertical, 2)
-                    .background(Color.panel, in: RoundedRectangle(cornerRadius: 8)).help(file.path)
                 }
             }
-        }.frame(height: 32)
+        }.frame(height: 48)
+    }
+}
+
+extension Draft {
+    @discardableResult
+    func addAttachments(_ urls: [URL]) -> Bool {
+        let local = urls.compactMap { ProjectArtifact(selectedFile: $0)?.url }
+        guard !local.isEmpty else { return false }
+        var seen = Set(files.map(\.path))
+        files += local.filter { seen.insert($0.path).inserted }
+        focus()
+        return true
+    }
+}
+
+private struct DraftAttachment: View {
+    let artifact: ProjectArtifact
+    let remove: () -> Void
+    @State private var preview: LocalMedia.Preview?
+    @State private var expanded = false
+
+    private var canPreview: Bool {
+        preview?.image != nil || artifact.kind == .video || artifact.kind == .audio
+    }
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Button { expanded = true } label: {
+                HStack(spacing: 7) {
+                    Group {
+                        if let image = preview?.image {
+                            Image(decorative: image, scale: 1).resizable().scaledToFill()
+                        } else {
+                            Symbol(artifact.kind.attachmentSymbol, size: 18).foregroundStyle(Color.brand)
+                        }
+                    }
+                    .frame(width: 34, height: 34).clipShape(RoundedRectangle(cornerRadius: 5))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: artifact.name).font(.callout).lineLimit(1).truncationMode(.middle)
+                        if let failure = preview?.failure {
+                            Text(failure.rawValue).font(.caption).foregroundStyle(Color.warn)
+                        } else if artifact.kind == .video || artifact.kind == .audio {
+                            Text("Sent as a file path").font(.caption).foregroundStyle(Color.mutedInk)
+                        }
+                    }.frame(maxWidth: 165, alignment: .leading)
+                }
+            }
+            .buttonStyle(.plain).disabled(!canPreview)
+            .accessibilityLabel(artifact.name)
+            IconButton("xmark", "Remove \(artifact.name)", size: 10, action: remove)
+        }
+        .padding(5).background(Color.panel, in: RoundedRectangle(cornerRadius: 9)).help(artifact.url.path)
+        .sheet(isPresented: $expanded) { MediaPreview(artifact: artifact) }
+        .task(id: artifact.id) {
+            let result = await LocalMedia.shared.preview(artifact, pixels: 80)
+            if !Task.isCancelled { preview = result }
+        }
     }
 }
 
