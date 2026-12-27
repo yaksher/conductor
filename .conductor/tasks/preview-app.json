@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-b1e089a7-d13",
   "createdAt" : "2026-12-27T01:39:47.113Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "combined-build",
   "status" : "todo",
   "title" : "Package immediately runnable combined Mac preview",
-  "updatedAt" : "2026-12-27T01:39:47.114Z"
+  "updatedAt" : "2026-12-27T01:39:47.430Z"
 }
