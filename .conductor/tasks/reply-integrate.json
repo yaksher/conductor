@@ -1,0 +1,16 @@
+{
+  "createdAt" : "2026-12-27T01:37:15.543Z",
+  "dependencies" : [
+    "reply-chat",
+    "combined-audience"
+  ],
+  "details" : "Mobile send and display, prevent hidden message leaks, integrate with PromptContext and combined UI, test across devices.",
+  "id" : "reply-integrate",
+  "labels" : [
+
+  ],
+  "parentID" : "replies",
+  "status" : "todo",
+  "title" : "Integrate replies with mobile, prompt delivery and audience filters",
+  "updatedAt" : "2026-12-27T01:37:15.544Z"
+}
