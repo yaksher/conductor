@@ -4,13 +4,13 @@
   "dependencies" : [
 
   ],
-  "details" : "P0. Cover project operations and events across IPC; reconnect and preserve approvals, history and live updates.",
+  "details" : "Typed ProjectClient, project.open/call/events, generation-guarded independent replay, reconnect and UI resync, stable lifetime/chat IDs and excluded side capabilities implemented in 34f565e, 9f7572a, ac18ea1. Shared-checkout focused run passed all 66 tests including 10 new RPC tests. Uses isolated repositories and fake provider. Multi-process validation coordinated with daemon integration.",
   "id" : "daemon-api",
   "labels" : [
 
   ],
   "parentID" : "daemon-split",
-  "status" : "inProgress",
+  "status" : "review",
   "title" : "Project RPC and event client",
-  "updatedAt" : "2026-12-27T04:06:52.327Z"
+  "updatedAt" : "2026-12-27T04:25:19.230Z"
 }
