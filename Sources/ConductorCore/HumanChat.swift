@@ -58,6 +58,7 @@ extension ProjectEngine {
         let status = multiplayer.status
         guard status.mode == .hosting || status.mode == .joined else { return nil }
         let host = status.mode == .hosting
+        guard host || status.peers.contains(where: { $0.id == "host" && $0.supportsHumanChat == true }) else { return nil }
         guard let key = host ? state.hostedProject : state.participation?.key else { return nil }
         return HumanChatStatus(scope: key + ":" + multiplayer.generation.uuidString, revision: humanChatRevision,
                                machineID: status.machineID, isHost: host, canSend: !closing && storageFailure == nil)
@@ -90,8 +91,17 @@ extension ProjectEngine {
     private var chatUnavailable: ConductorError { ConductorError("This chat is unavailable. Reopen the multiplayer chat.") }
 
     private func humanChat(_ request: HumanChatRequest, scope: String) async throws -> HumanChatResponse {
-        guard let status = humanChatStatus, status.scope == scope, status.isHost else { throw chatUnavailable }
-        return try processHumanChat(request, machine: "host")
+        try writable()
+        guard let status = humanChatStatus, status.scope == scope else { throw chatUnavailable }
+        if status.isHost { return try processHumanChat(request, machine: "host") }
+        guard let session = state.participation, let link = multiplayer.channels["host"]?.id else { throw chatUnavailable }
+        let operation = MultiplayerRequest.humanChat(project: session.project, request: request)
+        guard try JSONEncoder().encode(MultiplayerPacket.request(UUID(), operation)).count <= MultiplayerTransport.maxFrame
+        else { throw LinkError.frame }
+        let reply = try await self.request(operation, from: "host")
+        // A reply may have been dequeued just before a disconnect or project switch.
+        guard humanChatStatus?.scope == scope, multiplayer.channels["host"]?.id == link else { throw chatUnavailable }
+        return try JSONDecoder().decode(HumanChatResponse.self, from: Data(reply.utf8))
     }
 
     func hostHumanChat(_ request: HumanChatRequest, from machine: String, link: UUID) throws -> HumanChatResponse {
@@ -183,9 +193,35 @@ extension ProjectEngine {
     }
 
     func humanChatChanged(participants: [String]) {
+        // Only invalidate. Content and unread cursors always come from a fresh
+        // authenticated page or directory request, including after reconnect.
+        if multiplayer.status.mode == .hosting, let project = state.hostedProject {
+            for peer in multiplayer.status.peers where peer.connected && peer.supportsHumanChat == true &&
+                (participants.isEmpty || participants.contains(peer.id)) {
+                guard multiplayer.channels[peer.id]?.admitted == true else { continue }
+                try? send(.humanChatChanged(project: project), to: peer.id)
+            }
+        }
         if participants.isEmpty || participants.contains(multiplayer.status.machineID) {
             humanChatRevision += 1
             emit(.snapshot(snapshot()))
+        }
+    }
+}
+
+extension HumanChatResponse {
+    // Multiplayer replies are strings nested in JSON. Escaped text can expand
+    // beyond the frame budget even with the 50-message journal limit. Keep
+    // the newest suffix so the first sequence remains the next page cursor.
+    func wireValue() throws -> String {
+        let encoder = JSONEncoder()
+        var page = self
+        while true {
+            let value = String(decoding: try encoder.encode(page), as: UTF8.self)
+            let packet = MultiplayerPacket.reply(UUID(), value: value, error: nil)
+            if try encoder.encode(packet).count <= MultiplayerTransport.maxFrame { return value }
+            guard case .messages(let rows) = page, rows.count > 1 else { throw LinkError.frame }
+            page = .messages(Array(rows.suffix(rows.count / 2)))
         }
     }
 }

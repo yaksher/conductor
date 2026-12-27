@@ -4,7 +4,7 @@ extension ProjectEngine {
     var localPresence: MultiplayerDirectory {
         let status = multiplayer.status
         let peer = MultiplayerPeer(id: status.machineID, name: status.name, connected: true,
-                                   capacity: state.settings.maxWorkers, active: state.liveWorkers)
+                                   capacity: state.settings.maxWorkers, active: state.liveWorkers, supportsHumanChat: true)
         let agents = state.orderedAgents.filter { !$0.retired && mayRun($0) }.map {
             MultiplayerAgent($0, machine: status.machineID, workspace: state.workspace(for: $0))
         }
@@ -179,6 +179,10 @@ extension ProjectEngine {
                 if try journal.hasPost(key) { return }
                 _ = try sendPost(text, tags: tags, from: author, recipient: target, id: key, machine: machine)
             } catch { try send(.problem(error.localizedDescription), to: machine) }
+        case let .humanChatChanged(project) where !hosting && channel.caughtUp:
+            guard machine == "host", multiplayer.status.mode == .joined,
+                  project == state.participation?.project else { throw invalid }
+            humanChatChanged(participants: [])
         case let .request(id, operation) where channel.caughtUp:
             do {
                 let result = try await handleRequest(operation, from: machine, link: link)
