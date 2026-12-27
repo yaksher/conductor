@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-5a7118b0-dba",
   "createdAt" : "2026-12-27T01:07:48.811Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "slot-pools",
   "status" : "todo",
   "title" : "Split dispatcher limits, settings and counts",
-  "updatedAt" : "2026-12-27T01:07:48.812Z"
+  "updatedAt" : "2026-12-27T01:07:49.107Z"
 }
