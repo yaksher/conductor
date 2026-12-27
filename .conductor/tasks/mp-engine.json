@@ -10,7 +10,7 @@
     "P1"
   ],
   "parentID" : "multiplayer",
-  "status" : "todo",
+  "status" : "inProgress",
   "title" : "Implement host and client orchestration, board and remote routing",
-  "updatedAt" : "2026-12-27T01:01:03.213Z"
+  "updatedAt" : "2026-12-27T01:01:03.352Z"
 }
