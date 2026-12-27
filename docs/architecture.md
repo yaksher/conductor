@@ -2,7 +2,7 @@
 
 ## Execution model
 
-A `Studio` keeps one `ProjectWindow` and one `ProjectEngine` actor per open checkout. The UI consumes changed transcript items and project snapshots over an async stream. A project owns one local `codex app-server --stdio` subprocess. The server executes turns for multiple threads. All local scheduling stays in the project engine.
+A `Studio` keeps one `ProjectWindow` and one `ProjectEngine` actor per open checkout. The UI consumes changed transcript items and project snapshots over an async stream. A project owns one long-lived local `codex app-server --stdio` subprocess. The server executes turns for multiple threads. All local scheduling stays in the project engine.
 
 | Identity | Lifetime |
 | --- | --- |
@@ -28,6 +28,14 @@ The [Codex app-server protocol](https://learn.chatgpt.com/docs/app-server) suppl
 The project’s default worker policy is workspace write with network access disabled and on-request approvals. Supervisors and conductor helpers start read-only. Auto-review, granular policies, never-ask and full access are project choices. Changes apply on subsequent turns. Review any proposed session-wide or persistent rule before accepting it.
 
 Worktrees isolate ordinary edits. They are not security boundaries between processes running as the same macOS user. The dispatcher’s role checks control access through the project tools. A shell with sufficient filesystem access can read local data, including the project journal. Avoid untrusted projects and do not put credentials in prompts, tickets, messages or generated demos.
+
+## Side chats
+
+[SideChat.swift](../Sources/ConductorCore/SideChat.swift) keeps separate conversations in memory for the open project. Each reply uses the subagent model and sends the selected context and that chat’s messages to ChatGPT. A blank chat starts without project context. Starting from a message includes only its text, up to 32 KiB. **Ask subagent** on a command approval includes the displayed command, reason and working directory. It opens one chat per pending request. Resolving that request stops the reply and discards the chat, even if a later request reuses the same RPC ID.
+
+[SideChatProvider.swift](../Sources/ConductorCore/SideChatProvider.swift) starts a separate local app-server for each reply in an empty temporary directory. It verifies ChatGPT sign-in, ephemeral storage, read-only sandboxing, disabled environment access and disabled tool features before sending the question. Unexpected server requests and tool events abort the reply. An incompatible configuration produces an error in the side chat. The approval remains available for a human decision.
+
+Only an active reply reserves capacity. A busy chat offers **Retry** and holds no slot. Cancellation, timeout, shutdown and completion stop the dedicated process before releasing capacity. Side chats never enter the dispatch queue, journal, message board or project tools. Hiding the panel keeps the chat in memory. Closing the chat or project discards it.
 
 ## Git and local storage
 

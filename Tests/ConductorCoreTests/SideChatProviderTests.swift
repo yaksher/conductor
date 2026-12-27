@@ -1,0 +1,104 @@
+import Foundation
+import XCTest
+@testable import ConductorCore
+
+final class SideChatProviderTests: XCTestCase {
+    /// Run the production transport against a local JSON-RPC peer. The peer
+    /// never receives credentials and never launches Codex.
+    private static let script = #"""
+    import json, sys
+    def emit(obj):
+        print(json.dumps(obj), flush=True)
+    mode = sys.argv[1]
+    names = sys.argv[2:]
+    for line in sys.stdin:
+        req = json.loads(line)
+        method = req['method']
+        p = req.get('params', {})
+        def reply(obj):
+            emit({'id': req['id'], 'result': obj})
+        def event(method, params):
+            emit({'method': method, 'params': params})
+        if method == 'initialize':
+            reply({})
+        elif method == 'initialized':
+            continue
+        elif method == 'account/read':
+            reply({'account': {'type': 'apiKey' if mode == 'key' else 'chatgpt'}})
+        elif method == 'config/read':
+            reply({'config': {'web_search': 'disabled', 'history': {'persistence':'none'},
+                              'mcp_servers': {'inherited': {}}}})
+        elif method == 'thread/start':
+            assert p['model'] == 'test' and p['modelProvider'] == 'openai'
+            assert p['cwd'] != '/untrusted' and p['ephemeral'] and p['dynamicTools'] == p['environments'] == []
+            assert p['config']['mcp_servers']['inherited']['enabled'] == False
+            assert 'untrusted data' in p['developerInstructions'] and 'LEAK' not in line
+            assert p['sandbox'] == 'read-only' and p['approvalPolicy'] == 'never'
+            reply({'thread':{'id':'chat', 'environments':[], 'ephemeral':mode != 'persistent'},
+                   'modelProvider':'openai', 'model':'test', 'cwd':p['cwd'], 'instructionSources':[],
+                   'sandbox':{'type':'readOnly','networkAccess':mode == 'network'},
+                   'approvalPolicy':'never', 'approvalsReviewer':'user'})
+        elif method == 'experimentalFeature/list':
+            assert p['threadId'] == 'chat'
+            reply({'data':[{'name':n, 'enabled':n == 'shell_tool' and mode == 'shell'} for n in names]})
+        elif method == 'mcpServerStatus/list':
+            reply({'data':[{'runtimeStatus':'connected' if mode == 'mcp' else 'disabled'}]})
+        elif method == 'turn/start':
+            assert mode not in ['key','network','persistent','shell','mcp']
+            assert p['threadId'] == 'chat' and p['environments'] == [] and p['effort'] == 'low'
+            assert p['sandboxPolicy'] == {'type':'readOnly','networkAccess':False}
+            assert p['approvalPolicy'] == 'never' and p['approvalsReviewer'] == 'user'
+            body = json.loads(p['input'][0]['text'])
+            assert body == {'messages':[{'role':'user','text':'question'}],'context':'/untrusted'}
+            reply({'turn': {'id': 'answer'}})
+            if mode == 'stall':
+                continue
+            if mode in ['tool','approval']:
+                emit({'id': 1, 'method':'item/tool/call' if mode == 'tool' else 'execCommandApproval','params':{}})
+            if mode == 'command':
+                event('item/started', {'threadId':'chat','turnId':'answer','item':{'type':'commandExecution'}})
+            for thread, turn, phase, text in [('chat','answer','commentary','working'),
+                                               ('chat','answer','final_answer','answer'),
+                                               ('other','answer','final_answer','wrong chat'),
+                                               ('chat','old','final_answer','wrong turn')]:
+                event('item/completed', {'threadId':thread, 'turnId':turn,
+                    'item':{'type':'agentMessage','phase':phase,'text':text}})
+            event('turn/completed', {'threadId':'chat','turn':{'id':'answer',
+                  'status':'failed' if mode == 'failed' else 'completed'}})
+        else:
+            raise Exception(method)
+    """#
+
+    private func reply(_ mode: String, timeout: Duration = .seconds(5)) async throws -> String {
+        let transport = CodexTransport(executable: URL(fileURLWithPath: "/usr/bin/python3"),
+            arguments: ["-I", "-u", "-c", Self.script, mode] + SideChatRPC.disabled)
+        let chat = SideChat(title: "LEAK", context: "/untrusted", approvalID: nil,
+                            messages: [.init(isUser: true, text: "question")],
+                            model: .init(model: "test", effort: "low"))
+        return try await CodexProvider.sideChatReply(chat, transport: transport, timeout: timeout)
+    }
+
+    func testOnlyFinalMatchingAnswerIsUsed() async throws {
+        let answer = try await reply("success")
+        XCTAssertEqual(answer, "answer")
+    }
+
+    func testRefusesUnsafeSettingsRequestsAndIncompleteTurns() async throws {
+        XCTAssertTrue(SideChatRPC.disabled.contains("shell_tool"))
+        for mode in ["key", "network", "persistent", "shell", "mcp", "tool", "approval", "command", "failed"] {
+            do {
+                _ = try await reply(mode)
+                XCTFail("Unexpected answer in \(mode)")
+            } catch let failure as SideChatFailure {
+                XCTAssertEqual(failure, mode == "key" ? .signedOut : mode == "failed" ? .noAnswer : .isolation, mode)
+            }
+        }
+    }
+
+    func testTimeoutStopsDedicatedConnection() async throws {
+        do {
+            _ = try await reply("stall", timeout: .milliseconds(400))
+            XCTFail("Unexpected success")
+        } catch SideChatFailure.timeout {}
+    }
+}

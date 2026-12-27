@@ -1,6 +1,8 @@
 import Foundation
 
 public struct PendingApproval: Identifiable, Hashable, Sendable {
+    /// RPC IDs can be reused after resolution or reconnection.
+    public let lifetimeID = UUID()
     public var agentID: String
     public var request: Approval
     public var id: JSONValue { request.id }
@@ -13,6 +15,7 @@ public struct ProjectSnapshot: Sendable {
     public var account: AccountSummary?
     public var models: [ModelOption]
     public var approvals: [PendingApproval]
+    public var sideChats: [SideChat] = []
     public init(state: ProjectState = .init(), tickets: [Ticket] = [], connection: Connection = .offline,
                 account: AccountSummary? = nil, models: [ModelOption] = [], approvals: [PendingApproval] = []) {
         self.state = state
@@ -50,7 +53,12 @@ public actor ProjectEngine {
     var connection: Connection = .offline
     var account: AccountSummary?
     var models = [ModelOption]()
-    var approvals = [PendingApproval]()
+    var approvals = [PendingApproval]() {
+        didSet { discardResolvedChats() }
+    }
+    var sideChats = [SideChat]()
+    var sideChatTasks = [UUID: Task<Void, Never>]()
+    let sideChatReply: @Sendable (SideChat) async throws -> String
     var provider: (any InferenceProvider)?
     var listener: Task<Void, Never>?
     var clock: Task<Void, Never>?
@@ -80,7 +88,9 @@ public actor ProjectEngine {
 
     init(location: ProjectLocation, initialPrompts: PromptLibrary = .defaults,
          initialMaxWorkers: Int = ProjectSettings.defaultMaxWorkers,
+         sideChatReply: @Sendable @escaping (SideChat) async throws -> String = { try await CodexProvider.sideChatReply($0) },
          provider: @Sendable @escaping () -> any InferenceProvider) throws {
+        self.sideChatReply = sideChatReply
         let trees = GitWorktrees(root: location.root, storage: location.worktrees)
         try trees.validate()
         self.location = location
@@ -118,6 +128,7 @@ public actor ProjectEngine {
     }
 
     deinit {
+        for task in sideChatTasks.values { task.cancel() }
         listener?.cancel()
         clock?.cancel()
         mailboxSource?.cancel()
@@ -126,8 +137,10 @@ public actor ProjectEngine {
     }
 
     public func snapshot() -> ProjectSnapshot {
-        ProjectSnapshot(state: state, tickets: tickets, connection: connection, account: account,
-                        models: models, approvals: approvals)
+        var result = ProjectSnapshot(state: state, tickets: tickets, connection: connection, account: account,
+                                     models: models, approvals: approvals)
+        result.sideChats = sideChats
+        return result
     }
 
     func publish() { output.yield(.snapshot(snapshot())) }
@@ -221,6 +234,7 @@ public actor ProjectEngine {
     }
 
     func disconnect(_ reason: String) async {
+        for task in sideChatTasks.values { task.cancel() }
         let client = provider
         provider = nil
         listener?.cancel()
@@ -244,6 +258,9 @@ public actor ProjectEngine {
         streamFlush?.cancel()
         consumeShell()
         closing = true
+        let replies = Array(sideChatTasks.values)
+        sideChats.removeAll()
+        for task in replies { task.cancel() }
         flushStreams()
         for agent in state.agents.values where agent.run != nil { finishStreams(agent.id, turn: agent.run?.turnID) }
         // Leave active runs marked in storage. On the next launch they require
@@ -255,6 +272,7 @@ public actor ProjectEngine {
             try? await client?.respond(approval.id, result: approval.request.denial)
         }
         await client?.stop()
+        for task in replies { await task.value }
         output.finish()
     }
 

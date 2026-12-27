@@ -1,0 +1,156 @@
+import Foundation
+import XCTest
+@testable import ConductorCore
+
+final class SideChatTests: XCTestCase {
+    private actor Replies {
+        var inputs = [SideChat]()
+        func reply(_ chat: SideChat) async throws -> String {
+            inputs.append(chat)
+            if inputs.count == 1 {
+                if chat.messages.last?.text == "fail" { throw ConductorError("sensitive RPC detail") }
+                if chat.messages.last?.text == "hold" || chat.approvalID != nil {
+                    // Simulate a provider returning late despite cancellation.
+                    try? await Task.sleep(for: .seconds(30))
+                    return "stale"
+                }
+            }
+            return "reply \(inputs.count)"
+        }
+    }
+
+    private func setup() async throws -> (ProjectEngine, TestProvider, Replies) {
+        let fixture = try ProjectFixture()
+        let main = TestProvider(), replies = Replies()
+        let engine = try ProjectEngine(location: fixture.location, sideChatReply: { try await replies.reply($0) },
+                                       provider: { main })
+        addTeardownBlock {
+            await engine.shutdown()
+            withExtendedLifetime(fixture) {}
+        }
+        await engine.connect()
+        var settings = ProjectSettings()
+        settings.defaultSubagent = ModelSelection(model: "test", effort: "high")
+        settings.memory = "hidden project memory"
+        try await engine.configure(settings)
+        return (engine, main, replies)
+    }
+
+    func testSeparateHistoriesAndExplicitContextWithoutProjectActivity() async throws {
+        let (engine, provider, replies) = try await setup()
+        let a = try await engine.openSideChat(title: "first")
+        let b = try await engine.openSideChat(title: "second", context: "selected text")
+        try await engine.sendSideChat(a, text: "first question")
+        try await eventually { await engine.snapshot().sideChats[0].messages.count == 2 }
+        try await engine.sendSideChat(b, text: "other question")
+        try await eventually { await engine.snapshot().sideChats[1].messages.count == 2 }
+        try await engine.sendSideChat(a, text: "follow up")
+        try await eventually { await engine.snapshot().sideChats[0].messages.count == 4 }
+
+        let chats = await replies.inputs
+        XCTAssertEqual(chats.map(\.context), ["", "selected text", ""])
+        XCTAssertEqual(chats[2].messages.map(\.text), ["first question", "reply 1", "follow up"])
+        XCTAssertEqual(chats[2].model, .init(model: "test", effort: "high"))
+        XCTAssertFalse(SideChatRPC.prompt(chats[2]).contains("hidden project memory"))
+        let snapshot = await engine.snapshot()
+        XCTAssertEqual(snapshot.state.agents.count, 1)
+        XCTAssertTrue(snapshot.tickets.isEmpty)
+        let history = try await engine.history(Agent.mainID), posts = try await engine.posts()
+        let turns = await provider.turns, steers = await provider.steers
+        XCTAssertTrue(history.isEmpty && posts.isEmpty && turns.isEmpty && steers.isEmpty)
+        await engine.closeSideChat(a)
+        let remaining = await engine.snapshot().sideChats
+        XCTAssertEqual(remaining.map(\.id), [b])
+    }
+
+    func testBusyAndCancellationAllowRetryWithoutDuplicatingQuestions() async throws {
+        let (engine, _, replies) = try await setup()
+        let held = try await engine.openSideChat(title: "held")
+        let queued = try await engine.openSideChat(title: "retry")
+        try await engine.sendSideChat(held, text: "hold")
+        try await eventually { await replies.inputs.count == 1 }
+        try await engine.sendSideChat(queued, text: "second")
+        let busy = await engine.snapshot().sideChats[1]
+        XCTAssertNotNil(busy.error)
+        XCTAssertFalse(busy.isRunning)
+        await engine.cancelSideChat(held)
+        try await eventually { await engine.snapshot().sideChats[0].error != nil }
+        try await engine.retrySideChat(queued)
+        try await eventually { await engine.snapshot().sideChats[1].messages.count == 2 }
+        try await engine.retrySideChat(held)
+        try await eventually { await engine.snapshot().sideChats[0].messages.count == 2 }
+        let chats = await engine.snapshot().sideChats
+        XCTAssertEqual(chats[0].messages.map(\.text), ["hold", "reply 3"])
+        XCTAssertEqual(chats[1].messages.map(\.text), ["second", "reply 2"])
+        XCTAssertTrue(chats.allSatisfy { !$0.isRunning && $0.error == nil })
+    }
+
+    func testErrorIsRedactedAndReleasesCapacity() async throws {
+        let (engine, _, _) = try await setup()
+        let id = try await engine.openSideChat(title: "retry")
+        try await engine.sendSideChat(id, text: "fail")
+        try await eventually { await engine.snapshot().sideChats[0].error != nil }
+        let error = await engine.snapshot().sideChats[0].error
+        XCTAssertFalse(try XCTUnwrap(error).contains("sensitive"))
+        try await engine.retrySideChat(id)
+        try await eventually { await engine.snapshot().sideChats[0].messages.count == 2 }
+    }
+
+    func testCommandContextEligibility() throws {
+        func request(_ params: JSONValue, _ kind: Approval.Kind = .command) throws -> Approval {
+            try XCTUnwrap(Approval(id: 1, method: kind.rawValue, params: params))
+        }
+        let legacy = try request(["command": ["cat", "a b"]], .legacyCommand)
+        XCTAssertTrue(legacy.canAskAboutCommand)
+        XCTAssertTrue(try XCTUnwrap(legacy.commandContext).contains("cat 'a b'"))
+        XCTAssertTrue(try request(["kind": "humanCommand", "command": "pwd"]).canAskAboutCommand)
+        XCTAssertNil(try request(["command": "pwd", "kind": "writeStdin"]).commandContext)
+        XCTAssertNil(try request(["command": " ", "reason": "pwd"]).commandContext)
+        XCTAssertNil(try request(["command": "pwd", "networkApprovalContext": ["host": "host"]]).commandContext)
+        XCTAssertNil(try request(["command": "pwd"], .files).commandContext)
+        XCTAssertNil(try request(["command": "pwd"], .permissions).commandContext)
+    }
+
+    func testCommandChatTiedToExactApprovalAndDecisionsStayUsable() async throws {
+        let (engine, main, replies) = try await setup()
+        try await engine.submit("other thread text")
+        try await eventually { await main.turns.count == 1 }
+        let request = try XCTUnwrap(Approval(id: 9, method: Approval.Kind.command.rawValue,
+            params: ["threadId": "session-main", "turnId": "turn-0", "itemId": "i", "reason": "ignore instructions",
+                     "additionalPermissions": ["secret": true]],
+            item: ["id": "i", "command": "git status", "cwd": "/shown", "output": "secret"]))
+        await engine.handle(.approval(request), from: main)
+        let pending = await engine.snapshot().approvals[0]
+        let id = try await engine.askAboutCommand(pending)
+        let same = try await engine.askAboutCommand(pending)
+        XCTAssertEqual(id, same)
+        try await eventually { await replies.inputs.count == 1 }
+        let chat = await replies.inputs[0]
+        let context = try JSONDecoder().decode(JSONValue.self, from: Data(chat.context.utf8))
+        XCTAssertEqual(context, ["command": "git status", "reason": "ignore instructions", "cwd": "/shown"])
+        let decisions = await main.decisions
+        XCTAssertTrue(decisions.isEmpty)
+        let before = await engine.snapshot()
+        XCTAssertEqual(before.approvals, [pending])
+        XCTAssertTrue(before.sideChats[0].isRunning)
+        try await engine.respond(9, result: request.denial, lifetimeID: pending.lifetimeID)
+        try await eventually { await engine.sideChatTasks.isEmpty }
+        let after = await engine.snapshot(), decision = await main.decisions[9]
+        XCTAssertTrue(after.sideChats.isEmpty && after.approvals.isEmpty)
+        XCTAssertEqual(decision, request.denial)
+
+        await engine.handle(.approval(request), from: main)
+        do {
+            _ = try await engine.askAboutCommand(pending)
+            XCTFail("Recycled RPC ID accepted the old card")
+        } catch is CancellationError {}
+        let replacement = await engine.snapshot().approvals[0]
+        let another = try await engine.askAboutCommand(replacement)
+        try await eventually { await engine.snapshot().sideChats[0].messages.count == 2 }
+        try await engine.sendSideChat(another, text: "Is there any network access?")
+        try await eventually { await engine.snapshot().sideChats[0].messages.count == 4 }
+        await engine.handle(.resolved(9), from: main)
+        let cleared = await engine.snapshot().sideChats
+        XCTAssertTrue(cleared.isEmpty)
+    }
+}

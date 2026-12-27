@@ -91,13 +91,17 @@ extension ProjectEngine {
         return id
     }
 
-    public func respond(_ id: JSONValue, result: JSONValue) async throws {
+    public func respond(_ id: JSONValue, result: JSONValue, lifetimeID: UUID? = nil) async throws {
         guard let provider, let pending = approvals.first(where: { $0.id == id }),
+              lifetimeID == nil || lifetimeID == pending.lifetimeID,
               !responsesInFlight.contains(id) else { return }
         responsesInFlight.insert(id)
+        if let chat = sideChats.first(where: { $0.approvalID == pending.lifetimeID }) {
+            cancelSideChat(chat.id)
+        }
         defer { responsesInFlight.remove(id) }
         try await provider.respond(pending.request.id, result: result)
-        approvals.removeAll { $0.id == id }
+        approvals.removeAll { $0.lifetimeID == pending.lifetimeID }
         publish()
     }
 
