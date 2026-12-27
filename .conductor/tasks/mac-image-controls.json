@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-1461de37-3e7",
   "createdAt" : "2026-12-27T02:31:10.541Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "image-input",
   "status" : "todo",
   "title" : "Verify preview and Remove via local window events",
-  "updatedAt" : "2026-12-27T02:31:10.544Z"
+  "updatedAt" : "2026-12-27T02:31:10.764Z"
 }
