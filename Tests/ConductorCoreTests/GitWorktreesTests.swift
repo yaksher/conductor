@@ -25,6 +25,20 @@ final class GitWorktreesTests: XCTestCase {
         try fs.removeItem(at: temporary)
     }
 
+    func testAutomaticRemovalRequiresMergedTipAndCleanFiles() throws {
+        try prepare()
+        let ws = try worktrees.create(id: "automatic", title: "Cleanup")
+        try git("commit", "--allow-empty", "-qm", "Feature", at: ws.path)
+        XCTAssertThrowsError(try worktrees.remove(path: ws.path, mergedWorkspace: ws))
+        try git("merge", "--ff-only", ws.branch)
+        try write("keep", to: "ignore.txt", at: ws.path)
+        XCTAssertThrowsError(try worktrees.remove(path: ws.path, mergedWorkspace: ws))
+        try fs.removeItem(at: ws.path.appendingPathComponent("ignore.txt"))
+        try worktrees.remove(path: ws.path, mergedWorkspace: ws)
+        XCTAssertFalse(fs.fileExists(atPath: ws.path.path))
+        try git("rev-parse", "--verify", ws.branch)
+    }
+
     private func prepare() throws {
         try write("ignore.txt\n", to: ".gitignore")
         try write("clean", to: "nested/file name")

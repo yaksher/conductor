@@ -111,6 +111,33 @@ final class DispatcherTests: XCTestCase {
     }
 
 
+    func testCompletedSharedWorkspaceCleanup() async throws {
+        let (engine, provider) = try await setup()
+        let a = try await engine.delegate(Assignment(name: "A", prompt: "Build"))
+        let b = try await engine.delegate(Assignment(name: "B", prompt: "Check", workspaceID: a.workspaceID))
+        try await eventually { await provider.turns.count == 2 }
+        try await provider.complete(a.id, "Ready")
+        try await provider.complete(b.id, "Ready")
+        try await eventually { await engine.snapshot().tickets.allSatisfy { $0.status == .review } }
+        var snapshot = await engine.snapshot()
+        let tree = try XCTUnwrap(snapshot.state.workspaces.first)
+        var tickets = snapshot.tickets
+        tickets[0].status = .done
+        try await engine.saveTickets([tickets[0]])
+        await engine.cleanCompletedWorkspaces()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: tree.git.path.path))
+        tickets[1].status = .done
+        try await engine.saveTickets([tickets[1]])
+        await engine.cleanCompletedWorkspaces()
+        snapshot = await engine.snapshot()
+        XCTAssertTrue(snapshot.state.workspaces.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tree.git.path.path))
+        for id in [a.id, b.id] {
+            XCTAssertEqual(snapshot.state.agents[id]?.retired, true)
+            XCTAssertNil(snapshot.state.agents[id]?.workspaceID)
+        }
+    }
+
     func testHardCapWithSeparateConductorSlotAndSharedWorktree() async throws {
         let (engine, provider) = try await setup()
         var settings = ProjectSettings()

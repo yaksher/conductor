@@ -204,8 +204,26 @@ public struct GitWorktrees: Sendable {
     /// Refuses unregistered directories, switched branches, and any uncommitted
     /// work, including ignored files that plain `git worktree remove` discards.
     public func remove(path: URL) throws {
+        try remove(path: path, mergedWorkspace: nil)
+    }
+
+    func remove(path: URL, mergedWorkspace: GitWorkspace?) throws {
         let git = try GitCommand(root: root)
         let workspace = try ownedWorkspace(at: path.standardizedFileURL, git: git)
+        if let expected = mergedWorkspace {
+            guard workspace == expected,
+                  try git.run(["symbolic-ref", "HEAD"]).text == "refs/heads/main" else {
+                throw GitFailure("Automatic cleanup requires the original workspace and main checkout.")
+            }
+            let admin = try adminDirectory(of: workspace.path, git: git)
+            for marker in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_START",
+                           "rebase-apply", "rebase-merge", "sequencer", "index.lock"] {
+                guard !FileManager.default.fileExists(atPath: admin.appendingPathComponent(marker).path) else {
+                    throw GitFailure("A Git operation is in progress.")
+                }
+            }
+            try git.run(["merge-base", "--is-ancestor", "refs/heads/" + workspace.branch, "refs/heads/main"])
+        }
         try removeIfClean(workspace.path, git: git)
     }
 

@@ -58,7 +58,7 @@ Conductor supplies the concatenated role text at Codex’s developer-instruction
 
 Pause stops new dispatches and requests interruption of active turns. Review any partial work before resuming. Closing the window keeps open projects running. Quitting stops the local servers. Interrupted threads require explicit review and resume after restart. Schedules run while the project is open and the Mac is awake, with missed runs coalesced.
 
-Use the branch name in the title bar to review changes. A worker finishing typically moves its ticket to **Review**. Marking a prerequisite **Done** releases its dependents. Code integration is a separate decision. Inspect and commit the worker’s code before merging or cherry-picking its branch. Removing a clean managed worktree retains its branch and thread history.
+Use the branch name in the title bar to review changes. A worker finishing typically moves its ticket to **Review**. Marking a prerequisite **Done** releases its dependents. Code integration is a separate decision. Inspect and commit the worker’s code before merging or cherry-picking its branch. While local services run with the project on `main`, Conductor checks about once a minute for merged worktrees. Once every worker has assigned tickets and all are **Done**, it closes idle threads and removes the clean checkout. Branches and thread history remain. Paused, scheduled, queued or active work and local files (including ignored build outputs) prevent cleanup. Git must confirm the branch tip is an ancestor of `main`, so squash merges and cherry-picks may need manual cleanup.
 
 ## Build and check
 

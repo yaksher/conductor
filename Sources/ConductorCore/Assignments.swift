@@ -329,7 +329,32 @@ extension ProjectEngine {
         try enqueue(DispatchMessage(text, origin: .assignment, from: parent, ticketID: ticketID), to: id)
     }
 
+    /// Run serially on the local service clock so a later external merge is noticed too.
+    func cleanCompletedWorkspaces() async {
+        guard !closing, !state.paused, storageFailure == nil, !state.workspaces.isEmpty,
+              (try? refreshTickets()) != nil else { return }
+        for tree in state.workspaces {
+            guard !closing, !state.paused, storageFailure == nil else { return }
+            let occupants = state.agents.values.filter { $0.workspaceID == tree.id }
+            let workers = occupants.filter { $0.role == .worker }
+            guard !workers.isEmpty, occupants.allSatisfy({ agent in
+                !agent.paused && agent.failure == nil &&
+                !approvals.contains { $0.agentID == agent.id } &&
+                !state.schedules.contains { $0.enabled && $0.agentID == agent.id }
+            }), workers.allSatisfy({ worker in
+                let assigned = tickets.filter { $0.assignee == worker.id }
+                return !assigned.isEmpty && assigned.allSatisfy { $0.status == .done }
+            }) else { continue }
+            // Unmerged, dirty, locked or busy trees stay available for a later pass.
+            try? await removeWorkspace(tree.id, automatic: true)
+        }
+    }
+
     public func removeWorkspace(_ id: String) async throws {
+        try await removeWorkspace(id, automatic: false)
+    }
+
+    private func removeWorkspace(_ id: String, automatic: Bool) async throws {
         try writable()
         guard let tree = state.workspaces.first(where: { $0.id == id }), !blockedWorkspaces.contains(id) else {
             throw ConductorError("The worktree is unavailable.")
@@ -340,7 +365,9 @@ extension ProjectEngine {
         }
         blockedWorkspaces.insert(id)
         defer { blockedWorkspaces.remove(id) }
-        try await Task.detached(priority: .utility) { [worktrees] in try worktrees.remove(path: tree.git.path) }.value
+        try await Task.detached(priority: .utility) { [worktrees] in
+            try worktrees.remove(path: tree.git.path, mergedWorkspace: automatic ? tree.git : nil)
+        }.value
         for agent in occupants {
             state.agents[agent.id]?.retired = true
             state.agents[agent.id]?.workspaceID = nil
