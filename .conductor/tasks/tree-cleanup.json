@@ -1,0 +1,14 @@
+{
+  "createdAt" : "2026-12-27T01:45:44.331Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Keep branches and history. Preserve dirty, active, paused and unmerged work.",
+  "id" : "tree-cleanup",
+  "labels" : [
+    "P1"
+  ],
+  "status" : "inProgress",
+  "title" : "Automatically retire completed workers and remove merged worktrees",
+  "updatedAt" : "2026-12-27T01:45:44.332Z"
+}
