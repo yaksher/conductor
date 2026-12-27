@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T01:00:03.288Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Show all API models with toggles, automatic reset, prevent empty selection, keep pickers and defaults consistent. Document usage.",
+  "id" : "model-controls",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "model-filter",
+  "status" : "todo",
+  "title" : "Expose enabled models and reset in project settings",
+  "updatedAt" : "2026-12-27T01:00:03.289Z"
+}

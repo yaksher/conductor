@@ -1,0 +1,16 @@
+{
+  "createdAt" : "2026-12-27T01:00:03.288Z",
+  "dependencies" : [
+    "model-policy",
+    "model-controls"
+  ],
+  "details" : "Run debug and release suites and scripts/build-app.sh release in feature checkout, report results and path. No install.",
+  "id" : "model-verify",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "model-filter",
+  "status" : "todo",
+  "title" : "Verify integrated model filtering and build candidate",
+  "updatedAt" : "2026-12-27T01:00:03.289Z"
+}

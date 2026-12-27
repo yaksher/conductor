@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T01:00:03.288Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Numeric version comparison per family, all Astra, safe unknowns, persistent overrides and legacy migration, defaults, prompts and provider turn enforcement including stale choices. Add tests.",
+  "id" : "model-policy",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "model-filter",
+  "status" : "todo",
+  "title" : "Filter provider models and enforce enabled choices in core",
+  "updatedAt" : "2026-12-27T01:00:03.289Z"
+}

@@ -1,0 +1,14 @@
+{
+  "createdAt" : "2026-12-27T01:00:03.288Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Persist user choices and consistently restrict model selection and dispatch. Keep all Astra versions by default. Verify debug, release and candidate app.",
+  "id" : "model-filter",
+  "labels" : [
+    "P1"
+  ],
+  "status" : "todo",
+  "title" : "Enable project model filtering with latest versions by default",
+  "updatedAt" : "2026-12-27T01:00:03.289Z"
+}
