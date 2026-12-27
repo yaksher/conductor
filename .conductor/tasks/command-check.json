@@ -5,13 +5,13 @@
     "command-explain",
     "side-chat-ui"
   ],
-  "details" : "Check independent histories, scoped context, cancellation, error handling, no tool use, approval controls and lifetime. Debug/release suites and candidate.",
+  "details" : "Verified at 7ae61e9. Debug and release each ran 126 Core tests (121 passed, 5 live opt-in skips) and 32 Kit tests (30 passed). Two existing WebKit content-rule failures reproduced through direct xctest and against the baseline primary checkout under this sandbox. Side-chat isolation, independent follow-ups, no-tool fake RPC, approval lifetime/decisions, active-only local slot, retry/cancel/error/close/reap and native 1220pt and 800pt fixtures passed. The release candidate is at dist/Conductor.app in the side-chat worktree and passes strict deep signing verification. Release build omitted dSYMs and packaging reused the unchanged existing icon when iconutil rejected the generated iconset. Bundled doctor confirmed the app-server handshake with a fresh temporary Codex home. The normal-home app-server exited here and no authenticated turn was verified. Shared one-off scheduler accounting is covered by slot-explanations.",
   "id" : "command-check",
   "labels" : [
     "P2"
   ],
   "parentID" : "command-help",
-  "status" : "todo",
+  "status" : "review",
   "title" : "Verify general side chats and approval entry points",
-  "updatedAt" : "2026-12-27T01:09:23.362Z"
+  "updatedAt" : "2026-12-27T01:22:29.534Z"
 }
