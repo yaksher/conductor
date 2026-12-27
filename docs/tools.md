@@ -9,9 +9,12 @@ Each thread receives the tools its role can use. The dispatcher checks the activ
 | `project_dispatch` | The conductor can launch workers, coordinators and one-shot helpers. Coordinators can launch workers and other coordinators. Workers can launch helpers. Pass `name` and `prompt`, with optional `model` and `effort`. An existing worker can receive another ticket using `target`. |
 | `project_control` | Supervisors can `pause`, `resume`, `stop`, `configure` or inspect `changes` on a different subordinate thread. |
 | `project_board` | `read` with an optional search query, `post` with tags, or `dm` with a target. All of these messages are public to the project. |
-| `project_message_user` | A coordinator or a conductor-owned helper can show a Markdown message in the main chat. This creates a visible entry with the sender and model. It neither posts publicly nor starts a model turn. Use normal Codex approval requests for privileged actions. |
+| `project_message_conductor` | Any agent except the main conductor can send an internal message to the conductor. The message steers an active turn or queues a new one. It appears in Full Stream and stays off the board. |
+| `project_message_user` | The conductor, coordinators, workers and conductor-owned helpers can send a Markdown message to the user in both views. The conductor gets peer context during its active turn or at its next turn. This tool never posts to the board or starts a turn. Use Codex approval requests for privileged actions. |
 | `project_memory` | `read` shared instructions, paths and notes. Long-lived agents can `append` notes. Only the user can edit the prompt library and standing instructions. |
 | `project_batch` | Combine 1–16 calls available to this agent. Batches cannot be nested. |
+
+Both message tools take a single `text` argument up to 128 KiB. Use the internal route to request a decision from the conductor. Use the user route for a finding or question the person should see immediately. The dispatcher adds the sender’s identity and model. A normal worker result goes to its assigning agent automatically. If the conductor needs to address the user when responding to an agent, it uses `project_message_user`.
 
 ## Batching
 

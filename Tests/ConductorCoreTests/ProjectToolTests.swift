@@ -33,7 +33,7 @@ extension DispatcherTests {
         XCTAssertEqual(turns.count, 1)
     }
 
-    private func tool(_ engine: ProjectEngine, _ agentID: String,
+    func tool(_ engine: ProjectEngine, _ agentID: String,
                       _ name: String, _ arguments: JSONValue) async throws -> JSONValue {
         let state = await engine.snapshot().state
         let agent = try XCTUnwrap(state.agents[agentID])

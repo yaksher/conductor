@@ -14,7 +14,15 @@ A `Studio` keeps one `ProjectWindow` and one `ProjectEngine` actor per open chec
 
 The dispatcher reserves capacity before opening a thread. A result is routed to the coordinator that assigned the work, which may differ from the original creator of a reusable worker. An agent waiting on children yields its slot. The conductor keeps an independent slot for steering. Project and manual thread pauses prevent new starts, including scheduled work. A changed worker limit applies to future starts.
 
-An addressed board post and its recipient’s queued message are saved together. A live delivery uses the exact expected turn ID. If the server rejects a stale turn, the queued message becomes an ordinary next-turn request. A direct user report is a main transcript row with linked agent and model metadata. The latest reports are available as peer context on the next user request. A matching final answer from the same run is shown once.
+An addressed board post and its recipient’s queued message are saved together. A live delivery uses the exact expected turn ID. If the server rejects a stale turn, the queued message becomes an ordinary next-turn request. An internal conductor message uses the same queue without creating a board post.
+
+## Message audiences
+
+The dispatcher classifies a turn from the originating message. User requests, scheduled requests and board messages from the user produce user-facing answers. An accepted user steer also makes the answer user-facing. A rejected steer leaves that turn’s audience unchanged. Continuations inherit the audience. These decisions require no model call.
+
+An explicit user message is a single attributed transcript entry. For peer messages, [Audience.swift](../Sources/ConductorCore/Audience.swift) reads pending reports in sequence order and delivers them as context. Only an acknowledged start or steer advances the saved position. A stale steer leaves the report pending for the next turn. Messages from the conductor itself never steer it. A fresh session excludes reports from before its start.
+
+The journal filters the main transcript and search results before applying page limits. Its partial indexes also cover rows saved before audience tracking. Older final answers remain visible because their originating turns cannot be reliably recovered. Internal messages remain readable in Full Stream and through authorized transcript inspection. The selector is a display preference.
 
 ## Codex integration
 

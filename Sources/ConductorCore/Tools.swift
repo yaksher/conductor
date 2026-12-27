@@ -191,9 +191,8 @@ extension ProjectEngine {
         if let id = message.ticketID ?? agent.assignment?.ticketID, let ticket = ticketByID[id] {
             parts.append("Assigned ticket \(id): \(ticket.title)\n\(ticket.details)")
         }
-        if agent.role == .conductor, message.origin != .reportContext {
-            let forUser = message.isForUser || (agent.run?.turnID != nil && agent.run?.isForUser == true)
-            parts.append(forUser ? "Your final answer goes to the user." :
+        if agent.role == .conductor, message.origin != .reportContext, agent.run?.isForUser == false {
+            parts.append(message.isForUser ? "Your final answer now goes to the user." :
                 "Internal turn. To address the user, use project_message_user. Your ordinary response stays in Full Stream.")
         }
         if !message.files.isEmpty { parts.append("Attached paths:\n" + message.files.map(\.path).joined(separator: "\n")) }

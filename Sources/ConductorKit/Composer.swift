@@ -209,7 +209,7 @@ private struct PermissionPopover: View {
         VStack(alignment: .leading, spacing: 9) {
             Text("Sandbox and approvals").font(.headline)
             if project.agent.isConductorHelper {
-                Text("Conductor’s subagents use a read-only shell and report directly in the main chat.")
+                Text("Conductor’s subagents use a read-only shell. Their results appear in Full Stream.")
                     .fixedSize(horizontal: false, vertical: true)
                     .foregroundStyle(Color.mutedInk)
             } else if project.agent.role.isCoordinator {

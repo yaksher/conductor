@@ -337,9 +337,12 @@ extension ProjectEngine {
         if let result, let parentID = recipient, parentID != id, state.agents[parentID]?.retired == false {
             let label = ticketID.map { "Ticket \($0)\n" } ?? ""
             do {
-                var message = DispatchMessage(label + result.limited(24_576), origin: .result, from: id, steer: true)
-                message.parentAssignmentID = assignment?.parentAssignmentID
                 let duplicate = parentID == Agent.mainID && reported == result.trimmed
+                // Preserve the completion signal without sending the entire
+                // user report again in the result and the report context.
+                let summary = duplicate ? "Finished with the same result I sent to the user." : result.limited(24_576)
+                var message = DispatchMessage(label + summary, origin: .result, from: id, steer: true)
+                message.parentAssignmentID = assignment?.parentAssignmentID
                 try enqueue(message, to: parentID, fullResult: agent.role == .subagent ? result : nil,
                             showInChat: !duplicate)
                 // The child completion and its parent's queue are saved together.

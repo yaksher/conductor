@@ -29,11 +29,13 @@ The main chat stays in Conductor. It uses an ephemeral Codex thread and restores
 | Conductor | Your main chat, with a read-only shell and tools to plan, delegate, review and steer work. |
 | Coordinator | Supervises a group of tasks across worktrees from a read-only shell. Can send a message directly to you in the main chat. |
 | Worker | A reusable coding thread. Starts on an isolated branch by default. Choose **Share** in the worktree picker to collaborate in an existing checkout. |
-| Subagent | A one-shot helper. A worker’s helper shares the worker’s checkout and permissions. A conductor’s helper reads the main checkout or a selected worktree and replies in the main chat with its name and model. |
+| Subagent | A one-shot helper. A worker’s helper shares the worker’s checkout and permissions. A conductor’s helper reads the main checkout or a selected worktree. Its result appears under its name and model in Full Stream. |
 
 Choose **Spawn Subagent…** in the thread menu to run a focused check. Open its name in the chat or inspector to see its own transcript. The conductor can dispatch these checks itself. Subagents cannot delegate further.
 
-Every message between agents carries the sender’s identity, role and path. Addressed messages are **public on the project board**. They steer the active turn or queue a turn for an idle recipient. A coordinator or direct conductor helper can use `project_message_user` for an immediate main-chat update without posting to the board or waking the conductor.
+The main chat opens in **For You** with your requests, answers, messages addressed to you and errors. Choose **Full Stream** to follow internal discussions, agent results, progress updates and tool activity. Your choice is saved per project. Approval requests remain available in both views.
+
+Agents use `project_message_conductor` for internal updates and `project_message_user` to address you and inform the conductor. Both routes keep the sender’s identity and stay off the board. **Board DMs are public** and steer the recipient or queue the message for an idle thread.
 
 Agents have [direct project tools and a shell interface](docs/tools.md). They are instructed to batch work, run independent jobs in the background and use a script when a batch is a poor fit. `project_batch` supports ordered and parallel calls.
 

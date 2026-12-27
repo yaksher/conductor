@@ -23,6 +23,8 @@ actor TestProvider: InferenceProvider {
             for await _ in gate { break }
         }
     }
+    private var racingAnswer: String?
+    func answerDuringNextSteer(_ text: String) { racingAnswer = text }
     var rejectSteering = false
     var rejectStart = false
     var signedIn = true
@@ -55,6 +57,11 @@ actor TestProvider: InferenceProvider {
     func steer(thread: String, turn: String, message: DispatchMessage, prompt: String) async throws {
         receivedPrompts[message.id] = prompt
         steers.append((turn, message))
+        if let racingAnswer {
+            self.racingAnswer = nil
+            pipe.yield(.item(thread: thread, item: .init(agentID: "", turnID: turn, kind: .assistant, text: racingAnswer)))
+            try await Task.sleep(for: .milliseconds(20))
+        }
         if rejectSteering {
             pipe.yield(.ended(thread: thread, turn: turn, outcome: .success))
             try await Task.sleep(for: .milliseconds(20))
@@ -445,6 +452,7 @@ final class DispatcherTests: XCTestCase {
         let turns = await provider.turns
         let context = await provider.receivedPrompts[turns[1].message.id]
         XCTAssertTrue(context?.contains("Already shown to the user") == true)
+        XCTAssertEqual(context?.components(separatedBy: "Review complete.").count, 2)
         let entries = try await engine.history("main")
         XCTAssertEqual(entries.filter { $0.text == "Review complete." }.count, 1)
         XCTAssertEqual(entries.first { $0.kind == .report }?.producingModel, "test")
