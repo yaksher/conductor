@@ -410,14 +410,22 @@ extension ProjectEngine {
             agent.paused = true
             agent.failure = message
             agent.hasUnread = true
-            if retry, run.message.origin != .capacity { agent.queue.insert(Self.continuation(run), at: 0) }
+            if !retry {
+                // The parent was captured above. With no continuation left,
+                // retaining its assignment would block a reviewed redispatch.
+                agent.assignment = nil
+            } else if run.message.origin != .capacity {
+                agent.queue.insert(Self.continuation(run), at: 0)
+            }
             record(TranscriptItem(agentID: id, kind: .problem, text: message))
             if agent.role == .subagent { releaseEphemeral(&agent) }
             if recipient != nil { result = "Needs attention. \(message)" }
         }
         state.agents[id] = agent
         if let job = agent.multiplayerJob {
-            if let result, agent.failure == nil {
+            if !retry, let failure = agent.failure {
+                saveResult(job, text: result ?? failure, success: false)
+            } else if let result, agent.failure == nil {
                 saveResult(job, text: result, success: !run.discardOnInterrupt)
             } else if run.discardOnInterrupt {
                 saveResult(job, text: "Stopped by request.", success: false)

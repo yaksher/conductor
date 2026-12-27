@@ -145,10 +145,18 @@ final class ManagementTests: XCTestCase {
             let paused = await engine.snapshot().state.agents[worker.id]
             XCTAssertTrue(paused?.failure?.contains("delivery could be confirmed") == true)
             XCTAssertTrue(paused?.queue.isEmpty == true)
+            XCTAssertNil(paused?.assignment)
             XCTAssertNil(paused?.run)
             try await engine.control(worker.id, .resume)
             let resumed = await engine.snapshot().state.agents[worker.id]
             XCTAssertNil(resumed?.run)
+            XCTAssertFalse(resumed?.waitingForResults == true)
+            await engine.setProjectPaused(true)
+            let tickets = await engine.snapshot().tickets
+            let ticket = try XCTUnwrap(tickets.first { $0.assignee == worker.id })
+            try await engine.assign(ticketID: ticket.id, to: worker.id, prompt: "Reviewed, continue")
+            let queued = await engine.snapshot().state.agents[worker.id]?.queue
+            XCTAssertEqual(queued?.map(\.text), ["Reviewed, continue"])
             let turns = await delegated.turns
             let steers = await delegated.steers
             XCTAssertEqual(turns.count, 1)

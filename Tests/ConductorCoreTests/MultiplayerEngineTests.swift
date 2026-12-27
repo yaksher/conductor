@@ -482,6 +482,38 @@ final class MultiplayerEngineTests: XCTestCase {
         XCTAssertEqual(clientTurns.map(\.agent), [helper.id])
     }
 
+    func testUnconfirmedRemoteTurnReportsFailureAndReleasesReservationOnce() async throws {
+        let repo = try ProjectFixture()
+        let network = TestNetwork()
+        let (host, main) = try await project(repo)
+        let (client, remote) = try await project(try copy(of: repo))
+        try await host.startHosting(network.listener, name: "Host")
+        try await network.connect(client)
+        try await client.resolveMultiplayerSettings(.keepLocal)
+        try await eventually { await host.snapshot().multiplayer.peers.first?.connected == true }
+        let worker = try await host.delegate(.init(name: "Check", prompt: "Review"),
+                                             machineID: MultiplayerRuntime.machineID("client-key"))
+        try await eventually { await client.snapshot().state.agents[worker.id]?.run?.turnID != nil }
+        let thread = "session-" + worker.id
+        await remote.emit(.unconfirmed([thread]))
+        await remote.emit(.unconfirmed([thread]))
+        try await eventually { await host.snapshot().state.remoteJobs?.isEmpty == true }
+        try await eventually { await client.snapshot().state.pendingResults?.isEmpty == true }
+        try await eventually { await main.turns.count == 1 }
+        let result = await main.turns.first?.message
+        XCTAssertEqual(result?.origin, .result)
+        XCTAssertTrue(result?.text.contains("delivery could be confirmed") == true)
+        let saved = await host.snapshot()
+        XCTAssertEqual(saved.tickets.first(where: { $0.assignee == worker.id })?.status, .blocked)
+        let paused = await client.snapshot().state.agents[worker.id]
+        XCTAssertTrue(paused?.paused == true)
+        XCTAssertNil(paused?.multiplayerJob)
+        XCTAssertNil(paused?.assignment)
+        XCTAssertTrue(paused?.queue.isEmpty == true)
+        let steers = await main.steers
+        XCTAssertTrue(steers.isEmpty)
+    }
+
     func testCancellingAndStoppingQueuedRemoteTicketsReleasesReservations() async throws {
         let repo = try ProjectFixture()
         let network = TestNetwork()
