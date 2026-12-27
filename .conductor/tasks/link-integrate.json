@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-af8b7337-1eb",
   "createdAt" : "2026-12-27T01:41:42.088Z",
   "dependencies" : [
     "file-links",
@@ -12,5 +13,5 @@
   "parentID" : "combined-build",
   "status" : "todo",
   "title" : "Port file opening and artifact menus independently",
-  "updatedAt" : "2026-12-27T02:23:49.347Z"
+  "updatedAt" : "2026-12-27T02:23:55.794Z"
 }
