@@ -12,6 +12,77 @@ final class TicketFilterTests: XCTestCase {
         Ticket(id: "waiting", title: "Publish")
     ]
 
+    @MainActor
+    func testWindowStartsWithoutDoneAndCanSwitchBetweenDoneAndAll() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let location = ProjectLocation(root: root, storage: root.appendingPathComponent("state"))
+        try location.requiredSetup()?.initialize()
+        let engine = try await ProjectEngine.open(location)
+        let project = ProjectWindow(engine: engine, initial: .init(tickets: tickets))
+        func outline() -> TaskOutline {
+            TaskOutline(tickets: project.tickets, query: "", statuses: project.ticketStatuses, collapsed: [])
+        }
+        XCTAssertEqual(project.ticketStatuses, [.todo, .inProgress, .blocked, .review, .cancelled])
+        let initial = outline()
+        XCTAssertEqual(initial.matching, 5)
+        XCTAssertEqual(initial.rows.map(\.id), ["child", "review", "blocked", "other", "waiting"])
+        XCTAssertEqual(initial.rows.map(\.depth), [0, 1, 0, 0, 0])
+
+        project.ticketStatuses = [.done]
+        XCTAssertEqual(outline().rows.map(\.id), ["parent"])
+        project.ticketStatuses = Set(TicketStatus.allCases)
+        XCTAssertEqual(outline().rows.map(\.id), tickets.map(\.id))
+        project.ticketStatuses.remove(.done)
+        XCTAssertEqual(outline().rows.map(\.id), initial.rows.map(\.id))
+        await engine.shutdown()
+    }
+
+    func testDefaultPreservesOrderDepthAndFoldingAcrossCompletedAncestors() {
+        let tree = [
+            Ticket(id: "root", title: "Root"),
+            Ticket(id: "before", title: "Before", parentID: "root"),
+            Ticket(id: "hidden", title: "Hidden", status: .done, parentID: "root"),
+            Ticket(id: "after", title: "After", parentID: "root"),
+            Ticket(id: "nested", title: "Nested", status: .done, parentID: "hidden"),
+            Ticket(id: "leaf", title: "Target", parentID: "nested"),
+            Ticket(id: "finished", title: "Finished", status: .done, parentID: "after")
+        ]
+        func outline(_ query: String = "", collapsed: Set<String> = []) -> TaskOutline {
+            TaskOutline(tickets: tree, query: query, statuses: TaskOutline.defaultStatuses, collapsed: collapsed)
+        }
+        let expanded = outline(collapsed: ["hidden", "nested"])
+        XCTAssertEqual(expanded.matching, 4)
+        XCTAssertEqual(expanded.rows.map(\.id), ["root", "before", "leaf", "after"])
+        XCTAssertEqual(expanded.rows.map(\.depth), [0, 1, 1, 1])
+        XCTAssertEqual(expanded.rows.map(\.hasChildren), [true, false, false, false])
+        let folded = outline(collapsed: ["root"])
+        XCTAssertEqual(folded.rows.map(\.id), ["root"])
+        XCTAssertEqual(folded.matching, 4)
+        let search = outline("Target")
+        XCTAssertEqual(search.matching, 1)
+        XCTAssertEqual(search.rows.map(\.id), ["root", "leaf"])
+        XCTAssertEqual(search.rows.map(\.hasChildren), [true, false])
+        XCTAssertTrue(outline("Finished").rows.isEmpty)
+    }
+
+    func testAllDoneIsEmptyUntilDoneIsSelected() {
+        let completed = [
+            Ticket(id: "parent", title: "Parent", status: .done),
+            Ticket(id: "child", title: "Child", status: .done, parentID: "parent")
+        ]
+        var statuses = TaskOutline.defaultStatuses
+        let hidden = TaskOutline(tickets: completed, query: "", statuses: statuses, collapsed: [])
+        XCTAssertTrue(hidden.rows.isEmpty)
+        XCTAssertEqual(hidden.matching, 0)
+        statuses.insert(.done)
+        let shown = TaskOutline(tickets: completed, query: "", statuses: statuses, collapsed: [])
+        XCTAssertEqual(shown.matching, 2)
+        XCTAssertEqual(shown.rows.map(\.id), ["parent", "child"])
+        XCTAssertEqual(shown.rows.map(\.depth), [0, 1])
+    }
+
     func testStatusesMatchIndependentlyKeepingOnlyRelevantAncestors() {
         let statuses: Set<TicketStatus> = [.blocked, .review]
         let both = TaskOutline(tickets: tickets, query: "", statuses: statuses, collapsed: [])

@@ -4,6 +4,8 @@ import SwiftUI
 /// Build the outline away from SwiftUI's rendering path. Keep ancestors for
 /// context without counting them as matches. Avoid recursion for deep trees.
 struct TaskOutline: Sendable {
+    static let defaultStatuses = Set(TicketStatus.allCases).subtracting([.done])
+
     struct Row: Identifiable, Sendable {
         var ticket: Ticket
         var depth: Int
@@ -39,16 +41,22 @@ struct TaskOutline: Sendable {
                 while let parent = parents[current], included.insert(parent).inserted { current = parent }
             }
         }
+        let hideDone = statuses == Self.defaultStatuses
         var stack = (children[""] ?? []).reversed().map { ($0, 0) }
         while let (ticket, depth) = stack.popLast() {
             if Task.isCancelled { return }
             if filtered && !included.contains(ticket.id) { continue }
             let descendants = children[ticket.id] ?? []
-            let visibleChildren = !filtered ? !descendants.isEmpty : descendants.contains { included.contains($0.id) }
-            rows.append(Row(ticket: ticket, depth: depth, hasChildren: visibleChildren))
-            if !collapsed.contains(ticket.id) {
-                for child in descendants.reversed() { stack.append((child, depth + 1)) }
+            // In the default view, walk through completed parents in place,
+            // even if folded. Other status subsets retain the full ancestry.
+            let hidden = hideDone && ticket.status == .done
+            if !hidden {
+                let visibleChildren = !filtered ? !descendants.isEmpty : descendants.contains { included.contains($0.id) }
+                rows.append(Row(ticket: ticket, depth: depth, hasChildren: visibleChildren))
+                if collapsed.contains(ticket.id) { continue }
             }
+            let childDepth = hidden ? depth : depth + 1
+            for child in descendants.reversed() { stack.append((child, childDepth)) }
         }
     }
 }
@@ -138,7 +146,13 @@ struct TicketPage: View {
     }
 
     @ViewBuilder private var emptyResults: some View {
-        if query.clean.isEmpty {
+        if query.clean.isEmpty && project.ticketStatuses == TaskOutline.defaultStatuses {
+            ContentUnavailableView {
+                Label("All tickets are done", systemImage: "checkmark.circle")
+            } actions: {
+                Button("Show Done") { project.ticketStatuses.insert(.done) }
+            }
+        } else if query.clean.isEmpty {
             ContentUnavailableView("No tickets with these statuses", systemImage: "checklist",
                                    description: Text("Choose other statuses to see more tickets."))
         } else {
@@ -152,6 +166,7 @@ private struct TicketStatusFilter: View {
     @State private var showing = false
 
     private var title: String {
+        if statuses == TaskOutline.defaultStatuses { return "All except Done" }
         if statuses.count == TicketStatus.allCases.count { return "All statuses" }
         if statuses.count == 1, let status = statuses.first { return status.title }
         return "\(statuses.count) statuses"

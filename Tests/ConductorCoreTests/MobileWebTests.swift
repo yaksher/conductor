@@ -15,7 +15,7 @@ final class MobileWebTests: XCTestCase {
     }
 
     @MainActor
-    func testPhoneSessionInWebKit() async throws {
+    private func pairedPhone() async throws -> (WKWebView, (String) async throws -> Void) {
         _ = NSApplication.shared
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
@@ -42,7 +42,7 @@ final class MobileWebTests: XCTestCase {
             reply.error = "Upload refused";
           }
           if (req.action === "snapshot") reply.snapshot = {
-            project:"Orbit", ready:true, tickets:[],
+            project:"Orbit", ready:true, tickets:window.ticketList || [],
             threads:[{id:"main", name:"Conductor", role:"conductor", running:true, status:"Working",
               revision, actions:["steer","send","approve","decline"]}],
             approvals:[{id:"only-once",agentID:"main",command:"echo <img src=x>"}]
@@ -71,6 +71,53 @@ final class MobileWebTests: XCTestCase {
         try await waitFor("document.querySelector('#pair')?.hidden === false")
         try await view.evaluateJavaScript("document.querySelector('#code').value='0123456789ABCDEFGHJKMNPQRS'; document.querySelector('#pair-button').click()")
         try await waitFor("document.querySelector('.row')")
+        return (view, waitFor)
+    }
+
+    @MainActor
+    func testCompletedTicketFilterInWebKit() async throws {
+        let (view, waitFor) = try await pairedPhone()
+        try await view.evaluateJavaScript("""
+            const completed = document.querySelector('#show-completed');
+            const tickets = document.querySelector('[data-tab=Tickets]');
+            const list = document.querySelector('#content');
+            const findTicket = value => {
+              const field = document.querySelector('#search');
+              field.value = value;
+              field.dispatchEvent(new Event('input'));
+            };
+            const done = {id:"t-1", title:"Published notes", status:"done"};
+            window.ticketList = [done, {id:"t-2", title:"Plan release", status:"todo"},
+              {id:"t-3", title:"Old approach", status:"cancelled"}];
+            tickets.click();
+            """)
+        try await waitFor("""
+            !completed.checked && completed.type === 'checkbox' &&
+            completed.labels[0].innerText.trim() === 'Show completed' &&
+            list.querySelectorAll('.row').length === 2 && list.innerText.includes('Cancelled') &&
+            !list.innerText.includes('Published notes')
+            """)
+        try await view.evaluateJavaScript("findTicket('PUBLISHED')")
+        try await waitFor("!list.querySelector('.row') && list.innerText.includes('Show completed')")
+        try await view.evaluateJavaScript("completed.labels[0].click()")
+        try await waitFor("completed.checked && list.querySelectorAll('.row').length === 1 && list.innerText.includes('Published notes')")
+        try await view.evaluateJavaScript("findTicket(''); window.dispatchEvent(new Event('online')); void 0")
+        try await waitFor("list.querySelectorAll('.row').length === 3 && list.innerText.includes('Done · 1')")
+        try await view.evaluateJavaScript("completed.click(); findTicket('unrelated')")
+        try await waitFor("list.innerText.includes('No matches') && !list.innerText.includes('Show completed')")
+        try await view.evaluateJavaScript("window.ticketList = [done]; tickets.click()")
+        try await waitFor("list.innerText.includes('Completed tickets are hidden') && !list.querySelector('.row')")
+        try await view.evaluateJavaScript("window.ticketList = []; tickets.click()")
+        try await waitFor("list.innerText.includes('No tickets yet')")
+        try await view.evaluateJavaScript("completed.click(); document.querySelector('[data-tab=Chats]').click()")
+        try await waitFor("completed.labels[0].hidden && list.innerText.includes('Conductor')")
+        try await view.evaluateJavaScript("paired = false; window.dispatchEvent(new Event('online')); void 0")
+        try await waitFor("!document.querySelector('#pair').hidden && !completed.checked")
+    }
+
+    @MainActor
+    func testPhoneSessionInWebKit() async throws {
+        let (view, waitFor) = try await pairedPhone()
         try await view.evaluateJavaScript("document.querySelector('.row').click()")
         try await waitFor("document.querySelector('.copy')?.textContent.startsWith('forYou') && !document.querySelector('.copy script')")
         try await view.evaluateJavaScript("document.querySelector('#fullStream').click()")

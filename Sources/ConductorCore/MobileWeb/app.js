@@ -129,6 +129,7 @@ function reset() {
   for (const id of ["project", "subtitle", "network", "content", "hint", "badge"]) $(id).replaceChildren();
   for (const id of ["message", "code", "search"]) $(id).value = "";
   $("message").placeholder = "";
+  $("show-completed").checked = false;
   $("pair").reset();
   $("pair-button").disabled = false;
   $("workspace").hidden = $("retry").hidden = $("pair").hidden = true;
@@ -309,6 +310,7 @@ function renderHeader() {
   search.parentElement.hidden = !["Chats", "Tickets"].includes(tab);
   search.placeholder = tab === "Chats" ? "Find an agent" : "Find a ticket";
   search.setAttribute("aria-label", search.placeholder);
+  $("ticket-filter").hidden = tab !== "Tickets";
   for (const item of document.querySelectorAll("nav button")) {
     if (item.dataset.tab === tab) item.setAttribute("aria-current", "page");
     else item.removeAttribute("aria-current");
@@ -332,6 +334,7 @@ function renderList() {
   const query = $("search").value.trim().toLocaleLowerCase();
   const matches = (...parts) => parts.join(" ").toLocaleLowerCase().includes(query);
   const groups = new Map();
+  let hiddenMatches = false;
   function add(heading, node) {
     if (!groups.has(heading)) groups.set(heading, el("div", "group"));
     groups.get(heading).append(node);
@@ -349,13 +352,17 @@ function renderList() {
         () => navigate("Chats", agent.id), avatar, status));
     }
   } else if (tab === "Tickets") {
+    const showCompleted = $("show-completed").checked;
     for (const ticket of snapshot.tickets) {
       const owner = ticket.assignee && thread(ticket.assignee);
       const author = owner?.name || ticket.assignee || "Unassigned";
-      if (matches(ticket.id, ticket.title, author, title(ticket.status))) {
-        add(title(ticket.status), row(ticket.title, ticket.id + " · " + author,
-          owner ? () => navigate("Chats", owner.id) : null));
+      if (!matches(ticket.id, ticket.title, author, title(ticket.status))) continue;
+      if (ticket.status === "done" && !showCompleted) {
+        hiddenMatches = true;
+        continue;
       }
+      add(title(ticket.status), row(ticket.title, ticket.id + " · " + author,
+        owner ? () => navigate("Chats", owner.id) : null));
     }
   } else {
     for (const request of snapshot.approvals) {
@@ -372,7 +379,9 @@ function renderList() {
     if (group) content.append(el("h3", "", label === "Main chat" ? label : label + " · " + group.childElementCount), group);
   }
   if (!groups.size) {
-    const words = query ? ["No matches", "Try another name or clear the search."]
+    const words = hiddenMatches
+      ? [query ? "Matching tickets are completed" : "Completed tickets are hidden", "Turn on Show completed to see them."]
+      : query ? ["No matches", "Try another search or clear the search field."]
       : tab === "Review" ? ["Nothing to review", "Only eligible commands appear here when approvals are enabled. Check your Mac for other requests."]
       : tab === "Chats" ? ["No chats yet", "Open a project chat on your Mac to get started."]
       : ["No tickets yet", "New tickets will appear here as the team plans its work."];
@@ -724,6 +733,7 @@ for (const section of ["Chats", "Tickets", "Board", "Review"]) {
 for (const id of ["back", "controls", "connection", "close", "attach"]) $(id).append(icon(id));
 $("search").parentElement.prepend(icon("search", 18));
 $("search").oninput = renderList;
+$("show-completed").onchange = renderList;
 for (const option of $("audience").children) {
   option.onclick = () => {
     if (audience === option.id) return;

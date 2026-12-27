@@ -134,6 +134,8 @@ header strong { letter-spacing: -.01em; }
 .search { display: flex; align-items: center; margin-top: 15px; position: relative; }
 .search svg { position: absolute; left: 13px; color: var(--muted); }
 .search input { padding: 8px 12px 8px 41px; }
+#ticket-filter { display: flex; align-items: center; gap: 9px; width: fit-content; min-height: 44px; margin: 4px 0 0; cursor: pointer; }
+#show-completed { width: 20px; height: 20px; min-height: 0; margin: 0; padding: 0; accent-color: var(--primary); }
 .group, .card, .bubble {
   background: var(--surface);
   border: 1px solid var(--line);
