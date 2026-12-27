@@ -1,7 +1,7 @@
 {
   "createdAt" : "2026-12-27T01:13:50.747Z",
   "dependencies" : [
-    "combined-context"
+    "artifact-check"
   ],
   "details" : "Debug and release checks, explain baseline failures, validate bundle.",
   "id" : "combined-verify",
@@ -11,5 +11,5 @@
   "parentID" : "combined-build",
   "status" : "todo",
   "title" : "Run combined tests and build one usable candidate",
-  "updatedAt" : "2026-12-27T01:17:36.006Z"
+  "updatedAt" : "2026-12-27T01:21:10.229Z"
 }

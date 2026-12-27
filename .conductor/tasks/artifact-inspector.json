@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T01:21:10.229Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Inspector order, actionable artifacts, ticket agent lists and navigation.",
+  "id" : "artifact-inspector",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "artifacts",
+  "status" : "todo",
+  "title" : "Add pinned and recent artifacts above tickets with linked agent status",
+  "updatedAt" : "2026-12-27T01:21:10.230Z"
+}

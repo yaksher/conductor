@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T01:21:10.229Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Index explicit artifacts across paged conversation history and live updates, persist pins, resolve workspace-relative paths safely.",
+  "id" : "artifact-index",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "artifacts",
+  "status" : "todo",
+  "title" : "Identify shared files, index chat history and persist project pins",
+  "updatedAt" : "2026-12-27T01:21:10.230Z"
+}
