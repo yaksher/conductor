@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-9dc28b19-322",
   "createdAt" : "2026-12-27T01:05:40.902Z",
   "dependencies" : [
     "command-explain"
@@ -11,5 +12,5 @@
   "parentID" : "command-help",
   "status" : "todo",
   "title" : "Verify approval explanations and build candidate",
-  "updatedAt" : "2026-12-27T01:05:40.903Z"
+  "updatedAt" : "2026-12-27T01:08:03.018Z"
 }
