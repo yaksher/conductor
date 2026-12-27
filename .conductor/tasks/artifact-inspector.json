@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-767ffcef-d8c",
   "createdAt" : "2026-12-27T01:21:10.229Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "artifacts",
   "status" : "todo",
   "title" : "Add pinned and recent artifacts above tickets with linked agent status",
-  "updatedAt" : "2026-12-27T01:21:10.230Z"
+  "updatedAt" : "2026-12-27T01:21:40.361Z"
 }
