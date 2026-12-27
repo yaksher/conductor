@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-9a81d6f6-734",
   "createdAt" : "2026-12-27T02:23:49.346Z",
   "dependencies" : [
     "reply-phone",
@@ -14,5 +15,5 @@
   "parentID" : "combined-build",
   "status" : "todo",
   "title" : "Combine phone replies and images with Mac input tests",
-  "updatedAt" : "2026-12-27T02:32:38.855Z"
+  "updatedAt" : "2026-12-27T02:32:53.157Z"
 }
