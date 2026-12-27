@@ -116,6 +116,12 @@ final class ProjectRPCTests: XCTestCase {
         XCTAssertEqual(reply.reply?.itemID, original.id)
         let previous = try await client.history("main", before: reply.sequence, limit: 1)
         XCTAssertEqual(previous.first?.text, "internal request")
+        let newer = try await client.history("main", after: original.sequence, limit: 1)
+        XCTAssertEqual(newer, previous)
+        let visible = try await client.history("main", after: original.sequence, limit: 1, forUserOnly: true)
+        XCTAssertEqual(visible, [reply])
+        let atEnd = try await client.history("main", after: reply.sequence)
+        XCTAssertTrue(atEnd.isEmpty)
         let matches = try await client.search("request", agentID: "main", forUserOnly: true)
         XCTAssertEqual(matches, page)
         try await client.removeQueued(reply.id, from: "main")
@@ -143,6 +149,12 @@ final class ProjectRPCTests: XCTestCase {
             _ = try await client.history("main", limit: -1)
             XCTFail("Negative page sizes must not trigger unlimited SQLite queries")
         } catch is ConductorError {}
+        for limit in [-1, 0, 501, Int.max] {
+            do {
+                _ = try await client.history("main", after: 0, limit: limit)
+                XCTFail("Invalid forward page size accepted")
+            } catch is ConductorError {}
+        }
     }
 
     func testReattachmentDuringStreamingReadsLiveTextAndGetsFinalRowWithTheSameIdentity() async throws {
@@ -163,6 +175,11 @@ final class ProjectRPCTests: XCTestCase {
         await engine.handle(.append(thread: "session-main", turn: "turn-0", id: "live", kind: .assistant, text: " two"),
                             from: provider)
         try await eventually { await log.markers.contains("Part two") }
+        let cursor = try XCTUnwrap(rows.first?.sequence)
+        let growing = try await next.history("main", after: cursor, forUserOnly: true)
+        XCTAssertEqual(growing.map(\.text), ["Part two"])
+        XCTAssertEqual(growing.first?.sequence, partial.sequence)
+        XCTAssertEqual(growing.first?.streaming, true)
         await engine.handle(.ended(thread: "session-main", turn: "turn-0", outcome: .success), from: provider)
         try await eventually {
             await log.entries.contains {
@@ -173,6 +190,8 @@ final class ProjectRPCTests: XCTestCase {
         let final = try await next.history("main", forUserOnly: true)
         XCTAssertEqual(final.filter { $0.id == partial.id }.map(\.sequence), [partial.sequence])
         XCTAssertEqual(final.last?.text, "Part two")
+        let completed = try await next.history("main", after: cursor, forUserOnly: true)
+        XCTAssertEqual(completed, Array(final.dropFirst()))
     }
 
     func testApprovalLifetimeAndCommandChatIDsSurviveReattachAndRPCIDReuse() async throws {
