@@ -1,0 +1,14 @@
+{
+  "createdAt" : "2026-12-27T04:06:22.677Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Two independent per-user runtime processes, view-only app, opt-in background continuity, signed test bundle and tests.",
+  "id" : "daemon-split",
+  "labels" : [
+
+  ],
+  "status" : "inProgress",
+  "title" : "Separate runtime services from Conductor UI",
+  "updatedAt" : "2026-12-27T04:06:22.680Z"
+}

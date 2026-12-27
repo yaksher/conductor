@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T04:06:22.677Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Cover project operations and events across IPC; reconnect and preserve approvals, history and live updates.",
+  "id" : "daemon-api",
+  "labels" : [
+
+  ],
+  "parentID" : "daemon-split",
+  "status" : "todo",
+  "title" : "Project RPC and event client",
+  "updatedAt" : "2026-12-27T04:06:22.680Z"
+}

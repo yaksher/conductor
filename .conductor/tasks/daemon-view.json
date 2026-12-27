@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T04:06:22.677Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Replace local engine and mobile ownership with service clients; resume open projects.",
+  "id" : "daemon-view",
+  "labels" : [
+
+  ],
+  "parentID" : "daemon-split",
+  "status" : "todo",
+  "title" : "Convert GUI to service clients",
+  "updatedAt" : "2026-12-27T04:06:22.680Z"
+}

@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T04:06:22.677Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Default off, SMAppService approval/denial/revocation, settings, close/quit suggestion for active work and hosting, retain draft safeguards, persistent menu bar.",
+  "id" : "daemon-background",
+  "labels" : [
+
+  ],
+  "parentID" : "daemon-split",
+  "status" : "todo",
+  "title" : "macOS background controls and menu",
+  "updatedAt" : "2026-12-27T04:06:22.680Z"
+}
