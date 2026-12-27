@@ -10,7 +10,7 @@
     "P1"
   ],
   "parentID" : "artifacts",
-  "status" : "todo",
+  "status" : "inProgress",
   "title" : "Identify shared files, index chat history and persist project pins",
-  "updatedAt" : "2026-12-27T01:21:10.563Z"
+  "updatedAt" : "2026-12-27T01:21:10.709Z"
 }
