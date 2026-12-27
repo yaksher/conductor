@@ -4,7 +4,7 @@
     "reply-chat",
     "combined-audience"
   ],
-  "details" : "Mobile send and display, prevent hidden message leaks, integrate with PromptContext and combined UI, test across devices.",
+  "details" : "Integrate Mac replies. Phone sends only optional replyingTo local item ID, display TranscriptItem.reply with source jump, preserve drafts. Use ProjectEngine.submit(_:to:files:steer:replyingTo:) and enforce audience and thread at lookup, send, display and jump. Never expose hidden excerpts to For You or attachments. In PromptContext.swift add reply.promptContext before label outside section caching. Suppress duplicate quoted report while advancing report cursor. Verify mobile, main, queued and steering cases.",
   "id" : "reply-integrate",
   "labels" : [
 
@@ -12,5 +12,5 @@
   "parentID" : "replies",
   "status" : "todo",
   "title" : "Integrate replies with mobile, prompt delivery and audience filters",
-  "updatedAt" : "2026-12-27T01:37:15.544Z"
+  "updatedAt" : "2026-12-27T01:40:52.417Z"
 }
