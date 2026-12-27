@@ -161,6 +161,7 @@ final class ProjectWindow {
         presentedSheet = nil
     }
     let sideChats = SideChatSessions()
+    let humanChat: HumanChatSessions
     var inspectorVisible = true {
         didSet { if inspectorVisible { sideChats.visible = false } }
     }
@@ -187,6 +188,7 @@ final class ProjectWindow {
         self.location = client.location
         self.artifacts = ProjectArtifacts(location: client.location)
         self.snapshot = initial
+        self.humanChat = HumanChatSessions(client: client)
         self.preferences = preferences
         streamKey = "conductorStream." + client.location.id
         let mode = preferences.string(forKey: streamKey).flatMap(StreamMode.init(rawValue:)) ?? .forYou
@@ -195,6 +197,7 @@ final class ProjectWindow {
         if initial.multiplayer.isRemote { page = .overview }
         artifacts.setAudience(forUserOnly: mode == .forYou)
         drafts[Agent.mainID] = draft
+        humanChat.update(initial)
     }
 
     deinit { eventTask?.cancel(); toastTask?.cancel(); client.detach() }
@@ -230,7 +233,7 @@ final class ProjectWindow {
     var connected: Bool { !reconnecting && snapshot.connection == .ready }
     var unsentDraftCount: Int {
         drafts.values.lazy.filter { $0.canSend || $0.pendingAttachments > 0 || $0.reply != nil }.count
-            + sideChats.drafts.values.lazy.filter(\.canSend).count
+            + sideChats.drafts.values.lazy.filter(\.canSend).count + humanChat.unsentDraftCount
     }
 
     // Leave the actual dispatcher state intact for controls such as Stop and Resume.
@@ -316,6 +319,7 @@ final class ProjectWindow {
         sideChats.reconcile(snapshot.sideChats, with: next.sideChats)
         let changedScope = snapshot.multiplayer.isRemote != next.multiplayer.isRemote
         snapshot = next
+        humanChat.update(next, resync: resync)
         if resync {
             Task { await mobile.refresh() }
             // A gap in the event stream may include edits to already displayed rows.
