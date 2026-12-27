@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-9a81d6f6-734",
   "createdAt" : "2026-12-27T01:21:10.229Z",
   "dependencies" : [
     "artifact-index",
@@ -14,5 +15,5 @@
   "parentID" : "artifacts",
   "status" : "todo",
   "title" : "Verify artifact flows and integrate into combined build",
-  "updatedAt" : "2026-12-27T01:23:25.039Z"
+  "updatedAt" : "2026-12-27T01:32:18.863Z"
 }
