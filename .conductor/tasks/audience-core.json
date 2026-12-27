@@ -10,7 +10,7 @@
     "P1"
   ],
   "parentID" : "audiences",
-  "status" : "todo",
+  "status" : "inProgress",
   "title" : "Implement audience-aware messaging and efficient turn classification",
-  "updatedAt" : "2026-12-27T01:32:02.306Z"
+  "updatedAt" : "2026-12-27T01:32:02.440Z"
 }
