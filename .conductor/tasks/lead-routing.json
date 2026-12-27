@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-b61c7914-be2",
   "createdAt" : "2026-12-27T05:25:40.050Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "leadership",
   "status" : "todo",
   "title" : "Route thread and worktree reports to a coordinator",
-  "updatedAt" : "2026-12-27T05:25:40.051Z"
+  "updatedAt" : "2026-12-27T05:26:07.676Z"
 }
