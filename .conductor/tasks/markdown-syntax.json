@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-b62ba67b-133",
   "createdAt" : "2026-12-27T05:53:48.893Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "desktop-responsiveness",
   "status" : "todo",
   "title" : "P1 Highlight Markdown code blocks in transcript and composer",
-  "updatedAt" : "2026-12-27T05:53:48.894Z"
+  "updatedAt" : "2026-12-27T05:53:49.070Z"
 }
