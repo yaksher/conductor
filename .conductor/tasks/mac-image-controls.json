@@ -4,13 +4,13 @@
   "dependencies" : [
 
   ],
-  "details" : "Use a temporary fixture-only check to exercise both actions without system accessibility, confirm retained image delivery. Report results, leave approved patch unchanged.",
+  "details" : "Local fixture Remove passed, retaining exactly one provider image. Preview remained inconclusive in a non-key window numbered 0. See /private/tmp/mac-image-controls.PBfZAL.",
   "id" : "mac-image-controls",
   "labels" : [
     "P2"
   ],
   "parentID" : "image-input",
-  "status" : "review",
+  "status" : "done",
   "title" : "Verify preview and Remove via local window events",
-  "updatedAt" : "2026-12-27T02:34:12.206Z"
+  "updatedAt" : "2026-12-27T02:34:28.145Z"
 }
