@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-ba6b5344-77b",
   "createdAt" : "2026-12-27T05:25:40.050Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "leadership",
   "status" : "todo",
   "title" : "Keep ready authorized work moving at turn boundaries",
-  "updatedAt" : "2026-12-27T05:25:40.051Z"
+  "updatedAt" : "2026-12-27T05:26:56.782Z"
 }
