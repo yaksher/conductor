@@ -4,7 +4,7 @@
     "phone-images",
     "link-integrate"
   ],
-  "details" : "Verify Mac Cmd-V and picker, preview/removal, image-only and text sends, phone image delivery, draft failure and scoped access in final candidate.",
+  "details" : "Integrate reviewed 4441ff6 after 3cd7498, preserving audience and reply handling. Verify Mac Cmd-V and picker, preview/removal, image-only and text sends, phone image delivery, draft failure and scoped access in final candidate.",
   "id" : "image-check",
   "labels" : [
     "P1"
@@ -12,5 +12,5 @@
   "parentID" : "image-input",
   "status" : "todo",
   "title" : "Integrate phone images and verify Mac clipboard-to-provider flow",
-  "updatedAt" : "2026-12-27T01:43:33.473Z"
+  "updatedAt" : "2026-12-27T01:52:20.614Z"
 }
