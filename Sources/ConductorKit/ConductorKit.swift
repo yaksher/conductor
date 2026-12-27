@@ -84,9 +84,19 @@ func quitWarning(active: Int, drafts: Int, settings: Bool) -> String? {
 @MainActor @Observable
 final class Studio {
     var projects: [String: ProjectWindow] = [:]
-    var selected: String?
-    var recent = UserDefaults.standard.stringArray(forKey: "recentProjects") ?? []
+    var selected: String? {
+        didSet {
+            guard oldValue != selected else { return }
+            if let oldValue { projects[oldValue]?.setCurrent(false) }
+            current?.setCurrent(true)
+        }
+    }
+    var recent: [String]
+    // The host can have more open projects than fit in the persisted recents.
+    var projectPaths: [String] { recent + projects.keys.filter { !recent.contains($0) }.sorted() }
     var opening: URL?
+    private(set) var restoring = false
+    private(set) var restoreIncomplete = false
     var setup: ProjectSetup?
     var error: String?
     var sidebarVisible = true
@@ -100,16 +110,75 @@ final class Studio {
 
     var current: ProjectWindow? { selected.flatMap { projects[$0] } }
     private var restored = false
+    private let preferences: UserDefaults
+    private let openProjects: () async throws -> [String]
+    private let makeWindow: @MainActor (ProjectLocation) async throws -> ProjectWindow
+    @ObservationIgnored private var pendingOpen: (url: URL, create: Bool)?
+    @ObservationIgnored private var openTask: Task<Void, Never>?
 
-    func restore() {
+    init(preferences: UserDefaults = .standard,
+         openProjects: @escaping () async throws -> [String] = { try await DaemonRuntime.openProjects() },
+         makeWindow: @escaping @MainActor (ProjectLocation) async throws -> ProjectWindow = { location in
+             let client = try await ProjectClient.open(location, initialPrompts: PromptDefaults.saved ?? .defaults,
+                                                       initialMaxWorkers: SlotPreference.workers.value,
+                                                       initialMaxSubagents: SlotPreference.subagents.value)
+             return ProjectWindow(client: client)
+         }) {
+        self.preferences = preferences
+        recent = preferences.stringArray(forKey: "recentProjects") ?? []
+        self.openProjects = openProjects
+        self.makeWindow = makeWindow
+    }
+
+    func restore(arguments: [String] = CommandLine.arguments) {
         guard !restored else { return }
         restored = true
-        let args = CommandLine.arguments
-        if let index = args.firstIndex(of: "--project"), args.indices.contains(index + 1) {
-            open(URL(fileURLWithPath: args[index + 1]))
-        } else if let path = recent.first, FileManager.default.fileExists(atPath: path) {
-            open(URL(fileURLWithPath: path))
+        restoring = true
+        if let index = arguments.firstIndex(of: "--project"), arguments.indices.contains(index + 1) {
+            pendingOpen = (URL(fileURLWithPath: arguments[index + 1]), false)
         }
+        Task {
+            // Finder can deliver a URL before or during the window's first task.
+            await openTask?.value
+            do {
+                let paths = try await openProjects()
+                var failures = [String]()
+                for path in paths {
+                    let location = ProjectLocation(root: URL(fileURLWithPath: path))
+                    do { try await attach(location) }
+                    catch { failures.append("\(location.name) — \(error.localizedDescription)") }
+                }
+                if !failures.isEmpty {
+                    restoreIncomplete = true
+                    error = "Couldn’t reconnect to some projects.\n" + failures.joined(separator: "\n")
+                }
+                if paths.isEmpty, selected == nil, pendingOpen == nil, let path = recent.first,
+                   FileManager.default.fileExists(atPath: path) {
+                    pendingOpen = (URL(fileURLWithPath: path), false)
+                }
+            } catch {
+                restoreIncomplete = true
+                self.error = "Couldn’t reconnect to Conductor’s background services.\n\(error.localizedDescription)"
+            }
+            restoring = false
+            if let request = pendingOpen {
+                pendingOpen = nil
+                open(request.url, create: request.create)
+            } else if selected == nil {
+                selected = projectPaths.first { projects[$0] != nil }
+            }
+        }
+    }
+
+    private func attach(_ location: ProjectLocation) async throws {
+        guard projects[location.id] == nil else { return }
+        let project = try await makeWindow(location)
+        await project.start()
+        projects[location.id] = project
+    }
+
+    func detach() async {
+        for project in projects.values { await project.detach() }
     }
 
     func choose() {
@@ -139,9 +208,17 @@ final class Studio {
 
     func open(_ url: URL, create: Bool = false) {
         guard opening == nil, setup == nil, current?.sheet == nil else { return }
+        if restoring {
+            pendingOpen = (url, create)
+            return
+        }
         opening = url
-        Task {
-            defer { opening = nil }
+        openTask = Task {
+            defer {
+                opening = nil
+                openTask = nil
+                if selected == nil { selected = projectPaths.first { projects[$0] != nil } }
+            }
             do {
                 let location = try await Task.detached {
                     if create { return try ProjectLocation.create(at: url) }
@@ -152,17 +229,12 @@ final class Studio {
                         if current?.sheet == nil { setup = plan }
                         return
                     }
-                    let engine = try await ProjectEngine.open(location, initialPrompts: PromptDefaults.saved ?? .defaults,
-                                                             initialMaxWorkers: SlotPreference.workers.value,
-                                                             initialMaxSubagents: SlotPreference.subagents.value)
-                    let project = ProjectWindow(engine: engine, initial: await engine.snapshot())
-                    projects[location.id] = project
-                    project.start()
+                    try await attach(location)
                 }
                 // A modal editor may have opened while the project loaded.
                 if current?.sheet == nil { selected = location.id }
                 recent = [location.id] + recent.filter { $0 != location.id }.prefix(11)
-                UserDefaults.standard.set(recent, forKey: "recentProjects")
+                preferences.set(recent, forKey: "recentProjects")
             } catch {
                 self.error = "Couldn’t open \(url.lastPathComponent).\n\(error.localizedDescription)"
             }
@@ -171,7 +243,7 @@ final class Studio {
 
     func forget(_ path: String) {
         recent.removeAll { $0 == path }
-        UserDefaults.standard.set(recent, forKey: "recentProjects")
+        preferences.set(recent, forKey: "recentProjects")
     }
 }
 
