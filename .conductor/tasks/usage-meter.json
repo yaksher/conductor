@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-d08a901c-745",
   "createdAt" : "2026-12-27T01:17:36.005Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "usage",
   "status" : "todo",
   "title" : "Implement account usage tracking and native chart",
-  "updatedAt" : "2026-12-27T01:17:36.006Z"
+  "updatedAt" : "2026-12-27T01:17:36.887Z"
 }
