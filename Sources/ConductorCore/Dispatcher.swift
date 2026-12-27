@@ -1,8 +1,28 @@
 import Foundation
 
 extension ProjectEngine {
-    /// Reserve slots before starting tasks. The conductor always has a separate
-    /// slot so it can keep supervising at capacity. The other roles share a cap.
+    private var availableSubagentSlots: Int {
+        state.settings.maxSubagents - state.liveSubagents - reservedSubagentSlots.count
+    }
+
+    /// One-off helpers running outside the agent queue reserve before opening
+    /// their connection and release the same token on every exit path. The
+    /// caller publishes the reservation together with the running helper.
+    func reserveSubagentSlot(_ token: UUID) -> Bool {
+        guard !closing, !state.paused, storageFailure == nil, connection == .ready,
+              availableSubagentSlots > 0,
+              reservedSubagentSlots.insert(token).inserted else { return false }
+        return true
+    }
+
+    func releaseSubagentSlot(_ token: UUID) {
+        guard reservedSubagentSlots.remove(token) != nil else { return }
+        publish()
+        pump()
+    }
+
+    /// Reserve slots before starting tasks. Keep scanning past a full pool
+    /// so the other pool and the dedicated conductor can still make progress.
     func pump() {
         guard !closing, !state.paused, storageFailure == nil, connection == .ready, let provider else { return }
         var candidates: [(agent: String, message: DispatchMessage)] = []
@@ -46,11 +66,18 @@ extension ProjectEngine {
             }
         }
         if changedPauses && !checkpoint() { return }
-        var available = state.settings.maxWorkers - state.liveWorkers
+        var workers = state.settings.maxWorkers - state.liveWorkers
+        var subagents = availableSubagentSlots
         for (id, message) in candidates.sorted(by: { $0.message.createdAt < $1.message.createdAt }) {
-            if id != Agent.mainID {
-                if available <= 0 { continue }
-                available -= 1
+            guard let role = state.agents[id]?.role else { continue }
+            switch role {
+            case .conductor: break
+            case .coordinator, .worker:
+                guard workers > 0 else { continue }
+                workers -= 1
+            case .subagent:
+                guard subagents > 0 else { continue }
+                subagents -= 1
             }
             let run = Run(message: message)
             state.agents[id]?.queue.removeAll { $0.id == message.id }

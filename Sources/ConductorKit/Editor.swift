@@ -7,6 +7,8 @@ struct ComposerEditor: NSViewRepresentable {
     var draft: Draft
     var placeholder: String
     @Binding var height: CGFloat
+    var accessibilityLabel = "Message"
+    var maximumHeight: CGFloat = 200
     let submit: (Bool) -> Void
 
     class Editor: NSTextView {
@@ -67,12 +69,12 @@ struct ComposerEditor: NSViewRepresentable {
                 guard let self, let view = self.view else { return }
                 self.resizing = false
                 guard let manager = view.layoutManager, let container = view.textContainer, view.bounds.width > 0 else { return }
-                // The composer stops growing at 200 pt. Do not lay out a
+                // Measure only the visible area. Do not lay out a
                 // multi-megabyte paste just to measure its first lines.
-                manager.ensureLayout(forBoundingRect: NSRect(x: 0, y: 0, width: view.bounds.width, height: 212),
+                manager.ensureLayout(forBoundingRect: NSRect(x: 0, y: 0, width: view.bounds.width, height: self.parent.maximumHeight + 12),
                                      in: container)
                 let full = max(manager.usedRect(for: container).maxY, manager.extraLineFragmentRect.maxY)
-                let desired = max(45, min(200, ceil(full) + view.textContainerInset.height * 2 + 2))
+                let desired = max(45, min(self.parent.maximumHeight, ceil(full) + view.textContainerInset.height * 2 + 2))
                 if self.parent.height != desired { self.parent.height = desired }
                 let overflow = (view.textStorage?.length ?? 0) > 0 && ceil(full) + view.textContainerInset.height * 2 > desired
                 if let scroll = view.enclosingScrollView, scroll.hasVerticalScroller != overflow {
@@ -114,7 +116,7 @@ struct ComposerEditor: NSViewRepresentable {
         editor.minSize = NSSize(width: 0, height: 42)
         editor.textContainer?.containerSize = NSSize(width: scroll.contentSize.width, height: CGFloat.greatestFiniteMagnitude)
         editor.textContainer?.widthTracksTextView = true
-        editor.setAccessibilityLabel("Message")
+        editor.setAccessibilityLabel(accessibilityLabel)
         context.coordinator.view = editor
         editor.delegate = context.coordinator
         editor.onResize = { [weak delegate = context.coordinator] in delegate?.resize() }

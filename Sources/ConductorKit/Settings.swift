@@ -11,15 +11,23 @@ final class SettingsDraft {
             if let value = WorkerLimitField.value(workerLimitText) { settings.maxWorkers = value }
         }
     }
+    var subagentLimitText: String {
+        didSet {
+            if let value = WorkerLimitField.value(subagentLimitText) { settings.maxSubagents = value }
+        }
+    }
     var useForNewProjects = false
     private(set) var saving = false
-    var hasValidWorkerLimit: Bool { WorkerLimitField.value(workerLimitText) != nil }
-    var isProtected: Bool { saving || useForNewProjects || settings != initial || !hasValidWorkerLimit }
+    var hasValidLimits: Bool {
+        WorkerLimitField.value(workerLimitText) != nil && WorkerLimitField.value(subagentLimitText) != nil
+    }
+    var isProtected: Bool { saving || useForNewProjects || settings != initial || !hasValidLimits }
 
     init(_ settings: ProjectSettings) {
         initial = settings
         self.settings = settings
         workerLimitText = String(settings.maxWorkers)
+        subagentLimitText = String(settings.maxSubagents)
     }
 
     func setModel(_ id: String, enabled: Bool, catalog: [ModelOption]) {
@@ -49,7 +57,7 @@ final class SettingsDraft {
     /// the dispatcher was busy, keep it open against the new baseline.
     func save(using configure: (ProjectSettings, ProjectSettings) async throws -> Void) async throws -> Bool {
         guard !saving else { return false }
-        guard hasValidWorkerLimit else { throw ConductorError(WorkerLimitField.invalidMessage) }
+        guard hasValidLimits else { throw ConductorError(WorkerLimitField.invalidMessage) }
         guard isProtected else { return true }
         let proposal = settings, saveDefaults = useForNewProjects
         saving = true
@@ -57,7 +65,7 @@ final class SettingsDraft {
         try await configure(proposal, initial)
         initial = proposal
         if saveDefaults { try PromptDefaults.save(proposal.prompts) }
-        return settings == proposal && useForNewProjects == saveDefaults && hasValidWorkerLimit
+        return settings == proposal && useForNewProjects == saveDefaults && hasValidLimits
     }
 }
 
@@ -103,7 +111,7 @@ struct SettingsSheet: View {
                     settingsContent
                 }
             }.frame(height: 374)
-            if let problem = draft.hasValidWorkerLimit ? problem : WorkerLimitField.invalidMessage {
+            if let problem = draft.hasValidLimits ? problem : WorkerLimitField.invalidMessage {
                 Text(problem).font(.callout).foregroundStyle(Color.trouble).textSelection(.enabled)
             }
             HStack(spacing: 9) {
@@ -121,7 +129,7 @@ struct SettingsSheet: View {
                 Button(draft.isProtected ? "Save changes" : "Done") {
                     if settings.permissions.sandbox == .full && draft.initial.permissions.sandbox != .full { confirmAccess = true }
                     else { save() }
-                }.buttonStyle(FilledStyle()).keyboardShortcut(.defaultAction).disabled(!draft.hasValidWorkerLimit)
+                }.buttonStyle(FilledStyle()).keyboardShortcut(.defaultAction).disabled(!draft.hasValidLimits)
             }
         }
         .padding(24).frame(width: 734).background(Color.canvas)
@@ -174,13 +182,11 @@ struct SettingsSheet: View {
         Labeled("Main checkout") {
             Text(project.location.root.path).font(.callout.monospaced()).textSelection(.enabled)
         }
-        HStack {
-            Labeled("Concurrent workers") {
-                Text("The conductor keeps its own slot. Coordinators, workers and subagents share this limit.")
-                    .font(.callout).foregroundStyle(Color.mutedInk)
-            }
-            WorkerLimitField(text: Bindable(draft).workerLimitText, fallback: settings.maxWorkers,
-                             title: "Project concurrent workers")
+        Labeled("Concurrent turns") {
+            SlotLimitFields(workers: Bindable(draft).workerLimitText, subagents: Bindable(draft).subagentLimitText,
+                            workerFallback: settings.maxWorkers, subagentFallback: settings.maxSubagents)
+            Text("Each active side chat reply uses one subagent slot. The conductor has its own slot. Lowering either limit lets running turns finish.")
+                .font(.callout).foregroundStyle(Color.mutedInk)
         }
         Line()
         modelSettings(catalog: catalog, enabled: enabled)

@@ -1,6 +1,8 @@
 import Foundation
 
 public struct PendingApproval: Identifiable, Hashable, Sendable {
+    /// RPC IDs can be reused after resolution or reconnection.
+    public let lifetimeID = UUID()
     public var agentID: String
     public var request: Approval
     public var id: JSONValue { request.id }
@@ -14,6 +16,12 @@ public struct ProjectSnapshot: Sendable {
     public var models: [ModelOption]
     public var allModels: [ModelOption]
     public var approvals: [PendingApproval]
+    public var sideChats: [SideChat] = []
+    // Helpers with their own connection have no durable agent or run.
+    var reservedSubagentCount = 0
+    public var liveSubagents: Int { state.liveSubagents + reservedSubagentCount }
+    public var activeCount: Int { state.activeCount + reservedSubagentCount }
+
     public init(state: ProjectState = .init(), tickets: [Ticket] = [], connection: Connection = .offline,
                 account: AccountSummary? = nil, models: [ModelOption] = [], allModels: [ModelOption]? = nil,
                 approvals: [PendingApproval] = []) {
@@ -53,7 +61,12 @@ public actor ProjectEngine {
     var connection: Connection = .offline
     var account: AccountSummary?
     var catalog: ModelCatalog
-    var approvals = [PendingApproval]()
+    var approvals = [PendingApproval]() {
+        didSet { discardResolvedChats() }
+    }
+    var sideChats = [SideChat]()
+    var sideChatTasks = [UUID: Task<Void, Never>]()
+    let sideChatReply: @Sendable (SideChat) async throws -> String
     var provider: (any InferenceProvider)?
     var listener: Task<Void, Never>?
     var clock: Task<Void, Never>?
@@ -66,6 +79,7 @@ public actor ProjectEngine {
     var threadMap: [String: String] = [:]
     var suspendingCoordinatorThreads = Set<String>()
     var blockedWorkspaces = Set<String>()
+    var reservedSubagentSlots = Set<UUID>()
     var turnAnswers: [String: String] = [:]
     var lastReports: [String: String] = [:]
     var starting = Set<String>()
@@ -74,16 +88,20 @@ public actor ProjectEngine {
     var closing = false
 
     public static func open(_ location: ProjectLocation, initialPrompts: PromptLibrary = .defaults,
-                            initialMaxWorkers: Int = ProjectSettings.defaultMaxWorkers) async throws -> ProjectEngine {
+                            initialMaxWorkers: Int = ProjectSettings.defaultMaxWorkers,
+                            initialMaxSubagents: Int = ProjectSettings.defaultMaxSubagents) async throws -> ProjectEngine {
         try await Task.detached(priority: .userInitiated) {
             try ProjectEngine(location: location, initialPrompts: initialPrompts, initialMaxWorkers: initialMaxWorkers,
-                              provider: { CodexProvider() })
+                              initialMaxSubagents: initialMaxSubagents, provider: { CodexProvider() })
         }.value
     }
 
     init(location: ProjectLocation, initialPrompts: PromptLibrary = .defaults,
          initialMaxWorkers: Int = ProjectSettings.defaultMaxWorkers,
+         initialMaxSubagents: Int = ProjectSettings.defaultMaxSubagents,
+         sideChatReply: @Sendable @escaping (SideChat) async throws -> String = { try await CodexProvider.sideChatReply($0) },
          provider: @Sendable @escaping () -> any InferenceProvider) throws {
+        self.sideChatReply = sideChatReply
         let trees = GitWorktrees(root: location.root, storage: location.worktrees)
         try trees.validate()
         self.location = location
@@ -95,7 +113,8 @@ public actor ProjectEngine {
         tickets = try ticketStore.load()
         ticketByID = Dictionary(uniqueKeysWithValues: tickets.map { ($0.id, $0) })
         mailbox = try ShellMailbox()
-        var recovered = try journal.load(initialPrompts: initialPrompts, initialMaxWorkers: initialMaxWorkers)
+        var recovered = try journal.load(initialPrompts: initialPrompts, initialMaxWorkers: initialMaxWorkers,
+                                         initialMaxSubagents: initialMaxSubagents)
         for var agent in recovered.agents.values {
             if let run = agent.run {
                 // An unacknowledged start may have been accepted. Never silently
@@ -122,6 +141,7 @@ public actor ProjectEngine {
     }
 
     deinit {
+        for task in sideChatTasks.values { task.cancel() }
         listener?.cancel()
         clock?.cancel()
         mailboxSource?.cancel()
@@ -130,8 +150,11 @@ public actor ProjectEngine {
     }
 
     public func snapshot() -> ProjectSnapshot {
-        ProjectSnapshot(state: state, tickets: tickets, connection: connection, account: account,
-                        models: catalog.enabled, allModels: catalog.all, approvals: approvals)
+        var result = ProjectSnapshot(state: state, tickets: tickets, connection: connection, account: account,
+                                     models: catalog.enabled, allModels: catalog.all, approvals: approvals)
+        result.reservedSubagentCount = reservedSubagentSlots.count
+        result.sideChats = sideChats
+        return result
     }
 
     func publish() { output.yield(.snapshot(snapshot())) }
@@ -226,6 +249,7 @@ public actor ProjectEngine {
     }
 
     func disconnect(_ reason: String) async {
+        for task in sideChatTasks.values { task.cancel() }
         let client = provider
         provider = nil
         listener?.cancel()
@@ -249,6 +273,9 @@ public actor ProjectEngine {
         streamFlush?.cancel()
         consumeShell()
         closing = true
+        let replies = Array(sideChatTasks.values)
+        sideChats.removeAll()
+        for task in replies { task.cancel() }
         flushStreams()
         for agent in state.agents.values where agent.run != nil { finishStreams(agent.id, turn: agent.run?.turnID) }
         // Leave active runs marked in storage. On the next launch they require
@@ -260,6 +287,7 @@ public actor ProjectEngine {
             try? await client?.respond(approval.id, result: approval.request.denial)
         }
         await client?.stop()
+        for task in replies { await task.value }
         output.finish()
     }
 

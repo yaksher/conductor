@@ -6,15 +6,20 @@ import ConductorCore
 /// or dismissal. The host owns the request lifetime.
 public struct ApprovalCard: View {
     private let approval: Approval
+    private let chat: SideChat?
+    private let ask: (() -> Void)?
     private let respond: (JSONValue) -> Void
 
-    public init(approval: Approval, respond: @escaping (JSONValue) -> Void) {
+    public init(approval: Approval, chat: SideChat? = nil, ask: (() -> Void)? = nil,
+                respond: @escaping (JSONValue) -> Void) {
         self.approval = approval
+        self.chat = chat
+        self.ask = ask
         self.respond = respond
     }
 
     public var body: some View {
-        RequestPanel(request: approval, respond: respond)
+        RequestPanel(request: approval, chat: chat, ask: ask, respond: respond)
             .id(approval.id)
             .id(approval.turnID)
             .id(approval.threadID)
@@ -23,6 +28,8 @@ public struct ApprovalCard: View {
 
 private struct RequestPanel: View {
     let request: Approval
+    let chat: SideChat?
+    let ask: (() -> Void)?
     let respond: (JSONValue) -> Void
     let fields: [Approval.Field]?
     @State private var values: [String: JSONValue]
@@ -34,8 +41,10 @@ private struct RequestPanel: View {
     @State private var browserError = false
     @State private var reviewHeight: CGFloat = 72
 
-    init(request: Approval, respond: @escaping (JSONValue) -> Void) {
+    init(request: Approval, chat: SideChat?, ask: (() -> Void)?, respond: @escaping (JSONValue) -> Void) {
         self.request = request
+        self.chat = chat
+        self.ask = ask
         self.respond = respond
         let fields = request.fields
         self.fields = fields
@@ -66,6 +75,13 @@ private struct RequestPanel: View {
                     .accessibilityAddTraits(.isHeader)
                     .lineLimit(3)
                 Spacer(minLength: 0)
+                if let ask, request.canAskAboutCommand, confirmation == nil {
+                    if chat?.isRunning == true { ProgressView().controlSize(.small) }
+                    Button(action: ask) {
+                        Label(chat == nil ? "Ask subagent" : "Open side chat", systemImage: "bubble.left.and.text.bubble.right")
+                    }
+                    .help("Ask about this command, its purpose and risks without running or approving it.")
+                }
                 if sent { ProgressView().controlSize(.small) }
             }
 
@@ -494,7 +510,7 @@ private struct ReviewCode: View {
 
 /// Render terminal controls and invisible direction changes literally in the
 /// preview. No transformation is applied to the value sent to Codex.
-private func reviewText(_ text: String) -> String {
+func reviewText(_ text: String) -> String {
     var result = ""
     result.reserveCapacity(text.utf8.count)
     for scalar in text.unicodeScalars {

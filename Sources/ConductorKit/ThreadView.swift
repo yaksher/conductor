@@ -28,9 +28,17 @@ struct ThreadView: View {
                 if agent.paused || agent.failure != nil { paused }
                 if let request = project.pending.first {
                     OverflowScrollView {
-                        ApprovalCard(approval: request.request) { answer in
-                            project.run { try await project.engine.respond(request.id, result: answer) }
-                        }.id(request.id)
+                        let chat = project.snapshot.sideChats.first { $0.approvalID == request.lifetimeID }
+                        ApprovalCard(approval: request.request, chat: chat, ask: {
+                            project.run {
+                                let id = try await project.engine.askAboutCommand(request)
+                                project.showSideChat(id)
+                            }
+                        }) { answer in
+                            project.run {
+                                try await project.engine.respond(request.id, result: answer, lifetimeID: request.lifetimeID)
+                            }
+                        }.id(request.lifetimeID)
                     }
                     .scrollBounceBehavior(.basedOnSize)
                     .frame(maxHeight: 288)

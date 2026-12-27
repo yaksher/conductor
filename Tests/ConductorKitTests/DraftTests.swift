@@ -3,12 +3,22 @@ import ConductorCore
 @testable import ConductorKit
 
 final class DraftTests: XCTestCase {
+    func testSlotDefaultsPreserveWorkerPreferenceAndValidateIndependently() {
+        XCTAssertEqual(SlotPreference.workers.key, "defaultMaxWorkers")
+        XCTAssertNotEqual(SlotPreference.workers.key, SlotPreference.subagents.key)
+        XCTAssertEqual(SlotPreference.workers.checked(12), 12)
+        XCTAssertEqual(SlotPreference.subagents.checked(0), 4)
+        XCTAssertEqual(SlotPreference.subagents.checked(65), 4)
+        XCTAssertEqual(SlotPreference.subagents.checked(1), 1)
+        XCTAssertEqual(SlotPreference.subagents.checked(64), 64)
+    }
+
     @MainActor
     func testTypedWorkerLimitSavesAndRejectsOutOfRangeOrIncompleteInput() async throws {
         let draft = SettingsDraft(ProjectSettings())
         for invalid in ["", "0", "65", "2.5", "workers"] {
             draft.workerLimitText = invalid
-            XCTAssertFalse(draft.hasValidWorkerLimit)
+            XCTAssertFalse(draft.hasValidLimits)
             XCTAssertTrue(draft.isProtected)
             do {
                 _ = try await draft.save { _, _ in XCTFail("An invalid limit reached the dispatcher.") }
@@ -16,8 +26,17 @@ final class DraftTests: XCTestCase {
             } catch is ConductorError {}
         }
         draft.workerLimitText = "12"
+        draft.subagentLimitText = "65"
+        XCTAssertFalse(draft.hasValidLimits)
+        do {
+            _ = try await draft.save { _, _ in XCTFail("An invalid subagent limit reached the dispatcher.") }
+            XCTFail("Expected an invalid limit error.")
+        } catch is ConductorError {}
+        draft.subagentLimitText = "64"
         let saved = try await draft.save { proposal, baseline in
             XCTAssertEqual(proposal.maxWorkers, 12)
+            XCTAssertEqual(proposal.maxSubagents, 64)
+            XCTAssertEqual(baseline.maxSubagents, 4)
             XCTAssertEqual(baseline.maxWorkers, ProjectSettings.defaultMaxWorkers)
         }
         XCTAssertTrue(saved)

@@ -84,8 +84,16 @@ final class KitTests: XCTestCase {
         let engine = try await ProjectEngine.open(location)
         let options = [ModelOption(id: "model", name: "Codex default", efforts: ["low", "medium", "high"],
                                    defaultEffort: "medium", isDefault: true)]
-        let mock = ProjectSnapshot(state: await engine.snapshot().state, tickets: tickets,
+        var mock = ProjectSnapshot(state: await engine.snapshot().state, tickets: tickets,
                                    connection: .ready, account: AccountSummary(plan: "Test"), models: options)
+        var side = SideChat(title: "Message in Conductor", context: "**Check** the CSV round trip.", approvalID: nil,
+                            model: .init(model: "Codex default"))
+        side.messages.append(.init(isUser: true, text: "Why test **quoted fields**?"))
+        side.messages.append(.init(isUser: false, text: "A comma inside quotes should stay in the same field. Try `Adam, Jr.` as a name."))
+        var busy = SideChat(title: "New side chat", context: "", approvalID: nil, model: .init())
+        busy.messages.append(.init(isUser: true, text: "Which edge cases are missing?"))
+        busy.error = "All subagents are busy. Try again when a slot opens."
+        mock.sideChats = [side, busy]
         let project = ProjectWindow(engine: engine, initial: mock)
         let studio = Studio()
         studio.recent = [location.id]
@@ -136,6 +144,26 @@ final class KitTests: XCTestCase {
         project.conversation.receive([question, note, answer], for: "main")
         try await render("reports", width: 1030, height: 700)
         XCTAssertEqual(project.conversation.rows.last?.producingModel, "gpt-6.3-astra")
+        project.draft.text = "Main draft"
+        project.showSideChat(side.id)
+        let input = try XCTUnwrap(project.sideChats.drafts[side.id])
+        input.text = "What about newlines?"
+        try await render("side-chat")
+        XCTAssertEqual(project.unsentDraftCount, 2)
+        project.showSideChat(busy.id)
+        try await render("side-chat-busy", width: 800, height: 580, dark: true)
+        XCTAssertFalse(studio.showingSidebar)
+        project.select(.overview)
+        project.show(Agent.mainID)
+        project.showSideChat(side.id)
+        project.toggleSideChats()
+        XCTAssertNil(project.activeSideChat)
+        XCTAssertTrue(studio.showingSidebar)
+        project.toggleSideChats()
+        XCTAssertEqual(project.activeSideChat?.messages, side.messages)
+        XCTAssertEqual(project.sideChats.drafts[side.id]?.text, "What about newlines?")
+        XCTAssertEqual(project.draft.text, "Main draft")
+        project.toggleSideChats()
         project.draft.text = String(repeating: "Measure text input in a long multi-line prompt.\n", count: 400)
         try await render("long-draft", width: 800, height: 580)
         project.draft.text = ""

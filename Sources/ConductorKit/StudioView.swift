@@ -40,7 +40,9 @@ struct StudioCommands: Commands {
                 if let path = studio.current?.directory { NSWorkspace.shared.activateFileViewerSelecting([path]) }
             }
             Divider()
-            Button("Toggle Sidebar") { studio.sidebarVisible.toggle() }.keyboardShortcut("s", modifiers: [.control, .command])
+            Button("New Side Chat") { studio.current?.newSideChat() }
+                .keyboardShortcut("j", modifiers: [.command, .option]).disabled(studio.current == nil)
+            Button("Toggle Sidebar") { studio.toggleSidebar() }.keyboardShortcut("s", modifiers: [.control, .command])
             Button("Toggle Inspector") { studio.current?.inspectorVisible.toggle() }.keyboardShortcut("i", modifiers: [.command, .option])
         }
     }
@@ -58,12 +60,19 @@ struct StudioView: View {
             Group {
                 if let project = studio.current {
                     HStack(spacing: 0) {
-                        if studio.sidebarVisible {
+                        if studio.showingSidebar {
                             Sidebar(studio: studio, project: project).frame(width: width)
                                 .overlay(alignment: .trailing) { resizeHandle }
                         }
                         MainPane(studio: studio, project: project)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        if let chat = project.activeSideChat, let draft = project.sideChats.drafts[chat.id] {
+                            let available = geometry.size.width - (studio.showingSidebar ? width : 0)
+                            Line(vertical: true)
+                            SideChatPanel(project: project, chat: chat, draft: draft)
+                                .id(chat.id)
+                                .frame(width: min(420, available * 0.38))
+                        }
                     }
                     .id(project.location.id)
                     .sheet(item: Binding(get: { project.sheet }, set: { project.sheet = $0 })) { sheet in
@@ -81,6 +90,9 @@ struct StudioView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onChange(of: geometry.size.width - width >= 860, initial: true) {
+                studio.sidebarFitsWithChat = geometry.size.width - width >= 860
+            }
             .overlay {
                 if let opening = studio.opening {
                     HStack(spacing: 12) {

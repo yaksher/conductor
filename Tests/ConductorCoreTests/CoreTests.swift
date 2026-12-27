@@ -39,19 +39,22 @@ final class ProjectFixture {
 }
 
 final class CoreTests: XCTestCase {
-    func testGlobalWorkerLimitOnlySeedsNewProjectSettings() async throws {
+    func testGlobalLimitsOnlySeedNewProjectSettings() async throws {
         let fixture = try ProjectFixture()
         do {
-            let engine = try await ProjectEngine.open(fixture.location, initialMaxWorkers: 12)
+            let engine = try await ProjectEngine.open(fixture.location, initialMaxWorkers: 12, initialMaxSubagents: 6)
             var settings = await engine.snapshot().state.settings
             XCTAssertEqual(settings.maxWorkers, 12)
+            XCTAssertEqual(settings.maxSubagents, 6)
             settings.maxWorkers = 7
+            settings.maxSubagents = 2
             try await engine.configure(settings)
             await engine.shutdown()
         }
-        let reopened = try await ProjectEngine.open(fixture.location, initialMaxWorkers: 20)
+        let reopened = try await ProjectEngine.open(fixture.location, initialMaxWorkers: 20, initialMaxSubagents: 8)
         let saved = await reopened.snapshot().state.settings
         XCTAssertEqual(saved.maxWorkers, 7)
+        XCTAssertEqual(saved.maxSubagents, 2)
         await reopened.shutdown()
         withExtendedLifetime(fixture) {}
     }

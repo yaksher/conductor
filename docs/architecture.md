@@ -2,7 +2,7 @@
 
 ## Execution model
 
-A `Studio` keeps one `ProjectWindow` and one `ProjectEngine` actor per open checkout. The UI consumes changed transcript items and project snapshots over an async stream. A project owns one local `codex app-server --stdio` subprocess. The server executes turns for multiple threads. All local scheduling stays in the project engine.
+A `Studio` keeps one `ProjectWindow` and one `ProjectEngine` actor per open checkout. The UI consumes changed transcript items and project snapshots over an async stream. A project owns one long-lived local `codex app-server --stdio` subprocess. The server executes turns for multiple threads. All local scheduling stays in the project engine.
 
 | Identity | Lifetime |
 | --- | --- |
@@ -12,7 +12,13 @@ A `Studio` keeps one `ProjectWindow` and one `ProjectEngine` actor per open chec
 | Assignment ID | A delegated goal that can span multiple turns and nested assignments |
 | Run and turn IDs | One local dispatch and the exact provider turn it starts |
 
-The dispatcher reserves capacity before opening a thread. A result is routed to the coordinator that assigned the work, which may differ from the original creator of a reusable worker. An agent waiting on children yields its slot. The conductor keeps an independent slot for steering. Project and manual thread pauses prevent new starts, including scheduled work. A changed worker limit applies to future starts.
+The dispatcher reserves capacity before opening a thread. Workers and coordinators share `maxWorkers`. One-shot helpers from both workers and the conductor share `maxSubagents`. The conductor keeps an independent slot for steering. The dispatcher scans runnable messages oldest first, skipping a full pool so other work can start. Lowering either limit affects future starts. Project and manual thread pauses prevent new starts, including scheduled work.
+
+Each limit accepts 1 through 64 and defaults to four. Global preferences seed only the first open of a project. Older journals retain `maxWorkers` and decode a missing `maxSubagents` as four.
+
+Each side chat reply, including a command explanation, calls `ProjectEngine.reserveSubagentSlot(_:)` with a fresh UUID before opening its connection. A full pool leaves the question available for retry and the approval controls usable. Completion, failure or cancellation calls `releaseSubagentSlot(_:)` with the same UUID. Reservations count toward `ProjectSnapshot.liveSubagents` and `activeCount` and stay out of the journal. Releasing a reservation wakes queued helpers.
+
+A result is routed to the coordinator that assigned the work, which may differ from the original creator of a reusable worker. An agent waiting on children yields its slot.
 
 An addressed board post and its recipient’s queued message are saved together. A live delivery uses the exact expected turn ID. If the server rejects a stale turn, the queued message becomes an ordinary next-turn request. A direct user report is a main transcript row with linked agent and model metadata. The latest reports are available as peer context on the next user request. A matching final answer from the same run is shown once.
 
@@ -28,6 +34,14 @@ The [Codex app-server protocol](https://learn.chatgpt.com/docs/app-server) suppl
 The project’s default worker policy is workspace write with network access disabled and on-request approvals. Supervisors and conductor helpers start read-only. Auto-review, granular policies, never-ask and full access are project choices. Changes apply on subsequent turns. Review any proposed session-wide or persistent rule before accepting it.
 
 Worktrees isolate ordinary edits. They are not security boundaries between processes running as the same macOS user. The dispatcher’s role checks control access through the project tools. A shell with sufficient filesystem access can read local data, including the project journal. Avoid untrusted projects and do not put credentials in prompts, tickets, messages or generated demos.
+
+## Side chats
+
+[SideChat.swift](../Sources/ConductorCore/SideChat.swift) keeps separate conversations in memory for the open project. Each reply uses the subagent model and sends the selected context and that chat’s messages to ChatGPT. A blank chat starts without project context. Starting from a message includes only its text, up to 32 KiB. **Ask subagent** on a command approval includes the displayed command, reason and working directory. It opens one chat per pending request. Resolving that request stops the reply and discards the chat, even if a later request reuses the same RPC ID.
+
+[SideChatProvider.swift](../Sources/ConductorCore/SideChatProvider.swift) starts a separate local app-server for each reply in an empty temporary directory. It verifies ChatGPT sign-in, ephemeral storage, read-only sandboxing, disabled environment access and disabled tool features before sending the question. Unexpected server requests and tool events abort the reply. An incompatible configuration produces an error in the side chat. The approval remains available for a human decision.
+
+Only an active reply reserves capacity. A busy chat offers **Retry** and holds no slot. Cancellation, timeout, shutdown and completion stop the dedicated process before releasing capacity. Side chats never enter the dispatch queue, journal, message board or project tools. Hiding the panel keeps the chat in memory. Closing the chat or project discards it.
 
 ## Git and local storage
 

@@ -16,8 +16,8 @@ struct ProjectBar: View {
     private var branch: String { project.workspace?.git.branch ?? project.branch }
     var body: some View {
         HStack(spacing: 8) {
-            if !studio.sidebarVisible {
-                IconButton("sidebar.left", "Show sidebar (⌃⌘S)") { studio.sidebarVisible = true }
+            if !studio.showingSidebar {
+                IconButton("sidebar.left", "Show sidebar (⌃⌘S)") { studio.toggleSidebar() }
             }
             if let parent = project.agent.parentID, project.selectedID != nil {
                 IconButton("chevron.left", "Go to parent") { project.show(parent) }
@@ -43,15 +43,24 @@ struct ProjectBar: View {
                 }
             }
             Spacer(minLength: 3)
-            if project.state.activeCount > 0 {
+            if project.snapshot.activeCount > 0 {
                 Button { project.select(.overview) } label: {
                     HStack(spacing: 6) {
                         Circle().fill(Color.success).frame(width: 6, height: 6)
-                        Text("\(project.state.activeCount) active").monospacedDigit().font(.system(size: 12))
+                        Text("\(project.snapshot.activeCount) active").monospacedDigit().font(.system(size: 12))
                     }.padding(5)
                 }.buttonStyle(HoverStyle()).foregroundStyle(Color.mutedInk)
             }
             HStack(spacing: 6) {
+                IconButton("bubble.left.and.bubble.right", "Side chats", size: 15) {
+                    project.toggleSideChats()
+                }
+                .foregroundStyle(project.activeSideChat != nil ? Color.brand : Color.mutedInk)
+                .overlay(alignment: .topTrailing) {
+                    if project.snapshot.sideChats.contains(where: \.isRunning) {
+                        Circle().fill(Color.brand).frame(width: 6, height: 6).allowsHitTesting(false)
+                    }
+                }
                 IconButton(project.state.paused ? "play" : "pause", project.state.paused ? "Resume project" : "Pause project", size: 13) {
                     project.togglePause()
                 }
@@ -71,7 +80,7 @@ struct ProjectBar: View {
                 }
             }.foregroundStyle(Color.mutedInk)
         }
-        .padding(.leading, studio.sidebarVisible ? 21 : 83)
+        .padding(.leading, studio.showingSidebar ? 21 : 83)
         .padding(.trailing, 16)
         .frame(height: 49)
         .background(TitlebarBackground())

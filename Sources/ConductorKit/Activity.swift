@@ -114,8 +114,12 @@ struct OverviewPage: View {
                     Button { project.addWorker() } label: { Label("New worker", systemImage: "plus") }
                         .buttonStyle(FilledStyle())
                 }.padding(.bottom, 6)
-                HStack(spacing: 19) {
-                    metric("Running", "\(project.state.liveWorkers) / \(project.state.settings.maxWorkers)")
+                HStack(spacing: 10) {
+                    metric("Workers", "\(project.state.liveWorkers) / \(project.state.settings.maxWorkers)")
+                        .help("Running workers and coordinators")
+                    Line(vertical: true)
+                    metric("Subagents", "\(project.snapshot.liveSubagents) / \(project.state.settings.maxSubagents)")
+                        .help("Running one-shot subagents and active side chat replies")
                     Line(vertical: true)
                     metric("In queue", "\(project.state.queueCount)")
                     Line(vertical: true)

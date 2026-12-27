@@ -24,6 +24,10 @@ struct MessageRow: View {
         }
         .onHover { hover = $0 }
         .contextMenu {
+            if !row.streaming && !row.text.isEmpty {
+                Button("Start Side Chat from Message") { project.newSideChat(from: row) }
+                Divider()
+            }
             Button("Copy Text") { project.copy(row.text) }
             if let detail = row.detail { Button("Copy Details") { project.copy(detail) } }
             if let linked = row.linkedAgent { Button("Go to Thread") { project.show(linked) } }
@@ -105,6 +109,11 @@ struct MessageRow: View {
         HStack(spacing: 6) {
             if row.kind == .user { Text(row.timestamp, style: .time) }
             IconButton("doc.on.doc", "Copy", size: 12) { project.copy(row.text) }
+            if !row.text.isEmpty {
+                IconButton("bubble.left.and.bubble.right", "Start side chat from message", size: 12) {
+                    project.newSideChat(from: row)
+                }
+            }
             if row.kind != .user { Text(row.timestamp, style: .time) }
         }.font(.system(size: 11)).foregroundStyle(Color.faintInk).frame(height: 18)
     }
