@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-0dbb9f2f-3ff",
   "createdAt" : "2026-12-27T01:07:48.811Z",
   "dependencies" : [
     "slot-implementation"
@@ -11,5 +12,5 @@
   "parentID" : "slot-pools",
   "status" : "todo",
   "title" : "Verify pool behavior and release build",
-  "updatedAt" : "2026-12-27T01:07:48.812Z"
+  "updatedAt" : "2026-12-27T01:08:02.900Z"
 }
