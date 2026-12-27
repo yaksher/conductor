@@ -1,6 +1,8 @@
 import Foundation
 
 public struct PendingApproval: Identifiable, Hashable, Sendable {
+    /// RPC IDs can be reused after resolution or reconnection.
+    public let lifetimeID = UUID()
     public var agentID: String
     public var request: Approval
     public var id: JSONValue { request.id }
@@ -36,6 +38,7 @@ public enum AgentControl: Sendable { case pause, resume, stop }
 /// One serialized dispatcher owns a project's durable state. Every provider wait
 /// may be interleaved with pause, message delivery, turn completion and shutdown.
 public actor ProjectEngine {
+    nonisolated let mobileAccess = MobileAccess()
     public nonisolated let location: ProjectLocation
     public nonisolated let events: AsyncStream<ProjectEvent>
     let output: AsyncStream<ProjectEvent>.Continuation
@@ -130,7 +133,10 @@ public actor ProjectEngine {
                         models: models, approvals: approvals)
     }
 
-    func publish() { output.yield(.snapshot(snapshot())) }
+    func publish() {
+        refreshMobileAccess()
+        output.yield(.snapshot(snapshot()))
+    }
     func issue(_ message: String) { output.yield(.issue(message)) }
 
     /// If durability fails, stop dispatching. Recovery requires reopening the
@@ -244,6 +250,7 @@ public actor ProjectEngine {
         streamFlush?.cancel()
         consumeShell()
         closing = true
+        mobileAccess.invalidate()
         flushStreams()
         for agent in state.agents.values where agent.run != nil { finishStreams(agent.id, turn: agent.run?.turnID) }
         // Leave active runs marked in storage. On the next launch they require
