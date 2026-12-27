@@ -1,0 +1,16 @@
+{
+  "createdAt" : "2026-12-27T05:25:40.050Z",
+  "dependencies" : [
+    "idle-policy",
+    "lead-routing"
+  ],
+  "details" : "P0. Combine both feature commits atop 3998e3b in isolated tree. Full suite and review new routing, Luna, privacy and worker stop changes. No live app or service changes.",
+  "id" : "lead-check",
+  "labels" : [
+    "P0"
+  ],
+  "parentID" : "leadership",
+  "status" : "todo",
+  "title" : "Integrate and verify scheduling and scoped routing",
+  "updatedAt" : "2026-12-27T05:25:40.051Z"
+}

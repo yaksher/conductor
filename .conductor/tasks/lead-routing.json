@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T05:25:40.050Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Designated routing coordinator owns. Conductor-only tool to set, list, clear per-thread/worktree overrides. Persist. Thread wins over workspace. Route ordinary results and stop notices to lead instead of main, preserve nested assignment correctness, fallback, pauses, no cycles or duplicates. No impact on explicit user communication. Test.",
+  "id" : "lead-routing",
+  "labels" : [
+    "P0"
+  ],
+  "parentID" : "leadership",
+  "status" : "todo",
+  "title" : "Route thread and worktree reports to a coordinator",
+  "updatedAt" : "2026-12-27T05:25:40.051Z"
+}

@@ -1,0 +1,14 @@
+{
+  "createdAt" : "2026-12-27T05:25:40.050Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Integrate scoped routing and scheduling on 3998e3b.",
+  "id" : "leadership",
+  "labels" : [
+    "P0"
+  ],
+  "status" : "inProgress",
+  "title" : "Keep authorized parallel work moving and route reports to designated leads",
+  "updatedAt" : "2026-12-27T05:25:40.051Z"
+}

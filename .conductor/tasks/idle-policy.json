@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T05:25:40.050Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Ownership architecture. Improve dispatcher prompts/overview to check ready work at results, prioritize independent leaves, use coordinators and avoid duplicating work. Preserve Luna-only 30s/5min idle checks, permissions and manual stops. Test. Coordinate shared files with routing.",
+  "id" : "idle-policy",
+  "labels" : [
+    "P0"
+  ],
+  "parentID" : "leadership",
+  "status" : "todo",
+  "title" : "Keep ready authorized work moving at turn boundaries",
+  "updatedAt" : "2026-12-27T05:25:40.051Z"
+}
