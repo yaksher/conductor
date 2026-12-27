@@ -294,25 +294,19 @@ final class ProjectWindow {
         toast("Copied")
     }
 
-    func follow(_ path: String, in root: URL) {
-        let file = URL(fileURLWithPath: path, relativeTo: root).standardizedFileURL
-        guard file.resolvingSymlinksInPath().path.hasPrefix(root.resolvingSymlinksInPath().path + "/"),
-              FileManager.default.fileExists(atPath: file.path) else {
-            error = "This link is missing or points outside the current checkout."
-            return
-        }
-        if ["html", "htm"].contains(file.pathExtension.lowercased()) {
-            sheet = .preview(file, root: root)
-        } else { NSWorkspace.shared.activateFileViewerSelecting([file]) }
-    }
-
     func chooseDemo() {
         let panel = NSOpenPanel()
         panel.title = "Preview HTML in this checkout"
         panel.directoryURL = directory
         panel.allowedContentTypes = [.html]
         panel.prompt = "Preview"
-        if panel.runModal() == .OK, let file = panel.url { follow(file.path, in: directory) }
+        if panel.runModal() == .OK, let file = panel.url {
+            guard let artifact = ProjectArtifact(selectedFile: file), artifact.isInside(directory) else {
+                error = PreviewFiles.Failure.outsideProject.localizedDescription
+                return
+            }
+            openFile(artifact)
+        }
     }
 
     func addWorker(workspace: String? = nil, ticket: String? = nil) {

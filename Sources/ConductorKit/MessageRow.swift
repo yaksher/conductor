@@ -37,7 +37,6 @@ struct MessageRow: View {
 
     private var attributedResponse: some View {
         let model = row.producingModel ?? source?.actualModel ?? source?.model.model ?? "Codex"
-        let root = source.flatMap { project.state.workspace(for: $0) }?.git.path ?? project.directory
         return VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 7) {
                 if let source {
@@ -58,7 +57,7 @@ struct MessageRow: View {
                 Spacer(minLength: 0)
             }
             .font(.system(size: 12.5)).foregroundStyle(Color.brand)
-            TranscriptMarkdown(text: row.text) { path in project.follow(path, in: root) }
+            markdown
             attachments
             copyStrip.opacity(hover ? 1 : 0.72)
         }
@@ -67,6 +66,12 @@ struct MessageRow: View {
         .overlay(alignment: .leading) {
             Capsule().fill(Color.brand.opacity(0.33)).frame(width: 2)
         }
+    }
+
+    private var markdown: some View {
+        TranscriptMarkdown(text: row.text, streaming: row.streaming,
+                           onLocalLink: { project.follow($0, from: row) },
+                           onRevealLocalLink: { project.follow($0, from: row, revealOnly: true) })
     }
 
     private var attachments: some View {
@@ -94,9 +99,7 @@ struct MessageRow: View {
     private var response: some View {
         VStack(alignment: .leading, spacing: 6) {
             if !row.text.isEmpty {
-                TranscriptMarkdown(text: row.text, streaming: row.streaming) { path in
-                    project.follow(path, in: project.directory)
-                }
+                markdown
             }
             attachments
             if row.kind == .assistant && !row.streaming {
@@ -140,10 +143,7 @@ struct MessageRow: View {
                 Text(tags.map { "#" + $0 }.joined(separator: " ")).font(.callout).foregroundStyle(Color.brand)
             }
             if row.text.count < 2_400 || expanded {
-                TranscriptMarkdown(text: row.text) { path in
-                    let root = row.linkedAgent.flatMap { project.state.agents[$0] }.flatMap { project.state.workspace(for: $0) }?.git.path
-                    project.follow(path, in: root ?? project.directory)
-                }
+                markdown
             } else {
                 Text(verbatim: String(row.text.prefix(500)) + "…").lineLimit(5).textSelection(.enabled)
                 Button("Read full message") { expanded = true }.buttonStyle(.borderless)
@@ -165,7 +165,7 @@ struct MessageRow: View {
         VStack(alignment: .leading, spacing: 9) {
             Label("Plan", systemImage: "checklist").fontWeight(.medium)
             if let detail = row.detail { Text(detail).foregroundStyle(Color.mutedInk).textSelection(.enabled) }
-            TranscriptMarkdown(text: row.text, streaming: row.streaming)
+            markdown
         }
         .frame(maxWidth: .infinity, alignment: .leading).padding(13)
         .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(Color.stroke))
