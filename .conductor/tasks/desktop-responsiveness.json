@@ -1,0 +1,14 @@
+{
+  "createdAt" : "2026-12-27T05:52:04.658Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Verify on combined release with regression tests and staged signed build.",
+  "id" : "desktop-responsiveness",
+  "labels" : [
+
+  ],
+  "status" : "todo",
+  "title" : "P0 Fix quit latency, menu recovery and composer spacing",
+  "updatedAt" : "2026-12-27T05:52:04.659Z"
+}
