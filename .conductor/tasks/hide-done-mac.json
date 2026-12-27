@@ -1,5 +1,5 @@
 {
-  "assignee" : "worker-135323d4-aeb",
+  "assignee" : "worker-b22d17ee-576",
   "createdAt" : "2026-12-27T02:46:58.342Z",
   "dependencies" : [
 
@@ -12,5 +12,5 @@
   "parentID" : "main-release",
   "status" : "todo",
   "title" : "Hide completed tickets by default on Mac",
-  "updatedAt" : "2026-12-27T02:47:21.809Z"
+  "updatedAt" : "2026-12-27T02:47:21.965Z"
 }
