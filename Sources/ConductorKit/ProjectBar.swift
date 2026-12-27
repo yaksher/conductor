@@ -43,6 +43,14 @@ struct ProjectBar: View {
                 }
             }
             Spacer(minLength: 3)
+            if project.selectedID == Agent.mainID {
+                Picker("Conductor messages", selection: Binding(get: { project.streamMode }, set: project.setStreamMode)) {
+                    Text("For You").tag(StreamMode.forYou)
+                    Text("Full Stream").tag(StreamMode.fullStream)
+                }
+                .labelsHidden().pickerStyle(.segmented).controlSize(.small).fixedSize()
+                .help("For You shows your requests, replies and reports. Full Stream also shows internal messages and tools.")
+            }
             if project.state.activeCount > 0 {
                 Button { project.select(.overview) } label: {
                     HStack(spacing: 6) {

@@ -32,38 +32,45 @@ final class Draft {
     }
 }
 
+enum StreamMode: String {
+    case forYou, fullStream
+
+    func filters(_ id: String) -> Bool { self == .forYou && id == Agent.mainID }
+}
+
 @MainActor @Observable
 final class Conversation {
+    let forUserOnly: Bool
+    let target: TranscriptItem?
+    var historyTarget: String? { target?.id }
     private(set) var rows: [TranscriptItem] = []
     private(set) var isEmpty = true
     var hasEarlier = false
     var isLoading = false
     var revision = 0
-    var historyTarget: String?
     @ObservationIgnored private var index: [String: Int] = [:]
-    private var request = UUID()
+    @ObservationIgnored private var earlierCursor: Int64 = .max
+    @ObservationIgnored private var hiddenDuringLoad = Set<String>()
 
-    func reset(to target: String? = nil) {
-        request = UUID()
-        rows.removeAll()
-        isEmpty = true
-        index.removeAll()
-        historyTarget = target
-        hasEarlier = false
-        isLoading = false
+    init(forUserOnly: Bool = false, target: TranscriptItem? = nil) {
+        self.forUserOnly = forUserOnly
+        self.target = target
     }
 
-    func load(_ id: String, engine: ProjectEngine, endingAt sequence: Int64? = nil, more: Bool = false) async throws {
+    func load(_ id: String, engine: ProjectEngine, more: Bool = false) async throws {
         guard !isLoading else { return }
-        let token = request
         isLoading = true
-        defer { if request == token { isLoading = false } }
-        let before = more ? (rows.first?.sequence ?? .max) : sequence.map { $0 + 1 } ?? .max
-        let page = try await engine.history(id, before: before, limit: 61)
-        guard request == token else { return }
+        defer { isLoading = false; hiddenDuringLoad.removeAll() }
+        let before = more ? earlierCursor : target.map { $0.sequence + 1 } ?? .max
+        let page = try await engine.history(id, before: before, limit: 61, forUserOnly: forUserOnly)
         hasEarlier = page.count > 60
-        let newRows = page.suffix(60).filter { index[$0.id] == nil }
+        let visible = page.suffix(60)
+        earlierCursor = visible.first?.sequence ?? before
+        // Live events can reclassify or update a row while history is in flight.
+        let newRows = visible.filter { index[$0.id] == nil && !hiddenDuringLoad.contains($0.id) }
+        let overlaps = (newRows.last?.sequence ?? 0) > (rows.first?.sequence ?? .max)
         rows.insert(contentsOf: newRows, at: 0)
+        if overlaps { rows.sort { $0.sequence < $1.sequence } }
         isEmpty = rows.isEmpty
         index = Dictionary(uniqueKeysWithValues: rows.enumerated().map { ($1.id, $0) })
         if !more { revision &+= 1 }
@@ -73,8 +80,19 @@ final class Conversation {
         guard historyTarget == nil else { return }
         var changed = false
         for item in items where item.agentID == id {
-            if let position = index[item.id] {
+            if forUserOnly && !item.isForUser {
+                if isLoading { hiddenDuringLoad.insert(item.id) }
+                guard let position = index[item.id] else { continue }
+                rows.remove(at: position)
+                index = Dictionary(uniqueKeysWithValues: rows.enumerated().map { ($1.id, $0) })
+                isEmpty = rows.isEmpty
+            } else if let position = index[item.id] {
                 rows[position] = item
+            } else if item.sequence > 0, let last = rows.last, item.sequence < last.sequence {
+                // A previously hidden stream may become visible on completion.
+                let position = rows.firstIndex { $0.sequence > item.sequence } ?? rows.endIndex
+                rows.insert(item, at: position)
+                for i in position..<rows.count { index[rows[i].id] = i }
             } else {
                 index[item.id] = rows.count
                 rows.append(item)
@@ -90,7 +108,10 @@ final class Conversation {
 final class ProjectWindow {
     let engine: ProjectEngine
     let location: ProjectLocation
-    let conversation = Conversation()
+    private(set) var conversation: Conversation
+    private(set) var streamMode: StreamMode
+    private let preferences: UserDefaults
+    private let streamKey: String
     private(set) var snapshot: ProjectSnapshot
     private(set) var branch = ""
     private(set) var page: Destination = .conversation(Agent.mainID)
@@ -130,10 +151,15 @@ final class ProjectWindow {
     @ObservationIgnored private var initialized = false
     @ObservationIgnored private var creating = false
 
-    init(engine: ProjectEngine, initial: ProjectSnapshot) {
+    init(engine: ProjectEngine, initial: ProjectSnapshot, preferences: UserDefaults = .standard) {
         self.engine = engine
         self.location = engine.location
         self.snapshot = initial
+        self.preferences = preferences
+        streamKey = "conductorStream." + engine.location.id
+        let mode = preferences.string(forKey: streamKey).flatMap(StreamMode.init(rawValue:)) ?? .forYou
+        streamMode = mode
+        conversation = Conversation(forUserOnly: mode == .forYou)
         drafts[Agent.mainID] = draft
     }
 
@@ -156,6 +182,20 @@ final class ProjectWindow {
     var connected: Bool { snapshot.connection == .ready }
     var unsentDraftCount: Int { drafts.values.lazy.filter(\.canSend).count }
 
+    // Leave the actual dispatcher state intact for controls such as Stop and Resume.
+    var visibleConductor: Agent {
+        var conductor = state.conductor
+        if streamMode == .forYou {
+            conductor.queue.removeAll { !$0.isForUser }
+            if conductor.run?.isForUser == false { conductor.run = nil }
+        }
+        return conductor
+    }
+
+    func searchMessages(_ query: String) async throws -> [TranscriptItem] {
+        try await engine.search(query, forUserOnly: streamMode == .forYou)
+    }
+
     func start() {
         guard !initialized else { return }
         initialized = true
@@ -167,7 +207,7 @@ final class ProjectWindow {
                 case .items(let items):
                     if let id = self.selectedID { self.conversation.receive(items, for: id) }
                     if self.selectedID != Agent.mainID,
-                       let report = items.last(where: { $0.kind == .report }),
+                       let report = items.last(where: { $0.kind == .report && $0.isForUser }),
                        let sender = report.linkedAgent.flatMap({ self.state.agents[$0] }) {
                         self.toast("\(sender.name) sent a message to the main chat")
                     }
@@ -193,6 +233,15 @@ final class ProjectWindow {
         }
     }
 
+    func setStreamMode(_ mode: StreamMode) {
+        guard mode != streamMode else { return }
+        streamMode = mode
+        preferences.set(mode.rawValue, forKey: streamKey)
+        if selectedID == Agent.mainID {
+            select(.conversation(Agent.mainID), target: conversation.target)
+        }
+    }
+
     func select(_ destination: Destination, target: TranscriptItem? = nil) {
         page = destination
         switch destination {
@@ -202,10 +251,14 @@ final class ProjectWindow {
             drafts[id] = input
             draft = input
             if let tree = state.agents[id]?.workspaceID { collapsedTrees.remove(tree) }
-            conversation.reset(to: target?.id)
+            let filtered = streamMode.filters(id)
+            let target = target.flatMap { filtered && !$0.isForUser ? nil : $0 }
+            // Bind each request to one viewport so rapid switches cannot mix audiences.
+            conversation = Conversation(forUserOnly: filtered, target: target)
             run { [engine, conversation] in
-                guard self.selectedID == id else { return }
-                try await conversation.load(id, engine: engine, endingAt: target?.sequence)
+                guard self.selectedID == id, self.conversation === conversation else { return }
+                try await conversation.load(id, engine: engine)
+                guard self.selectedID == id, self.conversation === conversation, target == nil else { return }
                 await engine.markRead(id)
             }
             input.focus()
@@ -216,7 +269,9 @@ final class ProjectWindow {
 
     func show(_ id: String) { select(.conversation(id)) }
     func earlier() {
-        run { try await self.conversation.load(self.lastConversation, engine: self.engine, more: true) }
+        run { [conversation, lastConversation, engine] in
+            try await conversation.load(lastConversation, engine: engine, more: true)
+        }
     }
     func loadBoard(more: Bool = false) {
         let token = UUID()

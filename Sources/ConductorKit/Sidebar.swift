@@ -136,6 +136,7 @@ struct Sidebar: View {
     }
 
     private func agentRow(_ agent: Agent, indent: CGFloat = 0) -> some View {
+        let visible = agent.id == Agent.mainID ? project.visibleConductor : agent
         let active = project.selectedID == agent.id
         let needsInput = project.snapshot.approvals.contains { $0.agentID == agent.id }
         return Button { project.show(agent.id) } label: {
@@ -149,15 +150,15 @@ struct Sidebar: View {
                 Text(agent.name).font(.system(size: 13, weight: active || agent.role == .conductor ? .medium : .regular))
                     .lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 2)
-                if !active || needsInput || agent.run != nil || agent.paused || !agent.queue.isEmpty {
-                    StateMark(agent: agent, approval: needsInput)
+                if !active || needsInput || visible.run != nil || visible.paused || !visible.queue.isEmpty {
+                    StateMark(agent: visible, approval: needsInput)
                 }
             }
             .padding(.leading, 10 + indent).padding(.trailing, 10)
             .frame(height: agent.role == .conductor ? 34 : 31)
         }
         .buttonStyle(HoverStyle(selected: active))
-        .help("\(agent.path) · \(agent.status)")
+        .help("\(agent.path) · \(visible.status)")
         .contextMenu {
             AgentMenu(project: project, agent: agent)
         }

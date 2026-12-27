@@ -7,6 +7,19 @@ struct MessageRow: View {
     var row: TranscriptItem
     @State private var expanded = false
     @State private var hover = false
+    private var fullStream: Bool { row.agentID == Agent.mainID && project.streamMode == .fullStream }
+
+    @ViewBuilder private var internalLabel: some View {
+        if fullStream && !row.isForUser {
+            Text("Internal")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Color.mutedInk)
+                .padding(.horizontal, 7).padding(.vertical, 2)
+                .background(Color.panel, in: Capsule())
+                .fixedSize()
+        }
+    }
+
     var body: some View {
         Group {
             switch row.kind {
@@ -55,6 +68,7 @@ struct MessageRow: View {
                 if row.kind == .report {
                     Text("to you").foregroundStyle(Color.mutedInk).lineLimit(1).fixedSize()
                 }
+                internalLabel
                 Spacer(minLength: 0)
             }
             .font(.system(size: 12.5)).foregroundStyle(Color.brand)
@@ -91,6 +105,13 @@ struct MessageRow: View {
 
     private var response: some View {
         VStack(alignment: .leading, spacing: 6) {
+            if fullStream {
+                HStack(spacing: 6) {
+                    Text(row.isForUser ? "Conductor to you" : "Conductor")
+                        .font(.system(size: 12, weight: .medium)).foregroundStyle(Color.mutedInk)
+                    internalLabel
+                }
+            }
             TranscriptMarkdown(text: row.text, streaming: row.streaming) { path in
                 project.follow(path, in: project.directory)
             }
@@ -111,20 +132,27 @@ struct MessageRow: View {
     private var delivery: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack {
-                Symbol(row.kind == .result ? "arrow.turn.up.left" : "arrow.down.right", size: 13)
-                Text(row.kind == .direct ? "Direct message" : row.kind == .assignment ? "Assignment" : "Result")
-                    .fontWeight(.medium)
+                if !row.isConductorMessage {
+                    Symbol(row.kind == .result ? "arrow.turn.up.left" : "arrow.down.right", size: 13)
+                    Text(row.kind == .direct ? "Direct message" : row.kind == .assignment ? "Assignment" : "Result")
+                        .fontWeight(.medium)
+                }
                 if let agent = source {
-                    Text("from")
+                    if !row.isConductorMessage { Text("from") }
                     Button(row.author?.name ?? agent.name) { project.show(agent.id) }
                         .buttonStyle(.borderless).lineLimit(1)
                         .help("\(agent.role.title) · \(row.author?.path ?? agent.path)")
                 } else if row.author?.role == "user" {
                     Text("from you")
                 } else if let sender = row.detail { Text(sender).lineLimit(1) }
+                if row.isConductorMessage {
+                    Symbol("arrow.right", size: 11)
+                    Text("Conductor").fontWeight(.medium)
+                }
+                internalLabel
                 if let model = row.producingModel { Text(verbatim: model).lineLimit(1).truncationMode(.middle) }
                 Spacer()
-                if row.kind == .direct, let source, !source.retired {
+                if row.kind == .direct, !row.isConductorMessage, let source, !source.retired {
                     Button("Reply") { project.sheet = .message(to: source.id) }.buttonStyle(.borderless)
                         .help("Send a public direct message on the board")
                 }
@@ -157,7 +185,10 @@ struct MessageRow: View {
 
     private var plan: some View {
         VStack(alignment: .leading, spacing: 9) {
-            Label("Plan", systemImage: "checklist").fontWeight(.medium)
+            HStack {
+                Label("Plan", systemImage: "checklist").fontWeight(.medium)
+                internalLabel
+            }
             if let detail = row.detail { Text(detail).foregroundStyle(Color.mutedInk).textSelection(.enabled) }
             TranscriptMarkdown(text: row.text, streaming: row.streaming)
         }
@@ -185,6 +216,7 @@ struct MessageRow: View {
                 HStack(spacing: 7) {
                     if row.streaming { ProgressView().controlSize(.mini).frame(width: 16) }
                     else { Symbol(row.failed ? "xmark.circle" : icon, size: 13) }
+                    internalLabel
                     Text(verbatim: row.text.isEmpty ? "Working…" : row.text)
                         .font(row.kind == .command ? .system(size: 12, design: .monospaced) : .system(size: 13))
                         .lineLimit(1).truncationMode(.middle)
