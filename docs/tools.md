@@ -11,7 +11,7 @@ Each thread receives the tools its role can use. The dispatcher checks the activ
 | `project_board` | `read` with an optional search query, `post` with tags, or `dm` with a target. All of these messages are public to the project. |
 | `project_message_conductor` | Any agent except the main conductor can send an internal message to the conductor. The message steers an active turn or queues a new one. It appears in Full Stream and stays off the board. |
 | `project_message_user` | The conductor, coordinators, workers and conductor-owned helpers can send a Markdown message to the user in both views. The conductor gets peer context during its active turn or at its next turn. This tool never posts to the board or starts a turn. Use Codex approval requests for privileged actions. |
-| `project_settings` | Every role can read local worker and subagent limits and active counts, configured model defaults, sandbox for the caller, approval mode and enabled model IDs and efforts. Only Conductor can set `workerStopRecipient` to a coordinator path or ID or to `main`. Active side chat replies use subagent slots. Pass `{}` for the first 25 models and `{"offset":25}` for the next page. |
+| `project_settings` | Every role can read local worker and subagent limits and active counts, configured model defaults, sandbox for the caller, approval mode and enabled model IDs and efforts. Only Conductor can set `workerStopRecipient` to a coordinator path or ID or to `main`, or manage [report routing](#routing-reports). Active side chat replies use subagent slots. Pass `{}` for the first 25 models and `{"offset":25}` for the next page. |
 | `project_multiplayer` | The host conductor and coordinators can use `status` to see client worker capacity, workers and imported Git refs, or `sync` to exchange commits with connected clients. Private invites stay out of tool results. |
 | `project_memory` | `read` shared instructions, paths and notes. Long-lived agents can `append` notes. Only the user can edit the prompt library and standing instructions. |
 | `project_batch` | Combine 1–16 calls available to this agent. Batches cannot be nested. |
@@ -24,7 +24,24 @@ Codex fixes each session’s tools at creation. Resuming a thread keeps its orig
 
 Joined multiplayer clients cannot use either message tool. Their worker results return to the host as internal messages. The dispatcher rejects direct message tool calls on a client without posting them to the board or waking its local conductor.
 
-Both message tools take a single `text` argument up to 128 KiB. Use the internal route to request a decision from the conductor. Use the user route for a finding or question the person should see immediately. The dispatcher adds the sender’s identity and model. A normal worker result goes to its assigning agent automatically. If the conductor needs to address the user when responding to an agent, it uses `project_message_user`.
+Both message tools take a single `text` argument up to 128 KiB. Use the internal route to request a decision from the conductor. Use the user route for a finding or question the person should see immediately. The dispatcher adds the sender’s identity and model. A normal worker result goes automatically to its assigning agent or the designated coordinator. If the conductor needs to address the user when responding to an agent, it uses `project_message_user`.
+
+## Routing reports
+
+Only Conductor can use `reportRouting`. Send it as the sole argument to `project_settings`. Look up paths, thread IDs and local workspace IDs with `project_agents`.
+
+| Operation | Arguments to `project_settings` |
+| --- | --- |
+| Route reports from a managed worktree, including future workers | `{"reportRouting":{"action":"set","workspace":"wt-example","coordinator":"/main/lead"}}` |
+| Override one worker or coordinator thread | `{"reportRouting":{"action":"set","thread":"worker-example","coordinator":"coordinator-example"}}` |
+| List all rules | `{"reportRouting":{"action":"list"}}` |
+| Remove one override | `{"reportRouting":{"action":"clear","thread":"worker-example"}}` or `{"reportRouting":{"action":"clear","workspace":"wt-example"}}` |
+
+Use a path or project agent ID for a thread or coordinator. Each call returns `threads` and `workspaces` maps keyed by stable IDs with the local coordinator ID as the value. Rules survive a new Codex session and a project restart. A new rule applies to reports created from then on, including work already underway. Messages already queued stay where they are.
+
+The dispatcher tries the thread rule first, then the worktree rule. A busy coordinator can receive a steer and an automatically paused one can wake. A manually paused, failed or unavailable lead is skipped. Without an eligible override, results return to the assigning agent and worker notifications use the project default. A result also serves as the stop notification for the same recipient. If a different assignment is waiting for that child, its parent receives a short status update with the report destination.
+
+The host can set a thread rule for a remote worker with an outstanding host assignment. Use its stored ID to clear the rule after it disconnects. Worktree rules cover local managed checkouts only. One-shot helpers return to their caller. Routing leaves both explicit message tools and board messages unchanged.
 
 ## Batching
 

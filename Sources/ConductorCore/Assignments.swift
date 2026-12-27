@@ -395,7 +395,9 @@ extension ProjectEngine {
     }
 
     func retireWorkspace(_ id: String) {
+        state.reportRouting?.workspaces[id] = nil
         for agent in state.agents.values where agent.workspaceID == id {
+            state.reportRouting?.threads[agent.id] = nil
             state.agents[agent.id]?.retired = true
             state.agents[agent.id]?.workspaceID = nil
             if let thread = agent.threadID {
@@ -435,12 +437,17 @@ extension ProjectEngine {
             return
         }
         // A waiting parent must be told when a child is removed before it runs.
-        if notifyParent, let assignment, let parentID = assignment.parentAssignmentID,
-           let parent = state.agents[assignment.sender], parent.assignment?.id == parentID {
+        let lead = reportLead(for: id)
+        if notifyParent, let assignment,
+           lead != nil || (assignment.parentAssignmentID != nil &&
+                state.agents[assignment.sender]?.assignment?.id == assignment.parentAssignmentID) {
             var update = DispatchMessage("\(agent.name) did not complete. \(reason). Do not retry without confirmation.",
                                          origin: .result, from: agent.id, steer: true)
-            update.parentAssignmentID = parentID
-            do { try enqueue(update, to: parent.id); return }
+            update.parentAssignmentID = assignment.parentAssignmentID
+            do {
+                try deliverResult(update, to: lead ?? assignment.sender, parent: assignment.sender, status: update.text)
+                return
+            }
             catch { issue(error.localizedDescription) }
         }
         checkpoint()
