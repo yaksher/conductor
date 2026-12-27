@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T01:11:08.581Z",
+  "dependencies" : [
+    "user-render"
+  ],
+  "details" : "Run debug and release suites and build isolated candidate.",
+  "id" : "user-render-check",
+  "labels" : [
+    "P2"
+  ],
+  "parentID" : "user-markdown",
+  "status" : "todo",
+  "title" : "Verify user Markdown rendering and build app",
+  "updatedAt" : "2026-12-27T01:11:08.582Z"
+}

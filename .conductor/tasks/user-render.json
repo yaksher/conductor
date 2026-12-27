@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T01:11:08.581Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Use existing native renderer and scoped links. Preserve source, copy, attachments, compact short bubbles, wrapping and accessibility. Test formatting and layout.",
+  "id" : "user-render",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "user-markdown",
+  "status" : "todo",
+  "title" : "Render user bubbles with TranscriptMarkdown and test",
+  "updatedAt" : "2026-12-27T01:11:08.582Z"
+}

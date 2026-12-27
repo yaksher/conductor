@@ -1,0 +1,14 @@
+{
+  "createdAt" : "2026-12-27T01:11:08.581Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Display sent user messages with existing native Markdown formatting, preserve source and layout.",
+  "id" : "user-markdown",
+  "labels" : [
+    "P1"
+  ],
+  "status" : "inProgress",
+  "title" : "Support Markdown in user messages",
+  "updatedAt" : "2026-12-27T01:11:08.582Z"
+}
