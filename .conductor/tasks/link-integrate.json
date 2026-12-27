@@ -1,0 +1,16 @@
+{
+  "createdAt" : "2026-12-27T01:41:42.088Z",
+  "dependencies" : [
+    "file-links",
+    "reply-integrate"
+  ],
+  "details" : "Test preview path, reply and artifact interactions, no silent executable opening.",
+  "id" : "link-integrate",
+  "labels" : [
+
+  ],
+  "parentID" : "combined-build",
+  "status" : "todo",
+  "title" : "Integrate file opening with final transcript and artifact UI",
+  "updatedAt" : "2026-12-27T01:41:42.089Z"
+}
