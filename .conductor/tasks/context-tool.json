@@ -10,7 +10,7 @@
     "P1"
   ],
   "parentID" : "prompt-context",
-  "status" : "todo",
+  "status" : "inProgress",
   "title" : "Implement change-only context delivery and query tool",
-  "updatedAt" : "2026-12-27T01:17:36.435Z"
+  "updatedAt" : "2026-12-27T01:17:36.616Z"
 }
