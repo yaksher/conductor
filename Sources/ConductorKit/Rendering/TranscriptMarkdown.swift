@@ -9,6 +9,7 @@ public struct TranscriptMarkdown: View {
     private let compact: Bool
     private let onLocalLink: ((String) -> Void)?
     private let onRevealLocalLink: ((String) -> Void)?
+    private let onRunShell: ((String) -> Void)?
     @Environment(\.colorScheme) private var scheme
     @StateObject private var presentation = MarkdownPresentation()
 
@@ -18,12 +19,14 @@ public struct TranscriptMarkdown: View {
     }
 
     init(text: String, streaming: Bool, compact: Bool,
-         onLocalLink: ((String) -> Void)?, onRevealLocalLink: ((String) -> Void)?) {
+         onLocalLink: ((String) -> Void)?, onRevealLocalLink: ((String) -> Void)?,
+         onRunShell: ((String) -> Void)? = nil) {
         self.text = text
         self.streaming = streaming
         self.compact = compact
         self.onLocalLink = onLocalLink
         self.onRevealLocalLink = onRevealLocalLink
+        self.onRunShell = onRunShell
     }
 
     public var body: some View {
@@ -41,6 +44,11 @@ public struct TranscriptMarkdown: View {
         .onChange(of: input, initial: true) { _, input in presentation.update(input) }
     }
 
+    static func canReviewShell(language: String, source: String) -> Bool {
+        ["bash", "sh", "zsh", "shell"].contains(language.lowercased()) &&
+            !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     @ViewBuilder private func block(_ item: MarkdownDocument.Block) -> some View {
         switch item {
         case .prose(let text):
@@ -55,14 +63,17 @@ public struct TranscriptMarkdown: View {
             Divider().padding(.vertical, 2)
         case let .table(text, columns):
             let minimumWidth = min(CGFloat(columns) * 106, 4096)
-            ViewThatFits(in: .horizontal) {
-                NativeText(value: text, onLocalLink: onLocalLink, onRevealLocalLink: onRevealLocalLink, inset: 1)
-                    .frame(minWidth: minimumWidth, maxWidth: .infinity)
-                OverflowScrollView(.horizontal) {
+            VStack(alignment: .trailing, spacing: 5) {
+                CopyBlock(table: true) { MarkdownTableClipboard.tabularText(text, columns: columns) }
+                ViewThatFits(in: .horizontal) {
                     NativeText(value: text, onLocalLink: onLocalLink, onRevealLocalLink: onRevealLocalLink, inset: 1)
-                        .frame(width: minimumWidth)
+                        .frame(minWidth: minimumWidth, maxWidth: .infinity)
+                    OverflowScrollView(.horizontal) {
+                        NativeText(value: text, onLocalLink: onLocalLink, onRevealLocalLink: onRevealLocalLink, inset: 1)
+                            .frame(width: minimumWidth)
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
                 }
-                .scrollBounceBehavior(.basedOnSize)
             }
         case let .code(language, body):
             VStack(alignment: .leading, spacing: 0) {
@@ -72,7 +83,16 @@ public struct TranscriptMarkdown: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                     Spacer(minLength: 8)
-                    CopyCode(source: body.string)
+                    if let onRunShell, !streaming, presentation.renderedSource == text,
+                       Self.canReviewShell(language: language, source: body.string) {
+                        Button { onRunShell(body.string) } label: {
+                            Label("Run", systemImage: "play")
+                                .font(.system(size: 11.5))
+                        }
+                        .buttonStyle(.plain)
+                        .help("Review command before running")
+                    }
+                    CopyBlock { body.string }
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
@@ -110,6 +130,7 @@ private struct MarkdownInput: Equatable {
 /// in flight. Continuous streaming therefore cannot starve rendering.
 @MainActor private final class MarkdownPresentation: ObservableObject {
     @Published private(set) var blocks: ArraySlice<MarkdownDocument.Block>?
+    private(set) var renderedSource: String?
     private var pending: MarkdownInput?
     private var running = false
 
@@ -130,6 +151,7 @@ private struct MarkdownInput: Equatable {
                     let batch = request.source.utf8.count > 16_384 ? 2 : result.blocks.count
                     repeat {
                         count = min(count + batch, result.blocks.count)
+                        renderedSource = request.streaming ? nil : request.source
                         blocks = result.blocks.prefix(count)
                         if count == result.blocks.count { break }
                         try? await Task.sleep(for: .milliseconds(12))
@@ -142,22 +164,23 @@ private struct MarkdownInput: Equatable {
     }
 }
 
-private struct CopyCode: View {
-    var source: String
+private struct CopyBlock: View {
+    var table = false
+    let source: () -> String
+    private var action: String { table ? "Copy table" : "Copy code" }
     @State private var copied = false
 
     var body: some View {
         Button {
-            copyText(source)
-            copied = true
+            copied = copyText(source(), table: table)
         } label: {
-            Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+            Label(copied ? "Copied" : table ? "Copy table" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(copied ? "Code copied" : "Copy code")
-        .help("Copy code")
+        .accessibilityLabel(copied ? "Copied" : action)
+        .help(table ? "Copy table for spreadsheets" : action)
         .task(id: copied) {
             guard copied else { return }
             try? await Task.sleep(for: .milliseconds(1400))
@@ -166,9 +189,12 @@ private struct CopyCode: View {
     }
 }
 
-@MainActor private func copyText(_ value: String) {
-    NSPasteboard.general.clearContents()
-    NSPasteboard.general.setString(value, forType: .string)
+@discardableResult
+@MainActor private func copyText(_ value: String, table: Bool = false) -> Bool {
+    let board = NSPasteboard.general
+    board.clearContents()
+    if table { board.setString(value, forType: .tabularText) }
+    return board.setString(value, forType: .string)
 }
 
 private struct NativeText: NSViewRepresentable {
