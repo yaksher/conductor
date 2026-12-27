@@ -1,0 +1,17 @@
+{
+  "assignee" : "worker-b22d17ee-576",
+  "createdAt" : "2026-12-27T02:23:49.346Z",
+  "dependencies" : [
+    "capacity-alert",
+    "audience-core"
+  ],
+  "details" : "Work with Audience routing to prepare additive integration tests for .capacity on f6c73fc plus audience changes. Cover internal wake and reply hidden in For You including phone, accepted user steer visible, rejected steer internal, no replay after interruption. Own a separate new test file, no product edits. Use committed 3b4581f APIs and contact Audience routing for available isolated patch if helpful. Report reproducible failures and exact landing requirements.",
+  "id" : "capacity-audience-check",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "audiences",
+  "status" : "done",
+  "title" : "Verify capacity alerts across audience and steering transitions",
+  "updatedAt" : "2026-12-27T02:27:47.232Z"
+}

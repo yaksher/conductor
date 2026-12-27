@@ -1,0 +1,14 @@
+{
+  "createdAt" : "2026-12-27T01:37:15.543Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Inline reply with context and navigable source on Mac and mobile.",
+  "id" : "replies",
+  "labels" : [
+    "P1"
+  ],
+  "status" : "done",
+  "title" : "Reply to a specific message in Conductor chat",
+  "updatedAt" : "2026-12-27T02:32:52.969Z"
+}

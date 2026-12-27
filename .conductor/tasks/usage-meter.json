@@ -1,0 +1,16 @@
+{
+  "assignee" : "worker-d08a901c-745",
+  "createdAt" : "2026-12-27T01:17:36.005Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Actual account limits, reset times, private bounded history, unavailable states, clickable sidebar indicator and tests.",
+  "id" : "usage-meter",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "usage",
+  "status" : "done",
+  "title" : "Implement account usage tracking and native chart",
+  "updatedAt" : "2026-12-27T01:29:02.868Z"
+}

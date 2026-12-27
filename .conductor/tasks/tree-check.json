@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T01:45:44.331Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Test real git worktrees, retained changes and shared workers.",
+  "id" : "tree-check",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "tree-cleanup",
+  "status" : "done",
+  "title" : "Verify Git ancestry, shared task eligibility and retirement",
+  "updatedAt" : "2026-12-27T01:47:49.578Z"
+}

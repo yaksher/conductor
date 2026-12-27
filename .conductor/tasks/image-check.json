@@ -1,0 +1,17 @@
+{
+  "assignee" : "worker-20a70bbc-356",
+  "createdAt" : "2026-12-27T01:43:33.472Z",
+  "dependencies" : [
+    "phone-images",
+    "mobile-check"
+  ],
+  "details" : "Reviewed /private/tmp/image-check.LNvKsYNF.patch against f6c73fc. 30 offline checks passed per worker. Combined reply and upload verification belongs to assemble-mobile.",
+  "id" : "image-check",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "image-input",
+  "status" : "done",
+  "title" : "Port paired phone images and verify delivery",
+  "updatedAt" : "2026-12-27T02:38:19.410Z"
+}

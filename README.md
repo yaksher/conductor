@@ -94,9 +94,9 @@ The **Worktrees** heading and the inspector’s **Delegated threads** heading sh
 
 Pause stops new dispatches and requests interruption of active turns. Review any partial work before resuming. Closing the window keeps open projects running. Quitting stops the local servers. Interrupted threads require explicit review and resume after restart. Schedules run while the project is open and the Mac is awake, with missed runs coalesced.
 
-Use the branch name in the title bar to review changes. A worker finishing typically moves its ticket to **Review**. Marking a prerequisite **Done** releases its dependents. Code integration is a separate decision. Inspect and commit the worker’s code before merging or cherry-picking its branch. Removing a clean managed worktree retains its branch and thread history.
+Use the branch name in the title bar to review changes. A worker finishing typically moves its ticket to **Review**. Marking a prerequisite **Done** releases its dependents. Code integration is a separate decision. Inspect and commit the worker’s code before merging or cherry-picking its branch.
 
-In solo mode on `main`, Conductor checks about once a minute for clean, merged worktrees. It retires idle threads and removes a checkout only when every worker sharing it has tickets and all of those tickets are **Done**. Paused, scheduled, queued or active work, side chat replies, unresolved approvals and local changes (including untracked or ignored files) keep the checkout in place. Git must confirm the branch tip is an ancestor of `main`, so squash merges and cherry-picks can require manual cleanup.
+While local services run in solo mode on `main`, Conductor checks about once a minute for clean, merged worktrees. It retires idle threads and removes a checkout only when every worker sharing it has tickets and all of those tickets are **Done**. Branches and thread history remain. Paused, scheduled, queued or active work, side chat replies and reads, unresolved approvals and local changes (including untracked files and ignored build outputs) keep the checkout in place. Git must confirm the branch tip is an ancestor of `main`, so squash merges and cherry-picks may need manual cleanup.
 
 ## Multiplayer
 

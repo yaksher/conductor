@@ -1,17 +1,18 @@
 {
+  "assignee" : "worker-9a81d6f6-734",
   "createdAt" : "2026-12-27T01:13:50.747Z",
   "dependencies" : [
     "combined-base",
     "user-render",
     "prefix-card"
   ],
-  "details" : "Preserve source copy and correct approval rule across side-chat UI changes.",
+  "details" : "Preserve source copy and correct approval rule across side-chat UI changes. Candidate 21adbb9 passed all 29 focused tests. Review transition blocked pending renewed completion of prefix-card.",
   "id" : "combined-ui",
   "labels" : [
 
   ],
   "parentID" : "combined-build",
-  "status" : "todo",
+  "status" : "done",
   "title" : "Integrate Markdown and prefix display into candidate",
-  "updatedAt" : "2026-12-27T01:13:50.748Z"
+  "updatedAt" : "2026-12-27T01:17:36.006Z"
 }

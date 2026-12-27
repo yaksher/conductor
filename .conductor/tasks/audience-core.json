@@ -1,0 +1,16 @@
+{
+  "assignee" : "worker-24ef9260-1ec",
+  "createdAt" : "2026-12-27T01:32:01.921Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Internal delivery without board leak, explicit user delivery visible to both, durable filtering, no extra model calls.",
+  "id" : "audience-core",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "audiences",
+  "status" : "done",
+  "title" : "Implement audience-aware messaging and efficient turn classification",
+  "updatedAt" : "2026-12-27T01:52:59.603Z"
+}

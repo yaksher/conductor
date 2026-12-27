@@ -1,0 +1,16 @@
+{
+  "assignee" : "worker-9a81d6f6-734",
+  "createdAt" : "2026-12-27T02:06:10.560Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Verify manual, conductor and worker dispatch and defaults. Make first command review model configurable before send, preserve quick action. Test explicit choices, defaults and policy. Run combined debug suite and package separate signed candidate preview.",
+  "id" : "spawn-models",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "capacity-models",
+  "status" : "done",
+  "title" : "Honor model and effort choices on all subagent launches",
+  "updatedAt" : "2026-12-27T02:24:34.551Z"
+}

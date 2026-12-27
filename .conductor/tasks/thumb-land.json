@@ -1,0 +1,18 @@
+{
+  "assignee" : "worker-9a81d6f6-734",
+  "createdAt" : "2026-12-27T02:42:02.846Z",
+  "dependencies" : [
+    "thumb-intake",
+    "thumb-ui",
+    "assemble-mobile"
+  ],
+  "details" : "Apply /private/tmp/thumb-ui.zMIkjg/thumb-ui.patch (1db20738) and /private/tmp/thumb-intake.80pxk4dX/thumb-intake.patch (bc92c94d). Verify thumbnail captures, Remove and preview via key-window fixture, paste/drop and draft recovery. Preserve ProjectWindow ticket filter when preparing final app.",
+  "id" : "thumb-land",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "chat-thumbs",
+  "status" : "done",
+  "title" : "Integrate and verify thumbnails in the candidate",
+  "updatedAt" : "2026-12-27T02:54:52.988Z"
+}

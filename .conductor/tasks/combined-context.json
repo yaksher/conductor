@@ -1,0 +1,18 @@
+{
+  "assignee" : "worker-9a81d6f6-734",
+  "createdAt" : "2026-12-27T01:17:36.005Z",
+  "dependencies" : [
+    "combined-mp",
+    "context-tool",
+    "usage-meter"
+  ],
+  "details" : "Integrate settings dedup, project_settings and usage. Cover both capacities, enabled models and remote restrictions. Verify toolset version across new/resumed sessions with project_multiplayer and project_settings. Document when a fresh session is required. No account usage in shared state.",
+  "id" : "combined-context",
+  "labels" : [
+
+  ],
+  "parentID" : "combined-build",
+  "status" : "done",
+  "title" : "Integrate prompt updates and account usage display",
+  "updatedAt" : "2026-12-27T01:41:42.088Z"
+}

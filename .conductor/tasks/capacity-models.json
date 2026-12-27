@@ -1,0 +1,14 @@
+{
+  "createdAt" : "2026-12-27T02:06:10.560Z",
+  "dependencies" : [
+
+  ],
+  "details" : "All children verified on candidate.",
+  "id" : "capacity-models",
+  "labels" : [
+    "P1"
+  ],
+  "status" : "done",
+  "title" : "Notify the conductor of spare capacity and support per-task models",
+  "updatedAt" : "2026-12-27T02:24:34.551Z"
+}

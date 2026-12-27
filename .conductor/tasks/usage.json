@@ -1,0 +1,14 @@
+{
+  "createdAt" : "2026-12-27T01:17:36.005Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Bottom left next to Settings with interactive chart.",
+  "id" : "usage",
+  "labels" : [
+    "P1"
+  ],
+  "status" : "done",
+  "title" : "Show local Codex usage remaining and usage over time",
+  "updatedAt" : "2026-12-27T01:29:02.868Z"
+}

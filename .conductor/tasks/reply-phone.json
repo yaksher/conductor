@@ -1,0 +1,17 @@
+{
+  "assignee" : "worker-688950da-a71",
+  "createdAt" : "2026-12-27T02:23:49.346Z",
+  "dependencies" : [
+    "reply-chat",
+    "mobile-check"
+  ],
+  "details" : "Two apply-checked reply-only patches generated from isolated f6c73fc sources. Apply /private/tmp/reply-phone-after-images.patch after /private/tmp/reply-integrate.patch and /private/tmp/image-check.LNvKsYNF.patch, OR /private/tmp/reply-phone.patch without image changes. MobileControl, MobileProtocol, MobileWeb HTML/CSS/JS and Swift service/WebKit tests only. 20/20 standalone tests passed including 2 WebKit checks, and Phone images independently verified 45/45 combined. When audience support is integrated, use history(...forUserOnly:) and replace legacy visibility in MobileMessage.init with item.isForUser for history, reply lookups and submission. No shared checkout edits.",
+  "id" : "reply-phone",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "replies",
+  "status" : "done",
+  "title" : "Add paired phone replies and source navigation",
+  "updatedAt" : "2026-12-27T02:32:52.969Z"
+}

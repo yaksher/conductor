@@ -1,0 +1,16 @@
+{
+  "assignee" : "worker-6b07632f-1bd",
+  "createdAt" : "2026-12-27T01:26:36.339Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Per-project opt-in, explicit trust, active sessions, stop/revoke and guide for VPN and public URL/IP.",
+  "id" : "mobile-mac",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "mobile",
+  "status" : "done",
+  "title" : "Provide Mac controls for pairing, endpoints and disconnect",
+  "updatedAt" : "2026-12-27T01:37:27.042Z"
+}

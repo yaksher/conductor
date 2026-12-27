@@ -1,0 +1,16 @@
+{
+  "assignee" : "worker-b1e089a7-d13",
+  "createdAt" : "2026-12-27T01:39:47.113Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Build verified candidate commit in isolation and provide stable Finder path, signature and contents.",
+  "id" : "preview-app",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "combined-build",
+  "status" : "done",
+  "title" : "Package immediately runnable combined Mac preview",
+  "updatedAt" : "2026-12-27T01:41:42.088Z"
+}

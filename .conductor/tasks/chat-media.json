@@ -1,0 +1,16 @@
+{
+  "assignee" : "worker-7251a641-e74",
+  "createdAt" : "2026-12-27T01:21:10.229Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Native inline chat for user and assistant, safe local loading and graceful fallback.",
+  "id" : "chat-media",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "artifacts",
+  "status" : "done",
+  "title" : "Preview images, play video and audio and present file cards",
+  "updatedAt" : "2026-12-27T01:32:01.923Z"
+}

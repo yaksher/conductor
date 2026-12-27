@@ -1,0 +1,19 @@
+{
+  "assignee" : "worker-9a81d6f6-734",
+  "createdAt" : "2026-12-27T02:46:58.342Z",
+  "dependencies" : [
+    "hide-done-mac",
+    "hide-done-phone",
+    "thumb-land",
+    "combined-verify"
+  ],
+  "details" : "Integrate verified changes on candidate, reconcile main cleanup and deleted handoff, run tests and sign a separate release. Verify contents and provide path. Final main update by conductor.",
+  "id" : "release-build",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "main-release",
+  "status" : "inProgress",
+  "title" : "Combine defaults, reconcile main and package tested release",
+  "updatedAt" : "2026-12-27T02:55:01.891Z"
+}

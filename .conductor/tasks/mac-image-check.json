@@ -1,0 +1,16 @@
+{
+  "assignee" : "worker-1461de37-3e7",
+  "createdAt" : "2026-12-27T02:23:49.346Z",
+  "dependencies" : [
+    "chat-media"
+  ],
+  "details" : "Add focused offline regression coverage from Mac paste and picker intake via preview/removal and image-only or combined sends through provider input on f6c73fc. Verify failed submissions retain drafts, side chats remain isolated. Use dedicated new test files, report any missing product behavior and test limits. Do not duplicate existing tests.",
+  "id" : "mac-image-check",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "image-input",
+  "status" : "done",
+  "title" : "Verify Mac clipboard, picker and image delivery",
+  "updatedAt" : "2026-12-27T02:31:10.544Z"
+}

@@ -1,0 +1,16 @@
+{
+  "assignee" : "worker-a9d9b822-70d",
+  "createdAt" : "2026-12-27T01:37:15.543Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Cancellable composer preview, per-thread draft, source jump with paging, raw copy, sender attribution and safe bounded quoted context. Test queued, steering, persistence, older rows.",
+  "id" : "reply-chat",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "replies",
+  "status" : "done",
+  "title" : "Add persisted reply references, prompt context and native reply UI",
+  "updatedAt" : "2026-12-27T01:43:33.472Z"
+}

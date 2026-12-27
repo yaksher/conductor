@@ -1,0 +1,16 @@
+{
+  "assignee" : "worker-a41ed4cd-aa9",
+  "createdAt" : "2026-12-27T01:32:01.921Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Implemented in ac30780 following Core 7da8c23 on conductor/audience-routing-acfc997c-469. Per-project For You / Full Stream, history/search/live filtering, queue and unread handling, compact approvals, full stream attribution. 32 Kit tests pass with and without UI capture. Offscreen fixtures: /private/tmp/audience-aa9-captures/{reports,full-reports,for-you-approval,full-stream-compact}.png. No live provider or install.",
+  "id" : "audience-ui",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "audiences",
+  "status" : "done",
+  "title" : "Add persistent For You and Full Stream selector",
+  "updatedAt" : "2026-12-27T01:47:49.578Z"
+}

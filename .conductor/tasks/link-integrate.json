@@ -1,0 +1,17 @@
+{
+  "assignee" : "worker-af8b7337-1eb",
+  "createdAt" : "2026-12-27T01:41:42.088Z",
+  "dependencies" : [
+    "file-links",
+    "artifact-check"
+  ],
+  "details" : "Adapt 8d96b59 onto f6c73fc. Verify sibling preview path, Mac artifact and Markdown actions, no silent executable opening and preview retention. Include offline tests. Flag overlap with de46635 MessageRow and reply UI for final cross-check. No real app launch.",
+  "id" : "link-integrate",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "combined-build",
+  "status" : "done",
+  "title" : "Port file opening and artifact menus independently",
+  "updatedAt" : "2026-12-27T02:29:12.260Z"
+}

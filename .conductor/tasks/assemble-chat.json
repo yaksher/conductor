@@ -1,0 +1,20 @@
+{
+  "assignee" : "worker-9a81d6f6-734",
+  "createdAt" : "2026-12-27T02:23:49.346Z",
+  "dependencies" : [
+    "spawn-models",
+    "combined-audience",
+    "reply-integrate",
+    "link-integrate",
+    "capacity-audience-check"
+  ],
+  "details" : "Land reviewed audience, file and reply changes together. Preserve .capacity internal visibility, user steering, scoped history and safe file handling. Verify filters, source jumps, model controls and reply interactions. Use final combined-audience-on-f6c73fc.patch with CapacityAudienceTests.swift bundled. Do not apply the standalone capacity tests twice. Apply reply patch before /private/tmp/link-integrate.patch. Retain ReplyPreview above attachments, reply and DM actions, compact Markdown, approval model picker and lifetimeID. Run CapacityAudienceTests on assembled candidate.",
+  "id" : "assemble-chat",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "combined-build",
+  "status" : "done",
+  "title" : "Combine independent chat patches and verify visibility",
+  "updatedAt" : "2026-12-27T02:37:43.743Z"
+}

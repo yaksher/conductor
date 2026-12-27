@@ -1,0 +1,16 @@
+{
+  "assignee" : "worker-af8b7337-1eb",
+  "createdAt" : "2026-12-27T01:41:42.088Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Support local paths, file URLs, managed sibling worktrees, explicit app launch confirmation, default document app and Finder alternative. Preserve offline previews.",
+  "id" : "file-links",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "combined-build",
+  "status" : "done",
+  "title" : "Open linked apps and files from chat and artifacts",
+  "updatedAt" : "2026-12-27T01:50:42.453Z"
+}

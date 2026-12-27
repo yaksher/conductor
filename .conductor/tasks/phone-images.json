@@ -1,0 +1,16 @@
+{
+  "assignee" : "worker-20a70bbc-356",
+  "createdAt" : "2026-12-27T01:43:33.472Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Picker, paste, preview, remove, controlled image-only and text sends. Validate type/size, session scope and replay, test offline.",
+  "id" : "phone-images",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "image-input",
+  "status" : "done",
+  "title" : "Attach or paste images from paired phone",
+  "updatedAt" : "2026-12-27T01:52:20.614Z"
+}

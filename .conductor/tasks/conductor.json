@@ -3,12 +3,12 @@
   "dependencies" : [
 
   ],
-  "details" : "A project opens on the conductor chat. The team can plan, work in isolated checkouts, steer tasks, review changes and report to the user. See README.md and HANDOFF.md for the working baseline and its limits.",
+  "details" : "A project opens on the conductor chat. The team can plan, work in isolated checkouts, steer tasks, review changes and report to the user. See README.md and docs/architecture.md for the working baseline and its limits.",
   "id" : "conductor",
   "labels" : [
 
   ],
   "status" : "done",
   "title" : "Run a local Codex team in the native Mac app",
-  "updatedAt" : "2026-12-27T00:51:42.895Z"
+  "updatedAt" : "2026-12-27T01:49:59.722Z"
 }

@@ -1,0 +1,16 @@
+{
+  "assignee" : "worker-b22d17ee-576",
+  "createdAt" : "2026-12-27T02:46:58.342Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Mac Tickets filter defaults all except Done, keeps Cancelled. Allow Done and Select All. Hide done parents by default without losing open descendants, preserve sorting, counts, collapsing and existing explicit subset context. Verify focused tests including all-done state and switching. Only TicketPage.swift, ProjectWindow.swift, tests.",
+  "id" : "hide-done-mac",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "main-release",
+  "status" : "done",
+  "title" : "Hide completed tickets by default on Mac",
+  "updatedAt" : "2026-12-27T02:50:14.431Z"
+}

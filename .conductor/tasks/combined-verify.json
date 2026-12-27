@@ -1,15 +1,17 @@
 {
+  "assignee" : "worker-9a81d6f6-734",
   "createdAt" : "2026-12-27T01:13:50.747Z",
   "dependencies" : [
-    "combined-mp"
+    "assemble-mobile",
+    "cleanup-port"
   ],
-  "details" : "Debug and release checks, explain baseline failures, validate bundle.",
+  "details" : "Integrate /private/tmp/cleanup-port-8T3PHWCy.patch preserving guards and main changes. Run offline debug and release checks across assembled candidate. Explain skips, package and verify signed preview. Preserve main and current app. Recheck the Mac composer preview sheet with a window-backed hosted fixture if available. Previous fixture was non-key with window number 0. Distinguish button activation from sheet presentation and report any unresolved limitation.",
   "id" : "combined-verify",
   "labels" : [
-
+    "P1"
   ],
   "parentID" : "combined-build",
-  "status" : "todo",
+  "status" : "done",
   "title" : "Run combined tests and build one usable candidate",
-  "updatedAt" : "2026-12-27T01:13:50.748Z"
+  "updatedAt" : "2026-12-27T02:51:30.947Z"
 }

@@ -1,0 +1,16 @@
+{
+  "assignee" : "worker-9a81d6f6-734",
+  "createdAt" : "2026-12-27T01:37:15.543Z",
+  "dependencies" : [
+    "reply-chat"
+  ],
+  "details" : "Port de46635 to f6c73fc. Own reply core, prompt and Mac UI, no mobile files. Keep ProjectEngine.submit(_:to:files:steer:replyingTo:) and TranscriptItem.reply API. Place reply.promptContext before label outside cache, avoid duplicate report while advancing cursor. Test main, queued and steering cases. Coordinate API with mobile replies and provide landing notes for audience filtering at lookup/send/display/jump and overlapping links. No hidden excerpts or attachment contents.",
+  "id" : "reply-integrate",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "replies",
+  "status" : "done",
+  "title" : "Port Mac replies and prompt delivery to the candidate",
+  "updatedAt" : "2026-12-27T02:29:12.260Z"
+}

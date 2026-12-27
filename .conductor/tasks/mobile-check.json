@@ -1,0 +1,20 @@
+{
+  "assignee" : "worker-9a81d6f6-734",
+  "createdAt" : "2026-12-27T01:26:36.339Z",
+  "dependencies" : [
+    "mobile-core",
+    "mobile-link",
+    "mobile-app",
+    "mobile-mac",
+    "artifact-check"
+  ],
+  "details" : "Use mobile service integration notes /private/tmp/phone-core-mp.patch after review. Preserve refreshMobileAccess in publish and invalidate upon shutdown and authority changes incl pending pairing, lifetimeID decision and mayRun guard. Test local pairing, reads, controls, revocation, stale approvals, solo to joined and bundled web UI.",
+  "id" : "mobile-check",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "mobile",
+  "status" : "done",
+  "title" : "Integrate and test mobile remote control",
+  "updatedAt" : "2026-12-27T01:54:27.233Z"
+}

@@ -1,0 +1,16 @@
+{
+  "assignee" : "worker-1461de37-3e7",
+  "createdAt" : "2026-12-27T02:31:10.541Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Local fixture Remove passed, retaining exactly one provider image. Preview remained inconclusive in a non-key window numbered 0. See /private/tmp/mac-image-controls.PBfZAL.",
+  "id" : "mac-image-controls",
+  "labels" : [
+    "P2"
+  ],
+  "parentID" : "image-input",
+  "status" : "done",
+  "title" : "Verify preview and Remove via local window events",
+  "updatedAt" : "2026-12-27T02:34:28.145Z"
+}

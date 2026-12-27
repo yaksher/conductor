@@ -1,0 +1,19 @@
+{
+  "assignee" : "worker-9a81d6f6-734",
+  "createdAt" : "2026-12-27T01:21:10.229Z",
+  "dependencies" : [
+    "artifact-index",
+    "artifact-inspector",
+    "chat-media",
+    "combined-context"
+  ],
+  "details" : "Integrate artifact branch. Test pins/history/media, main-only paste and side-chat isolation. Filter TicketAgents by state.isCurrentMember(agent); match remote ticket assignee against snapshot.multiplayer.agents, show name/role/status/machine via peers, link to Multiplayer sheet. Local workers navigate to transcript.",
+  "id" : "artifact-check",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "artifacts",
+  "status" : "done",
+  "title" : "Verify artifact flows and integrate into combined build",
+  "updatedAt" : "2026-12-27T01:49:36.134Z"
+}

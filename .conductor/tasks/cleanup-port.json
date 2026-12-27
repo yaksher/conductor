@@ -1,0 +1,16 @@
+{
+  "assignee" : "worker-5a7118b0-dba",
+  "createdAt" : "2026-12-27T02:23:49.346Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Prepare candidate port of main 5b45b85 on f6c73fc. Ensure safe behavior with multiplayer, active side reads, shared workers, queued or paused work, unmerged/dirty trees. Verify real Git cleanup in disposable fixtures only. Preserve branch/history. No actual project worktree deletion. No restoring HANDOFF.md or its README reference.",
+  "id" : "cleanup-port",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "combined-build",
+  "status" : "done",
+  "title" : "Reconcile automatic cleanup with active sessions and shared slots",
+  "updatedAt" : "2026-12-27T02:31:10.544Z"
+}

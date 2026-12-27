@@ -1,0 +1,16 @@
+{
+  "assignee" : "worker-be616f4f-ed0",
+  "createdAt" : "2026-12-27T01:26:36.339Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Explicit opt-in, TLS, authenticated pairing, expiry/revocation, replay protection and remote access checks. No public deployment.",
+  "id" : "mobile-link",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "mobile",
+  "status" : "done",
+  "title" : "Pair and revoke devices over encrypted connections",
+  "updatedAt" : "2026-12-27T01:37:27.042Z"
+}

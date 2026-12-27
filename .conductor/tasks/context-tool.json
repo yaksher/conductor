@@ -1,0 +1,16 @@
+{
+  "assignee" : "worker-b22d17ee-576",
+  "createdAt" : "2026-12-27T01:17:36.005Z",
+  "dependencies" : [
+
+  ],
+  "details" : "New sessions get initial state. Deduplicate unchanged sections, track successful delivery, test retries/resume and tool availability.",
+  "id" : "context-tool",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "prompt-context",
+  "status" : "done",
+  "title" : "Implement change-only context delivery and query tool",
+  "updatedAt" : "2026-12-27T01:24:31.502Z"
+}

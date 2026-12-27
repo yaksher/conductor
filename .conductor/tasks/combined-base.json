@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-9a81d6f6-734",
   "createdAt" : "2026-12-27T01:13:50.747Z",
   "dependencies" : [
 
@@ -9,7 +10,7 @@
     "P1"
   ],
   "parentID" : "combined-build",
-  "status" : "todo",
+  "status" : "done",
   "title" : "Prepare candidate with model controls and policy",
-  "updatedAt" : "2026-12-27T01:13:50.748Z"
+  "updatedAt" : "2026-12-27T01:15:02.219Z"
 }

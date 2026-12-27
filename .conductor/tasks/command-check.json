@@ -5,13 +5,13 @@
     "command-explain",
     "side-chat-ui"
   ],
-  "details" : "Check independent histories, scoped context, cancellation, error handling, no tool use, approval controls and lifetime. Debug/release suites and candidate.",
+  "details" : "Reverified shared feature branch conductor/command-explanation-05af845a-edc at 7ae61e9 with no source changes. Both debug and release: Core 121 passed, 5 opt-in live skipped; Kit 30 passed, 2 existing WebKit rule failures reproduced on the primary baseline under this sandbox. Existing tests verify scoped independent histories, fake-RPC tool isolation, retry, cancellation, timeout, close/shutdown reaping and exact approval lifetime. A standalone offline probe filled the sole worker slot, kept a second worker queued, completed a command explanation and confirmed no approval decision was sent. It also verified a recycled RPC ID rejects the stale card for both explanation and decision, and the current card still responds. Release binaries built with writable local caches and dSYMs omitted. The package script stopped at iconutil; the candidate was completed with its existing icon, and dist/Conductor.app in the shared feature checkout passes strict deep signature verification. No live account, installation, source changes or merges. Shared one-off scheduler integration remains slot-explanations.",
   "id" : "command-check",
   "labels" : [
     "P2"
   ],
   "parentID" : "command-help",
-  "status" : "todo",
+  "status" : "done",
   "title" : "Verify general side chats and approval entry points",
-  "updatedAt" : "2026-12-27T01:09:23.362Z"
+  "updatedAt" : "2026-12-27T01:26:36.339Z"
 }
