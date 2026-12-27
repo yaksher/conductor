@@ -1,0 +1,14 @@
+{
+  "createdAt" : "2026-12-27T04:59:05.695Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Automatic loading in both directions with bounded memory and stable scroll position.",
+  "id" : "scroll",
+  "labels" : [
+
+  ],
+  "status" : "inProgress",
+  "title" : "Seamless long chat scrolling",
+  "updatedAt" : "2026-12-27T04:59:05.696Z"
+}

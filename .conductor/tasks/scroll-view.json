@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T04:59:05.695Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Prefetch pages in both directions, evict distant payloads, stable computed offsets with variable heights, avoid lag during live events. Test long histories, resizing, jumps, streaming and redaction.",
+  "id" : "scroll-view",
+  "labels" : [
+
+  ],
+  "parentID" : "scroll",
+  "status" : "todo",
+  "title" : "Virtualize Mac transcript and preserve visible anchor",
+  "updatedAt" : "2026-12-27T04:59:05.696Z"
+}

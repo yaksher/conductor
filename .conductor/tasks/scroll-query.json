@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-27T04:59:05.695Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Indexed keyset reads before and after with audience filters, bounded sizes, cursor correctness tests.",
+  "id" : "scroll-query",
+  "labels" : [
+
+  ],
+  "parentID" : "scroll",
+  "status" : "todo",
+  "title" : "Bidirectional paged transcript API",
+  "updatedAt" : "2026-12-27T04:59:05.696Z"
+}

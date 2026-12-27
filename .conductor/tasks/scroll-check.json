@@ -1,0 +1,16 @@
+{
+  "createdAt" : "2026-12-27T04:59:05.695Z",
+  "dependencies" : [
+    "scroll-view",
+    "scroll-query"
+  ],
+  "details" : "P1. Integrate startup repair and scroll changes, run regression suite and native long-history checks measuring viewport continuity and memory. Separate signed build.",
+  "id" : "scroll-check",
+  "labels" : [
+
+  ],
+  "parentID" : "scroll",
+  "status" : "todo",
+  "title" : "Verify long transcript behavior and stage app",
+  "updatedAt" : "2026-12-27T04:59:05.696Z"
+}
