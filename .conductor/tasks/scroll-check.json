@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-b9f132d2-993",
   "createdAt" : "2026-12-27T04:59:05.695Z",
   "dependencies" : [
     "scroll-view",
@@ -12,5 +13,5 @@
   "parentID" : "scroll",
   "status" : "todo",
   "title" : "Verify long transcript behavior and stage app",
-  "updatedAt" : "2026-12-27T04:59:05.696Z"
+  "updatedAt" : "2026-12-27T05:26:26.640Z"
 }
