@@ -7,7 +7,7 @@
     "mobile-mac",
     "artifact-check"
   ],
-  "details" : "Verify with local simulated devices, denial and session lifecycle, combined remote role restrictions, UI and packaging.",
+  "details" : "Integrate mobile using candidate PendingApproval.lifetimeID and respond(lifetimeID:), gate with mayRun and bind to engine, multiplayer.generation plus mode/participation. Test pairing, reads/controls, revocation, stale approvals and role/session changes including solo to joined. Verify bundled app UI and local connection.",
   "id" : "mobile-check",
   "labels" : [
     "P1"
@@ -15,5 +15,5 @@
   "parentID" : "mobile",
   "status" : "todo",
   "title" : "Integrate and test mobile remote control",
-  "updatedAt" : "2026-12-27T01:26:36.340Z"
+  "updatedAt" : "2026-12-27T01:28:26.456Z"
 }
