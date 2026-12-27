@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-68fa17f4-c61",
   "createdAt" : "2026-12-27T01:01:02.831Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "multiplayer",
   "status" : "todo",
   "title" : "Build authenticated TLS and SSH session transport",
-  "updatedAt" : "2026-12-27T01:01:02.832Z"
+  "updatedAt" : "2026-12-27T01:01:11.652Z"
 }
