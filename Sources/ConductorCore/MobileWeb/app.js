@@ -1,0 +1,556 @@
+"use strict";
+
+// All server strings, including command lines and agent reports, are text.
+const $ = id => document.getElementById(id);
+function el(tag, className, ...children) {
+  const element = document.createElement(tag);
+  element.className = className;
+  element.append(...children);
+  return element;
+}
+function button(label, handler, cls = "") {
+  const b = el("button", cls, label);
+  b.type = "button";
+  b.onclick = handler;
+  return b;
+}
+const paths = {
+  Chats: "M21 14a4 4 0 0 1-4 4H9l-6 4V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4ZM8 9h8m-8 4h5",
+  Tickets: "M4 4h16v5a3 3 0 0 0 0 6v5H4v-5a3 3 0 0 0 0-6ZM14 5v2m0 4v2m0 4v2",
+  Board: "M3 4h18v7H3zM3 15h8v5H3zm12 0h6v5h-6z",
+  Review: "M12 2 3 6v5q0 7 9 11 9-4 9-11V6ZM8 12l3 3 5-6",
+  back: "m15 5-7 7 7 7", close: "m6 6 12 12M6 18 18 6", next: "m9 6 6 6-6 6",
+  search: "M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0ZM16 16l5 5",
+  connection: "M2 4h20v13H2zM12 17v3m-5 0h10", controls: "M4 6h4m4 0h8M4 18h8m4 0h4M4 12h10m4 0h2M9 4v4m6 2v4m-2 2v4",
+  agent: "M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM4 21q0-7 8-7t8 7"
+};
+function icon(name, size = 22) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const path = document.createElementNS(svg.namespaceURI, "path");
+  for (const [key, value] of Object.entries({
+    viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 1.8,
+    "stroke-linecap": "round", "stroke-linejoin": "round", width: size, height: size, "aria-hidden": true
+  })) svg.setAttribute(key, value);
+  path.setAttribute("d", paths[name]);
+  svg.append(path);
+  return svg;
+}
+
+const sheet = document.querySelector("dialog");
+const viewport = $("screen");
+const content = $("content");
+const drafts = new Map();
+const encoder = new TextEncoder();
+const bytes = text => encoder.encode(text).length;
+const title = text => text === "todo" ? "To do" : text.charAt(0).toUpperCase() + text.slice(1).replace(/([a-z])([A-Z])/g, "$1 $2");
+const dateTime = time => new Date(time * 1000).toLocaleString([], {dateStyle:"short", timeStyle:"short"});
+let snapshot, expiresAt, selected, reviewed, pollTimer, expiryTimer, latestPage;
+let tab = "Chats", audience = "forYou", entries = [], before, connected = false, busy = false;
+let generation = 0, failures = 0;
+
+function thread(id = selected) {
+  return snapshot?.threads.find(item => item.id === id);
+}
+function present(heading, ...nodes) {
+  $("dialog-title").textContent = heading;
+  $("detail").replaceChildren(...nodes);
+  sheet.showModal();
+  sheet.scrollTop = 0;
+  $("close").focus();
+}
+function dismiss() {
+  reviewed = null;
+  sheet.close();
+  $("detail").replaceChildren();
+}
+function notice(message) {
+  $("notice").hidden = !message;
+  $("notice").replaceChildren();
+  if (message) $("notice").append(el("span", "grow", message), button("Dismiss", () => notice("")));
+}
+
+// Each HTTP request gets a fresh nonce. Mutations are never retried automatically.
+class Rejected extends Error {}
+async function post(path, data = {}) {
+  const body = JSON.stringify(data);
+  if (bytes(body) > 16384) throw new Rejected("Shorten this message before sending.");
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  try {
+    const response = await fetch(path, {
+      method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error",
+      headers: { "Content-Type": "application/json", "X-Request-ID": crypto.randomUUID() },
+      body, signal: controller.signal
+    });
+    if (!response.ok) {
+      const error = new Rejected(response.status === 429 ? "Request limit reached. Pair again with a new code from your Mac."
+        : response.status === 401 ? "This pairing has ended. Get a new code on your Mac."
+        : "Your Mac refused the request. Check Mobile Control and try again.");
+      error.status = response.status;
+      throw error;
+    }
+    return await response.json();
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+async function api(action, fields) {
+  const id = crypto.randomUUID();
+  const result = await post("/api", {id, action, ...fields});
+  if (result.id !== id) throw new Error("Unexpected response");
+  if (!result.ok) throw new Rejected(result.error || "The request was declined.");
+  return result;
+}
+function reset() {
+  generation++;
+  clearTimeout(pollTimer);
+  clearTimeout(expiryTimer);
+  dismiss();
+  notice("");
+  drafts.clear();
+  snapshot = selected = before = expiresAt = latestPage = null;
+  entries = [];
+  connected = busy = false;
+  failures = 0;
+  tab = "Chats";
+  audience = "forYou";
+  for (const id of ["project", "subtitle", "network", "content", "hint", "badge"]) $(id).replaceChildren();
+  for (const id of ["message", "code", "search"]) $(id).value = "";
+  $("message").placeholder = "";
+  $("pair").reset();
+  $("pair-button").disabled = false;
+  $("workspace").hidden = $("retry").hidden = $("pair").hidden = true;
+  $("start").hidden = $("connecting").hidden = false;
+  $("connecting").textContent = "Connecting to your Mac…";
+}
+function showPair(message = "") {
+  reset();
+  $("connecting").hidden = true;
+  $("pair").hidden = false;
+  pairError(message);
+}
+function pairError(text) {
+  $("pair-error").textContent = text;
+  $("pair-error").hidden = !text;
+}
+async function connect(pairing = false) {
+  const current = ++generation;
+  const code = $("code").value.replace(/[\s-]/g, "").toUpperCase();
+  const name = $("name").value.trim();
+  if (pairing) {
+    if (!name || bytes(name) > 64) return pairError("Enter a device name up to 64 bytes.");
+    if (!/^[A-Z0-9]{26}$/.test(code)) return pairError("Enter all 26 characters of the pairing code.");
+    pairError("");
+  }
+  $("retry").hidden = true;
+  $("pair-button").disabled = true;
+  $("connecting").textContent = "Connecting to your Mac…";
+  try {
+    const response = await (pairing ? post("/pair", {name, code}) : post("/session"));
+    if (generation !== current) return;
+    expiresAt = response.expiresAt;
+    // Clear a disconnected screen at the end of its pairing, even if no
+    // subsequent poll reaches the Mac. The server enforces its own deadline.
+    expiryTimer = setTimeout(() => showPair("Pairing expired. Get a new code on your Mac."),
+      Math.min(12 * 60 * 60 * 1000, expiresAt * 1000 - Date.now()));
+    $("code").value = "";
+    await refresh();
+  } catch (error) {
+    if (generation !== current) return;
+    $("pair-button").disabled = false;
+    if (error.status === 401 && !pairing) return showPair();
+    if (error.status === 429) return showPair(error.message);
+    const reason = error instanceof Rejected ? error.message : "Can’t reach your Mac. Check that it’s awake and Mobile Control is on.";
+    if (pairing) {
+      pairError(error.status === 401 ? "That code is invalid or expired. Get a new code on your Mac." : reason);
+    } else {
+      $("connecting").textContent = reason;
+      $("retry").hidden = false;
+    }
+  }
+}
+async function signOut() {
+  if (busy) return;
+  busy = true;
+  const current = ++generation;
+  dismiss();
+  updateComposer();
+  try {
+    await post("/logout");
+    if (current === generation) showPair("Disconnected. Use a new code to pair again.");
+  } catch (error) {
+    if (current !== generation) return;
+    if (error.status === 401) return showPair();
+    busy = false;
+    notice("Couldn’t confirm sign-out. Revoke this phone on your Mac or try again.");
+    refresh();
+  }
+}
+function connectionInfo() {
+  present("Connection", el("strong", "", snapshot.project), el("p", "", location.host),
+    el("p", "", "This pairing expires " + dateTime(expiresAt) + "."),
+    el("h3", "", "Add to Home Screen"),
+    el("p", "", "On iPhone, use Share in Safari. On Android, open Chrome’s menu. Choose Add to Home Screen and pair again if prompted."),
+    button("Refresh now", () => { dismiss(); refresh(); }),
+    button("Disconnect this phone", signOut, "error"));
+}
+
+function schedule() {
+  clearTimeout(pollTimer);
+  if (!document.hidden && expiresAt) {
+    pollTimer = setTimeout(() => refresh(), Math.min(30000, 3000 * 2 ** failures));
+  }
+}
+function offline(error) {
+  if (error.status === 401 || error.status === 429) return showPair(error.message);
+  connected = false;
+  failures++;
+  if (reviewed) dismiss();
+  const message = error instanceof Rejected ? error.message : "Connection lost. Reconnecting…";
+  if (!snapshot) {
+    $("connecting").hidden = false;
+    $("pair").hidden = true;
+    $("connecting").textContent = message;
+    $("retry").hidden = false;
+  } else {
+    $("network").hidden = false;
+    $("network").replaceChildren(el("span", "grow", message), button("Retry", () => refresh()));
+    $("connection").classList.add("offline");
+    renderHeader();
+  }
+  schedule();
+}
+
+// Ignore reads that return after navigation, sign-out or a newer request.
+async function refresh(older = false) {
+  if (busy || !expiresAt) return;
+  clearTimeout(pollTimer);
+  const current = ++generation;
+  try {
+    const {snapshot: next} = await api("snapshot");
+    if (current !== generation) return;
+    const changed = !equal(snapshot, next);
+    snapshot = next;
+    if (selected && !thread()) {
+      navigate("Chats");
+      notice("This chat is no longer available.");
+      return;
+    }
+    if (reviewed && !stillValid(reviewed)) {
+      dismiss();
+      notice("This request changed on your Mac. Review the latest state.");
+    }
+    let page;
+    if (selected || tab === "Board") {
+      page = await api(selected ? "history" : "board", {
+        agentID: selected || undefined, before: older ? before : undefined,
+        audience: selected === "main" ? audience : undefined
+      });
+      if (current !== generation) return;
+    }
+    failures = 0;
+    connected = true;
+    $("workspace").hidden = false;
+    $("start").hidden = $("network").hidden = true;
+    $("connection").classList.remove("offline");
+    renderHeader();
+    if (page) renderFeed(page, older);
+    else if (changed || !content.childElementCount) renderList();
+    schedule();
+  } catch (error) {
+    if (current === generation) offline(error);
+  }
+}
+
+function navigate(section, id) {
+  dismiss();
+  tab = section;
+  selected = id;
+  $("search").value = "";
+  $("message").value = drafts.get(id) || "";
+  entries = [];
+  before = latestPage = null;
+  viewport.scrollTop = 0;
+  content.replaceChildren();
+  renderHeader();
+  if (selected || tab === "Board") content.append(el("p", "card", "Loading…"));
+  else renderList();
+  viewport.focus({preventScroll:true});
+  refresh();
+}
+function renderHeader() {
+  const agent = thread();
+  $("mark").hidden = $("heading").hidden = document.querySelector("nav").hidden = !!agent;
+  $("controls").hidden = $("back").hidden = $("composer").hidden = !agent;
+  $("audience").hidden = selected !== "main";
+  for (const option of $("audience").children) option.setAttribute("aria-pressed", String(audience === option.id));
+  $("project").textContent = agent?.name || snapshot.project;
+  $("subtitle").textContent = agent ? [snapshot.project, agent.status, agent.queued ? agent.queued + " queued" : ""].filter(Boolean).join(" · ")
+    : failures ? "Offline" : snapshot.paused ? "Project paused" : snapshot.ready ? "Connected to Mac" : "Waiting for Codex";
+  $("title").textContent = tab;
+  const search = $("search");
+  search.parentElement.hidden = !["Chats", "Tickets"].includes(tab);
+  search.placeholder = tab === "Chats" ? "Find an agent" : "Find a ticket";
+  search.setAttribute("aria-label", search.placeholder);
+  for (const item of document.querySelectorAll("nav button")) {
+    if (item.dataset.tab === tab) item.setAttribute("aria-current", "page");
+    else item.removeAttribute("aria-current");
+  }
+  $("badge").textContent = snapshot.approvals.length;
+  $("badge").hidden = !snapshot.approvals.length;
+  updateComposer();
+}
+function empty(symbol, heading, description) {
+  return el("div", "empty", icon(symbol), el("h2", "", heading), el("p", "", description));
+}
+function row(name, description, select, leading, trailing) {
+  const text = el("div", "grow", el("strong", "", name), el("small", "", description));
+  const item = select ? button(text, select, "row") : el("div", "row", text);
+  if (leading) item.prepend(leading);
+  if (trailing) item.append(trailing);
+  if (select) item.append(icon("next", 16));
+  return item;
+}
+function renderList() {
+  const query = $("search").value.trim().toLocaleLowerCase();
+  const matches = (...parts) => parts.join(" ").toLocaleLowerCase().includes(query);
+  const groups = new Map();
+  function add(heading, node) {
+    if (!groups.has(heading)) groups.set(heading, el("div", "group"));
+    groups.get(heading).append(node);
+  }
+  content.replaceChildren();
+  if (tab === "Chats") {
+    for (const agent of snapshot.threads) {
+      if (!matches(agent.name, agent.role, agent.status)) continue;
+      const main = agent.role === "conductor";
+      const avatar = main ? $("mark").cloneNode() : el("span", "avatar", icon("agent"));
+      avatar.removeAttribute("id");
+      const info = [main ? "Project lead" : title(agent.role), agent.queued ? agent.queued + " queued" : "", drafts.get(agent.id) ? "Draft" : ""];
+      const status = el("span", "status" + (agent.paused ? " waiting" : agent.running ? " active" : ""), agent.status);
+      add(main ? "Main chat" : "Agents", row(agent.name, info.filter(Boolean).join(" · "),
+        () => navigate("Chats", agent.id), avatar, status));
+    }
+  } else if (tab === "Tickets") {
+    for (const ticket of snapshot.tickets) {
+      const owner = ticket.assignee && thread(ticket.assignee);
+      const author = owner?.name || ticket.assignee || "Unassigned";
+      if (matches(ticket.id, ticket.title, author, title(ticket.status))) {
+        add(title(ticket.status), row(ticket.title, ticket.id + " · " + author,
+          owner ? () => navigate("Chats", owner.id) : null));
+      }
+    }
+  } else {
+    for (const request of snapshot.approvals) {
+      const agent = thread(request.agentID);
+      if (!agent) continue;
+      const item = row(agent.name, request.command, () => review(agent, request), el("span", "avatar", icon("Review")));
+      item.querySelector("small").className = "preview";
+      add("Pending commands", item);
+    }
+  }
+  const order = tab === "Chats" ? ["Main chat", "Agents"] : [...groups.keys()];
+  for (const label of order) {
+    const group = groups.get(label);
+    if (group) content.append(el("h3", "", label === "Main chat" ? label : label + " · " + group.childElementCount), group);
+  }
+  if (!groups.size) {
+    const words = query ? ["No matches", "Try another name or clear the search."]
+      : tab === "Review" ? ["Nothing to review", "Only eligible commands appear here when approvals are enabled. Check your Mac for other requests."]
+      : tab === "Chats" ? ["No chats yet", "Open a project chat on your Mac to get started."]
+      : ["No tickets yet", "New tickets will appear here as the team plans its work."];
+    content.append(empty(tab, ...words));
+  }
+  if (snapshot.truncated) content.append(el("p", "card", "Only part of this project is shown. Open Conductor on your Mac for the full list."));
+}
+
+// Preserve the scroll anchor while paging back and follow new messages only
+// when already at the bottom. Replace overlapping history to pick up streams.
+function renderFeed(page, older) {
+  const batch = page.history || page.board;
+  const first = entries.length === 0 && !before;
+  const bottom = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 60;
+  const height = viewport.scrollHeight;
+  const top = viewport.scrollTop;
+  let next, cursor = page.before;
+  if (older) {
+    next = [...batch, ...entries];
+  } else {
+    // A page containing only tool activity can have a cursor and zero visible
+    // messages. A repeat poll must not erase earlier pages the user opened.
+    if (latestPage && equal(latestPage.batch, batch) && latestPage.before === cursor) return;
+    latestPage = {batch, before: cursor};
+    const overlap = batch.length ? entries.findIndex(entry => entry.id === batch[0].id) : -1;
+    if (overlap > 0 || (overlap === 0 && !before)) {
+      next = [...entries.slice(0, overlap), ...batch];
+      cursor = before;
+    } else next = batch;
+  }
+  if (!first && before === cursor && equal(entries, next)) return;
+  entries = next;
+  before = cursor;
+  content.replaceChildren();
+  if (before) content.append(button("Load earlier " + (selected ? "messages" : "posts"), () => refresh(true), "more"));
+  if (!entries.length) {
+    content.append(selected ? empty("Chats", "No messages here", "Only conversation text appears on your phone. Check your Mac for tools and files.")
+      : empty("Board", "No posts yet", "Public updates between agents will appear here."));
+  }
+  for (const entry of entries) {
+    const author = selected ? (entry.kind === "user" ? "You" : entry.kind === "assistant" ? thread().name : title(entry.kind))
+      : (thread(entry.sender)?.name || entry.sender) + (entry.recipient ? " → " + (thread(entry.recipient)?.name || entry.recipient) : "");
+    const item = el("article", selected ? "bubble " + entry.kind : "card",
+      el("small", "", author + " · " + dateTime(entry.timestamp) + (entry.streaming ? " · Writing…" : "")),
+      el("div", "copy", entry.text));
+    if (entry.truncated) item.append(el("small", "", "Open on your Mac for the full text."));
+    if (entry.tags?.length) item.append(el("div", "tags", entry.tags.map(tag => "#" + tag).join(" ")));
+    content.append(item);
+  }
+  if (older) viewport.scrollTop = top + viewport.scrollHeight - height;
+  else viewport.scrollTop = first || bottom ? viewport.scrollHeight : top;
+}
+
+// JSONEncoder need not preserve property order.
+function equal(a, b) {
+  const stable = (_, value) => value && typeof value === "object" && !Array.isArray(value)
+    ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value;
+  return JSON.stringify(a, stable) === JSON.stringify(b, stable);
+}
+function stillValid({agent, approval}) {
+  return thread(agent.id)?.revision === agent.revision &&
+    (!approval || snapshot.approvals.some(item => equal(item, approval)));
+}
+async function perform(action, agent, fields = {}) {
+  if (busy || !connected) return;
+  if (!stillValid({agent}) || !agent.actions.includes(action)) {
+    dismiss();
+    return notice("This chat changed. Review it and try again.");
+  }
+  const current = ++generation;
+  busy = true;
+  clearTimeout(pollTimer);
+  dismiss();
+  notice("");
+  updateComposer();
+  try {
+    await api(action, {agentID: agent.id, revision: agent.revision, ...fields});
+    if (current !== generation) return;
+    if (fields.text && drafts.get(agent.id) === fields.text) {
+      drafts.delete(agent.id);
+      if (selected === agent.id) $("message").value = "";
+    }
+  } catch (error) {
+    if (current !== generation) return;
+    if (error.status === 401 || error.status === 429) return showPair(error.message);
+    notice(error instanceof Rejected ? error.message : "No confirmation from your Mac. Check the latest activity before trying again.");
+  } finally {
+    if (current === generation) {
+      busy = connected = false;
+      updateComposer();
+      refresh();
+    }
+  }
+}
+function updateComposer() {
+  const agent = thread();
+  if (!agent) return;
+  const can = action => agent.actions.includes(action);
+  const input = $("message");
+  const steering = can("steer");
+  const allowed = steering || can("send");
+  const tooLong = bytes(input.value) > 8192;
+  $("send").textContent = steering ? "Steer" : agent.running ? "Queue" : "Send";
+  $("send").disabled = busy || !connected || !allowed || !input.value.trim() || tooLong;
+  $("controls").disabled = busy || !connected;
+  input.placeholder = allowed ? "Message " + agent.name : "Read-only chat";
+  input.readOnly = !allowed;
+  $("hint").textContent = tooLong ? "Shorten your message to 8,192 bytes or less."
+    : !allowed ? can("resume") ? "Use chat controls to resume this agent." : "Chat unavailable. Check the project on your Mac."
+    : steering ? "Steer the current turn or queue a follow-up in chat controls."
+    : agent.running ? "Queued messages start after this turn." : "";
+}
+function controls() {
+  const agent = thread();
+  reviewed = {agent};
+  const nodes = [el("strong", "", agent.name), el("p", "", agent.status + " · " + agent.queued + " queued")];
+  const can = action => agent.actions.includes(action);
+  const draft = drafts.get(agent.id);
+  if (can("send") && can("steer") && draft?.trim() && bytes(draft) <= 8192) {
+    nodes.push(button("Queue as a new turn", () => perform("send", agent, {text: draft})));
+  }
+  if (can("resume")) nodes.push(button("Resume agent", () => perform("resume", agent)));
+  if (can("pause")) nodes.push(button("Pause agent", () => perform("pause", agent)));
+  if (can("stop")) nodes.push(button("Stop turn…", () => {
+    present("Stop this turn?", el("strong", "", agent.name), el("p", "", "Interrupt this agent and discard the active request. Changes already made will remain."),
+      button("Stop turn", () => perform("stop", agent), "error"), button("Cancel", dismiss));
+  }, "error"));
+  for (const approval of snapshot.approvals.filter(item => item.agentID === agent.id)) {
+    nodes.push(button("Review command", () => review(agent, approval)));
+  }
+  if (nodes.length === 2) nodes.push(el("p", "", "No actions are available for this agent."));
+  present("Chat controls", ...nodes);
+}
+function review(agent, approval) {
+  if (!connected || busy) return notice("Wait for a connection before reviewing.");
+  reviewed = {agent, approval};
+  const nodes = [el("strong", "", agent.name), el("small", "", snapshot.project + " · " + agent.id)];
+  if (approval.reason) nodes.push(el("h3", "", "Reason"), el("div", "copy", approval.reason));
+  if (approval.cwd) nodes.push(el("h3", "", "Working directory"), el("pre", "", approval.cwd));
+  nodes.push(el("h3", "", "Command"), el("pre", "", approval.command),
+    el("p", "", "Allowing this request lets the agent run this command once on your Mac."));
+  for (const action of ["approve", "decline"]) {
+    if (agent.actions.includes(action)) {
+      nodes.push(button(action === "approve" ? "Allow once" : "Decline",
+        () => perform(action, agent, {approvalID: approval.id}), action === "approve" ? "primary" : "error"));
+    }
+  }
+  present("Review command", ...nodes);
+}
+
+for (const section of ["Chats", "Tickets", "Board", "Review"]) {
+  const item = button(section, () => navigate(section));
+  item.dataset.tab = section;
+  item.prepend(icon(section));
+  if (section === "Review") {
+    const badge = el("span", "badge");
+    badge.id = "badge";
+    item.append(badge);
+  }
+  document.querySelector("nav").append(item);
+}
+for (const id of ["back", "controls", "connection", "close"]) $(id).append(icon(id));
+$("search").parentElement.prepend(icon("search", 18));
+$("search").oninput = renderList;
+for (const option of $("audience").children) {
+  option.onclick = () => {
+    if (audience === option.id) return;
+    audience = option.id;
+    navigate("Chats", selected);
+  };
+}
+$("back").onclick = () => navigate("Chats");
+$("connection").onclick = connectionInfo;
+$("controls").onclick = controls;
+$("close").onclick = dismiss;
+sheet.oncancel = dismiss;
+$("message").oninput = () => {
+  drafts.set(selected, $("message").value);
+  updateComposer();
+};
+$("composer").onsubmit = event => {
+  event.preventDefault();
+  if (!$("send").disabled) {
+    const agent = thread();
+    perform(agent.actions.includes("steer") ? "steer" : "send", agent, {text: $("message").value});
+  }
+};
+$("pair").onsubmit = event => { event.preventDefault(); connect(true); };
+$("retry").onclick = () => expiresAt ? refresh() : connect();
+window.addEventListener("online", () => { if (expiresAt) refresh(); });
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) clearTimeout(pollTimer);
+  else if (expiresAt) refresh();
+});
+window.addEventListener("pagehide", reset);
+window.addEventListener("pageshow", event => { if (event.persisted) connect(); });
+if (window.isSecureContext && crypto.randomUUID) connect();
+else $("connecting").textContent = "Open the HTTPS address shown on your Mac in a current version of Safari or Chrome.";

@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+  <meta name="theme-color" content="#f7f8fc" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#13141b" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Conductor">
+  <meta name="format-detection" content="telephone=no">
+  <title>Conductor</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icon-180.png">
+  <link rel="icon" href="/icon-192.png">
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <main id="start">
+    <div class="brand"><img src="/icon-180.png" width="34" height="34" alt="">Conductor</div>
+    <div id="connecting" role="status">Connecting to your Mac…</div>
+    <noscript>Enable JavaScript and reopen this page to pair your phone.</noscript>
+    <form id="pair" hidden autocomplete="off">
+      <div class="devices" aria-hidden="true">
+        <svg viewBox="0 0 264 122" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round">
+          <rect x="16" y="13" width="144" height="86" rx="8"/>
+          <path d="M4 99h168l-7 8H11Z" fill="currentColor"/>
+          <rect x="209" y="32" width="47" height="82" rx="8"/>
+          <path d="M227 39h11m-11 68h11" stroke-linecap="round"/>
+          <path class="signal" d="M172 60h26" stroke-width="5" stroke-linecap="round" stroke-dasharray="0 12"/>
+          <path class="signal" d="M226 72l5 5 9-11" stroke-linecap="round"/>
+        </svg>
+        <img src="/icon-180.png" width="45" height="45" alt="">
+      </div>
+      <h1>Pair with your Mac</h1>
+      <p>Open Mobile Control in Conductor on your Mac. Enter the code shown there within five minutes.</p>
+      <label for="name">Device name</label>
+      <input id="name" maxlength="64" required value="My phone" enterkeyhint="next">
+      <label for="code">Pairing code</label>
+      <input id="code" required placeholder="Paste or type your code" autocapitalize="characters" spellcheck="false" autocorrect="off" autocomplete="off" enterkeyhint="go" maxlength="64">
+      <p id="pair-error" class="error" role="alert" hidden></p>
+      <button class="primary" id="pair-button">Pair phone</button>
+      <small>Only pair with a Mac you trust. This phone can read project chats and direct agents.</small>
+    </form>
+    <button id="retry" class="primary" hidden>Try again</button>
+  </main>
+
+  <main id="workspace" hidden>
+    <header>
+      <img id="mark" src="/icon-180.png" width="34" height="34" alt="">
+      <button id="back" class="icon" aria-label="Back to chats" hidden></button>
+      <div class="grow"><strong id="project"></strong><small id="subtitle"></small></div>
+      <button id="controls" class="icon" aria-label="Chat controls" hidden></button>
+      <button id="connection" aria-label="Connection settings"></button>
+    </header>
+    <div id="network" hidden role="status"></div>
+    <div id="notice" hidden role="alert"></div>
+    <div id="audience" role="group" aria-label="Messages to show" hidden>
+      <button id="forYou">For You</button>
+      <button id="fullStream">Full Stream</button>
+    </div>
+    <section id="screen" tabindex="-1">
+      <div id="heading">
+        <h1 id="title"></h1>
+        <label class="search" hidden>
+          <input id="search" type="search" autocomplete="off" autocapitalize="off" spellcheck="false">
+        </label>
+      </div>
+      <div id="content"></div>
+    </section>
+    <nav aria-label="Project"></nav>
+    <form id="composer" hidden autocomplete="off">
+      <div class="compose">
+        <textarea id="message" aria-label="Message" rows="2" maxlength="8192" autocomplete="off"></textarea>
+        <button class="primary" id="send"></button>
+      </div>
+      <small id="hint"></small>
+    </form>
+  </main>
+
+  <dialog aria-labelledby="dialog-title">
+    <div class="sheet-title"><h2 id="dialog-title"></h2>
+      <button id="close" class="icon" aria-label="Close"></button>
+    </div>
+    <div id="detail"></div>
+  </dialog>
+</body>
+</html>

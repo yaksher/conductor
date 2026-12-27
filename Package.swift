@@ -12,7 +12,7 @@ let package = Package(
         .package(url: "https://github.com/mgriebling/SwiftMath.git", exact: "1.8.1")
     ],
     targets: [
-        .target(name: "ConductorCore"),
+        .target(name: "ConductorCore", resources: [.copy("MobileWeb")]),
         .target(name: "ConductorKit", dependencies: ["ConductorCore", .product(name: "SwiftMath", package: "SwiftMath")]),
         .executableTarget(name: "ConductorApp", dependencies: ["ConductorKit", "ConductorCore"]),
         .executableTarget(name: "ConductorCLI", dependencies: ["ConductorCore"]),
