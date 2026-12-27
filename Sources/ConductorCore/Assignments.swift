@@ -151,12 +151,14 @@ extension ProjectEngine {
         if message.origin == .assignment { message.parentAssignmentID = sender?.assignment?.id }
         let kind: TranscriptItem.Kind = switch message.origin {
         case .user: .user
-        case .direct: .direct
+        case .direct, .conductor: .direct
+        case .reportContext: throw ConductorError("Report context cannot start a turn.")
         case .result: .result
         case .assignment, .schedule: .assignment
         case .continuation: .notice
         }
         var item = TranscriptItem(id: message.id, agentID: id, kind: kind, text: fullResult ?? message.text, detail: sender?.path)
+        item.audience = message.origin == .conductor ? .conductor : (message.isForUser ? .user : .coordination)
         item.files = message.files
         item.linkedAgent = sender?.id
         item.author = message.author
@@ -164,7 +166,9 @@ extension ProjectEngine {
         if message.origin == .result { item.producingModel = sender?.actualModel ?? sender?.model.model }
         state.agents[id]?.queue.append(message)
         state.agents[id]?.lastActivity = Date()
-        if message.origin != .user { state.agents[id]?.hasUnread = true }
+        if message.origin != .user, id != Agent.mainID || item.isForUser {
+            state.agents[id]?.hasUnread = true
+        }
         do {
             let (saved, added) = try journal.transaction {
                 try journal.save(state)

@@ -410,11 +410,14 @@ final class DispatcherTests: XCTestCase {
         XCTAssertEqual(report.detail, helper.path)
         let posts = try await engine.posts()
         XCTAssertTrue(posts.isEmpty)
+        try await eventually { await provider.steers.count == 1 }
         let steers = await provider.steers
-        XCTAssertTrue(steers.isEmpty)
+        XCTAssertEqual(steers.first?.message.origin, .reportContext)
+        XCTAssertTrue(steers.first?.message.text.contains(report.text) == true)
+        XCTAssertTrue(steers.first?.message.text.contains(helper.id) == true)
         let final = String(repeating: "Analysis\n", count: 3_600) + "End of full result"
         try await provider.complete(helper.id, final)
-        try await eventually { await provider.steers.count == 1 }
+        try await eventually { await provider.steers.count == 2 }
         let all = try await engine.history("main")
         let summary = try XCTUnwrap(all.first { $0.kind == .result })
         XCTAssertEqual(summary.producingModel, "served-model")
@@ -437,10 +440,11 @@ final class DispatcherTests: XCTestCase {
         XCTAssertNil(status.run)
         XCTAssertTrue(status.queue.isEmpty)
         XCTAssertTrue(status.hasUnread)
-        let context = await engine.prompt(for: DispatchMessage("Thanks!", origin: .user), agent: status)
-        XCTAssertTrue(context.contains("Review complete."))
         try await provider.complete(lead.id, "Review complete.")
         try await eventually { await provider.turns.count == 2 }
+        let turns = await provider.turns
+        let context = await provider.receivedPrompts[turns[1].message.id]
+        XCTAssertTrue(context?.contains("Already shown to the user") == true)
         let entries = try await engine.history("main")
         XCTAssertEqual(entries.filter { $0.text == "Review complete." }.count, 1)
         XCTAssertEqual(entries.first { $0.kind == .report }?.producingModel, "test")

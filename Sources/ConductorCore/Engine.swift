@@ -64,6 +64,7 @@ public actor ProjectEngine {
     var suspendingCoordinatorThreads = Set<String>()
     var blockedWorkspaces = Set<String>()
     var turnAnswers: [String: String] = [:]
+    var pendingUserAnswers: [String: TranscriptItem] = [:]
     var lastReports: [String: String] = [:]
     var starting = Set<String>()
     var completedTurns = [String: [String]]()
@@ -99,7 +100,7 @@ public actor ProjectEngine {
                 // repeat an interrupted command after the process restarts.
                 agent.paused = true
                 agent.failure = "The previous session stopped mid-turn. Review the worktree before resuming."
-                if let steering = run.steering { agent.queue.insert(steering, at: 0) }
+                if let steering = run.steering, steering.origin != .reportContext { agent.queue.insert(steering, at: 0) }
                 agent.queue.insert(Self.continuation(run), at: 0)
                 agent.run = nil
                 recovered.agents[agent.id] = agent
@@ -295,8 +296,9 @@ public actor ProjectEngine {
         }
     }
 
-    public func history(_ agentID: String, before: Int64 = .max, limit: Int = 60) throws -> [TranscriptItem] {
-        let rows = try journal.history(agentID, before: before, limit: limit)
+    public func history(_ agentID: String, before: Int64 = .max, limit: Int = 60,
+                        forUserOnly: Bool = false) throws -> [TranscriptItem] {
+        let rows = try journal.history(agentID, before: before, limit: limit, forUserOnly: forUserOnly)
         return rows.map { row in
             if let live = streams[streamKey(agentID, row.id)] { return live }
             if row.streaming {
@@ -310,9 +312,9 @@ public actor ProjectEngine {
         }
     }
 
-    public func search(_ text: String, agentID: String? = nil) throws -> [TranscriptItem] {
+    public func search(_ text: String, agentID: String? = nil, forUserOnly: Bool = false) throws -> [TranscriptItem] {
         try Task.checkCancellation()
-        return try journal.search(text, agentID: agentID)
+        return try journal.search(text, agentID: agentID, forUserOnly: forUserOnly)
     }
 
     public func posts(before: Int64 = .max, limit: Int = 100, query: String = "") throws -> [BoardPost] {

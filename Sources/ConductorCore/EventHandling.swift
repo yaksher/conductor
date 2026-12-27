@@ -30,13 +30,13 @@ extension ProjectEngine {
             }
         case .started(let thread, let turn):
             guard let id = active(thread, turn), let run = state.agents[id]?.run, run.turnID == nil else { return }
-            state.agents[id]?.run?.turnID = turn
+            state.agents[id]?.confirmStart(turn)
             guard checkpoint() else { return }
             if run.interrupting || state.paused || state.agents[id]?.paused == true { requestInterrupt(id) }
             else { pump() }
         case .ended(let thread, let turn, let outcome):
             guard let id = active(thread, turn) else { return }
-            if state.agents[id]?.run?.turnID == nil { state.agents[id]?.run?.turnID = turn }
+            if state.agents[id]?.run?.turnID == nil { state.agents[id]?.confirmStart(turn) }
             finish(id, outcome)
         case .usage(let thread, let turn, let tokens):
             if let id = active(thread, turn) { state.agents[id]?.run?.tokenCount = tokens }
@@ -115,6 +115,15 @@ extension ProjectEngine {
             item.timestamp = previous.timestamp
             if item.text.isEmpty { item.text = previous.text }
             if item.detail?.isEmpty != false { item.detail = previous.detail }
+        }
+        if item.kind == .assistant, let run = state.agents[item.agentID]?.run {
+            let duplicate = !item.streaming && lastReports[item.agentID] == item.text.trimmed
+            item.audience = run.isForUser && !duplicate ? .user : .coordination
+            if !item.streaming && !run.isForUser && run.steering?.isForUser == true {
+                pendingUserAnswers[item.agentID] = item
+            }
+        } else if item.audience == nil {
+            item.audience = item.isForUser ? .user : .coordination
         }
         do {
             let saved = try journal.put(item)
