@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import XCTest
 @testable import ConductorCore
@@ -261,6 +262,126 @@ final class MobileControlTests: XCTestCase {
         XCTAssertTrue(decline.ok)
         let denied = await provider.decisions[18]
         XCTAssertEqual(denied, ["decision": "decline"])
+    }
+
+    func testImageValidationScopeAndSteering() async throws {
+        let (engine, provider) = try await project()
+        let session = MobileControlSession(engine: engine)
+        try await engine.submit("initial")
+        try await eventually { await engine.snapshot().state.conductor.run?.turnID != nil }
+        let thread = try await session.main()
+        let png = try XCTUnwrap(MobileWeb.data(path: "/icon-180.png"))
+        let valid = "data:image/png;base64," + png.base64EncodedString()
+        let folder = engine.location.storage.appending(path: "MobileImages")
+        func submit(_ images: Any, id: String = UUID().uuidString, via peer: MobileControlSession? = nil,
+                    extra: [String: Any] = [:], route: Bool = true) async throws -> MobileResponse {
+            var body: [String: Any] = ["id": id, "action": "steer", "agentID": "main",
+                                       "revision": thread.revision, "text": "compare", "images": images]
+            body.merge(extra) { _, new in new }
+            let data = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys, .withoutEscapingSlashes])
+            let response = await (peer ?? session).handle(data, imageSubmission: route)
+            return try JSONDecoder().decode(MobileResponse.self, from: response)
+        }
+        let (other, _) = try await project()
+        for peer in [MobileControlSession(engine: engine), MobileControlSession(engine: other)] {
+            _ = try await peer.main()
+            let response = try await submit([valid], via: peer)
+            XCTAssertFalse(response.ok)
+        }
+        let revoked = MobileControlSession(engine: engine)
+        revoked.invalidate()
+        let revokedResult = try await submit([valid], via: revoked)
+        XCTAssertFalse(revokedResult.ok)
+        let tooLarge = Data(repeating: 0, count: MobileImageDecoder.byteLimit + 1)
+        let wide = try XCTUnwrap(CGContext(data: nil, width: 2049, height: 1, bitsPerComponent: 8,
+                                            bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage())
+        let widePNG = try XCTUnwrap(NSBitmapImageRep(cgImage: wide).representation(using: .png, properties: [:]))
+        let invalid: [Any] = [[], [valid, valid, valid, valid], ["/etc/passwd"], [["path": "/etc/passwd"]],
+                              ["file:///etc/passwd"], ["data:image/svg+xml;base64,PHN2Zy8+"],
+                              ["data:image/jpeg;base64," + png.base64EncodedString()],
+                              ["data:image/png;base64,invalid!"], ["data:image/png;base64," + png.prefix(24).base64EncodedString()],
+                              ["data:image/png;base64," + widePNG.base64EncodedString()],
+                              ["data:image/png;base64," + tooLarge.base64EncodedString()], [valid, "bad"]]
+        for images in invalid {
+            let result = try await submit(images)
+            XCTAssertFalse(result.ok)
+        }
+        for extra in [["action": "pause"], ["agentID": "other"], ["files": "/etc/passwd"], ["path": "secret"],
+                      ["text": String(repeating: "t", count: 8193)]] {
+            let result = try await submit([valid], extra: extra)
+            XCTAssertFalse(result.ok)
+        }
+        let wrongRoute = try await submit([valid], route: false)
+        XCTAssertFalse(wrongRoute.ok)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+        let jpeg = try XCTUnwrap(NSBitmapImageRep(data: png)?.representation(using: .jpeg, properties: [:]))
+        let sent = try await submit([valid, "data:image/jpeg;base64," + jpeg.base64EncodedString()], id: "steer")
+        XCTAssertTrue(sent.ok, sent.error ?? "")
+        let changed = try await submit([valid], id: "steer")
+        XCTAssertFalse(changed.ok)
+        try await eventually { await provider.steers.count == 1 }
+        let steer = await provider.steers.first?.message
+        XCTAssertEqual(steer?.text, "compare")
+        XCTAssertEqual(steer?.files.map(\.pathExtension), ["png", "jpg"])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).count, 2)
+    }
+
+    func testImageSubmissionRechecksJoinedMembershipAndRevocation() async throws {
+        let (engine, provider) = try await project()
+        let png = try XCTUnwrap(MobileWeb.data(path: "/icon-180.png"))
+        func upload(_ session: MobileControlSession, _ thread: MobileThread, to id: String) async throws -> Bool {
+            let fields: [String: Any] = ["id": UUID().uuidString, "action": "send", "agentID": id,
+                                         "revision": thread.revision, "text": "inspect",
+                                         "images": ["data:image/png;base64," + png.base64EncodedString()]]
+            let data = try JSONSerialization.data(withJSONObject: fields)
+            let response = await session.handle(data, imageSubmission: true)
+            return try JSONDecoder().decode(MobileResponse.self, from: response).ok
+        }
+
+        let solo = MobileControlSession(engine: engine)
+        let main = try await solo.main()
+        _ = try await engine.prepareJoin(name: "Client")
+        await engine.simulateJoined()
+        let joined = MobileControlSession(engine: engine)
+        let snapshot = try await joined.snapshot()
+        let worker = try XCTUnwrap(snapshot.threads.first { $0.id == "local" })
+        let stale = try await upload(solo, main, to: main.id)
+        XCTAssertFalse(stale)
+        for id in ["main", "other"] {
+            let forged = try await upload(joined, worker, to: id)
+            XCTAssertFalse(forged)
+        }
+        // A genuinely issued, unused revision must not survive a revoked pairing.
+        joined.invalidate()
+        let revoked = try await upload(joined, worker, to: worker.id)
+        XCTAssertFalse(revoked)
+        let folder = engine.location.storage.appending(path: "MobileImages")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+        let turns = await provider.turns
+        XCTAssertTrue(turns.isEmpty)
+    }
+
+    func testImageStorageQuotaSymlinksAndRollback() async throws {
+        let fixture = try ProjectFixture()
+        let fm = FileManager.default
+        let storage = fixture.location.storage
+        let folder = storage.appending(path: "MobileImages", directoryHint: .isDirectory)
+        try fm.createDirectory(at: storage, withIntermediateDirectories: true)
+        let image = try XCTUnwrap(MobileWeb.data(path: "/icon-180.png"))
+        let decoded = try await MobileImageDecoder.shared.decode(["data:image/png;base64," + image.base64EncodedString()])
+        try fm.createSymbolicLink(at: folder, withDestinationURL: fixture.location.root)
+        XCTAssertThrowsError(try MobileImage.submit(decoded, in: storage) { _ in XCTFail("Followed symlink") })
+        try fm.removeItem(at: folder)
+        XCTAssertThrowsError(try MobileImage.submit(decoded, in: storage) { _ in throw ConductorError("Failed enqueue") })
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: folder.path), [])
+        let full = folder.appending(path: "full.png")
+        try Data().write(to: full)
+        let handle = try FileHandle(forWritingTo: full)
+        try handle.truncate(atOffset: 256 * 1024 * 1024)
+        try handle.close()
+        XCTAssertThrowsError(try MobileImage.submit(decoded, in: storage) { _ in XCTFail("Exceeded quota") })
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: folder.path), ["full.png"])
     }
 }
 

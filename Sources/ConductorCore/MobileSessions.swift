@@ -151,31 +151,49 @@ final class MobileSessions {
     }
 
     private static func info(_ device: MobileDevice) -> MobileHTTPResponse {
-        .init(body: Data("{\"expiresAt\":\(Int(device.expiresAt.timeIntervalSince1970))}".utf8))
+        let data = #"{"deviceID":"\#(device.id)","expiresAt":\#(Int(device.expiresAt.timeIntervalSince1970))}"#
+        return .init(body: Data(data.utf8))
     }
 
     private static func cookie(_ token: String, seconds: Int) -> String {
         "\(MobileHTTPResponse.cookie)=\(token); Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=\(seconds)"
     }
 
+    private func authenticated(_ request: MobileHTTPRequest) throws -> (SHA256.Digest, Session, UUID) {
+        guard let token = request.token, let id = request.requestID else { throw MobileHTTPError.unauthorized }
+        let key = SHA256.hash(data: Data(token.utf8))
+        guard let session = sessions[key] else { throw MobileHTTPError.unauthorized }
+        // Another tab can replace the shared cookie. Never move an open page's
+        // drafts into the replacement pairing on its next poll.
+        if let device = request.headers["x-mobile-device"], device != session.device.id.uuidString {
+            throw MobileHTTPError.unauthorized
+        }
+        guard !session.requests.contains(id) else { throw MobileHTTPError.replay }
+        return (key, session, id)
+    }
+
+    func authorizeImages(_ request: MobileHTTPRequest) throws {
+        expire()
+        _ = try authenticated(request)
+    }
+
     func respond(_ request: MobileHTTPRequest) async throws -> MobileHTTPResponse {
         expire()
         if request.path == "/pair" { return try pair(request) }
-        guard ["/session", "/logout", "/api"].contains(request.path) else { throw MobileHTTPError.missing }
-        guard let token = request.token, let requestID = request.requestID else { throw MobileHTTPError.unauthorized }
-        let key = SHA256.hash(data: Data(token.utf8))
-        guard let session = sessions[key] else { throw MobileHTTPError.unauthorized }
+        let images = request.path == MobileHTTPRequest.imagePath
+        guard images || ["/session", "/logout", "/api"].contains(request.path) else { throw MobileHTTPError.missing }
+        let (key, session, requestID) = try authenticated(request)
         // Never evict older IDs and reopen a replay window. Bound state even
         // for an authenticated client making more than three calls per second.
         guard session.requests.count < 131_072 else {
             revoke(session.device.id)
             throw MobileHTTPError.limited
         }
-        if request.path != "/api" {
+        if request.path != "/api", !images {
             guard let fields = try? JSONDecoder().decode([String: String].self, from: request.body),
                   fields.isEmpty else { throw MobileHTTPError.invalid }
         }
-        guard session.requests.insert(requestID).inserted else { throw MobileHTTPError.replay }
+        session.requests.insert(requestID)
         session.device.lastSeen = now()
         switch request.path {
         case "/logout":
@@ -184,7 +202,7 @@ final class MobileSessions {
         case "/session":
             return Self.info(session.device)
         default:
-            let body = await session.control.handle(request.body)
+            let body = await session.control.handle(request.body, imageSubmission: images)
             expire()
             guard sessions[key] === session else { throw MobileHTTPError.unauthorized }
             guard body.count <= 256 * 1024 else { throw MobileHTTPError.tooLarge }

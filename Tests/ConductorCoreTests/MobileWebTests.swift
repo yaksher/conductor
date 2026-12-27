@@ -33,19 +33,27 @@ final class MobileWebTests: XCTestCase {
         window.revision = "first";
         window.fetch = async (path, options) => {
           const req = JSON.parse(options.body);
-          calls.push({path, ...req});
+          calls.push({path, device:options.headers["X-Mobile-Device"], ...req});
           if (path === "/pair") paired = true;
           if (!paired) return new Response("{}", {status:401});
-          const reply = {id:req.id, ok:true, expiresAt:Date.now()/1000 + 3600};
+          const reply = {id:req.id, deviceID:"paired", ok:true, expiresAt:Date.now()/1000 + 3600};
+          if (req.images && window.rejectImage) {
+            reply.ok = false;
+            reply.error = "Upload refused";
+          }
           if (req.action === "snapshot") reply.snapshot = {
             project:"Orbit", ready:true, tickets:[],
             threads:[{id:"main", name:"Conductor", role:"conductor", running:true, status:"Working",
               revision, actions:["steer","send","approve","decline"]}],
             approvals:[{id:"only-once",agentID:"main",command:"echo <img src=x>"}]
           };
-          if (req.action === "history") reply.history = [
-            {id:"1", kind:"assistant", text:req.audience+" <script>unsafe</script>", timestamp:1000}
+          if (req.action === "history") reply.history = req.before === "2" ? [
+            {id:"1", itemID:"source", kind:"assistant", text:"Older message", timestamp:500}
+          ] : [
+            {id:"25", itemID:"answer", kind:"assistant", text:req.audience+" <script>unsafe</script>", timestamp:1000,
+              reply:{itemID:"source", authorName:"You", excerpt:"Older <img src=x>", before:"2"}}
           ];
+          if (req.replyingTo && window.rejectReply) { reply.ok = false; reply.error = "Reply refused"; }
           return new Response(JSON.stringify(reply));
         };
         """#
@@ -67,15 +75,90 @@ final class MobileWebTests: XCTestCase {
         try await waitFor("document.querySelector('.copy')?.textContent.startsWith('forYou') && !document.querySelector('.copy script')")
         try await view.evaluateJavaScript("document.querySelector('#fullStream').click()")
         try await waitFor("document.querySelector('.copy')?.textContent.startsWith('fullStream')")
+        try await view.evaluateJavaScript("document.querySelector('.bubble .quote').click()")
+        try await waitFor("document.activeElement.dataset.itemId === 'source' && !document.querySelector('.quote img')")
+        try await view.evaluateJavaScript("document.querySelector('.more').click()")
+        try await waitFor("document.querySelector('[data-item-id=answer] .reply-action')")
+        try await view.evaluateJavaScript("document.querySelector('.reply-action').click()")
+        try await waitFor("document.querySelector('#reply-draft').textContent.includes('fullStream') && !document.querySelector('#reply-draft script')")
+        try await view.evaluateJavaScript("document.querySelector('#forYou').click()")
+        try await waitFor("!document.querySelector('#reply-draft').textContent.includes('fullStream')")
+        try await view.evaluateJavaScript("document.querySelector('#reply-draft .quote').click()")
+        try await waitFor("document.querySelector('.copy')?.textContent.startsWith('fullStream')")
         view.setFrameSize(NSSize(width: 360, height: 800))
         try await waitFor("document.documentElement.scrollWidth <= 360 && document.querySelector('#screen').scrollWidth <= 360")
         try await view.evaluateJavaScript("""
             const input = document.querySelector('#message');
+            window.rejectReply = true;
             input.value = 'Keep going';
             input.dispatchEvent(new Event('input'));
             document.querySelector('#send').click();
             """)
-        try await waitFor("calls.some(r => r.action === 'steer' && r.revision === 'first' && r.text === 'Keep going') && !input.value")
+        try await waitFor("document.querySelector('#notice').textContent.includes('Reply refused') && !document.querySelector('#send').disabled")
+        try await waitFor("input.value === 'Keep going' && !document.querySelector('#reply-draft').hidden")
+        try await view.evaluateJavaScript("window.rejectReply = false; document.querySelector('#send').click()")
+        try await waitFor("calls.filter(r => r.action === 'steer' && r.revision === 'first' && r.replyingTo === 'answer' && r.text === 'Keep going').length === 2 && !input.value && document.querySelector('#reply-draft').hidden")
+        // Simulate the native chooser and paste payload. Decoding, canvas
+        // conversion, blob previews and message submission use the real page.
+        try await view.evaluateJavaScript("""
+            const picker = document.querySelector('#picker');
+            const attach = document.querySelector('#attach');
+            const send = document.querySelector('#send');
+            const previews = document.querySelector('#previews');
+            const png = atob(document.querySelector('#mark').src.split(',')[1]);
+            const file = new File([Uint8Array.from(png, c => c.charCodeAt(0))], 'private.png', {type:'image/png'});
+            function transfer(image) {
+              const transfer = new DataTransfer();
+              transfer.items.add(image);
+              return transfer;
+            }
+            function paste(image) {
+              const event = new Event('paste', {cancelable:true});
+              Object.defineProperty(event, 'clipboardData', {value:transfer(image)});
+              input.dispatchEvent(event);
+            }
+            picker.click = () => {
+              picker.files = transfer(file).files;
+              picker.dispatchEvent(new Event('change'));
+            };
+            attach.click();
+            """)
+        try await waitFor("previews.querySelector('img')?.naturalWidth > 0 && !send.disabled")
+        try await waitFor("!calls.some(r => r.images) && !picker.value && document.documentElement.scrollWidth <= 360")
+        try await view.evaluateJavaScript("previews.querySelector('button').click()")
+        try await waitFor("!previews.childElementCount && send.disabled")
+        try await view.evaluateJavaScript("document.querySelector('.reply-action').click(); paste(file)")
+        try await waitFor("previews.childElementCount === 1 && !send.disabled")
+        try await view.evaluateJavaScript("""
+            document.querySelector('#controls').click();
+            document.querySelector('#detail button').click();
+            """)
+        try await waitFor("""
+            calls.some(r => r.path === '/api/images' && r.device === 'paired' && r.action === 'send' && r.text === '' && r.replyingTo === 'answer' &&
+              r.images.length === 1 && r.images[0].startsWith('data:image/png;base64,') &&
+              !JSON.stringify(r).includes('private.png')) && !previews.childElementCount && send.disabled && document.querySelector('#reply-draft').hidden
+            """)
+        try await view.evaluateJavaScript("""
+            input.value = 'Compare this';
+            input.dispatchEvent(new Event('input'));
+            paste(new File(['bad'], 'bad.svg', {type:'image/svg+xml'}));
+            """)
+        try await waitFor("!document.querySelector('#notice').hidden && !previews.childElementCount && input.value === 'Compare this'")
+        try await view.evaluateJavaScript("document.querySelector('.reply-action').click(); paste(file)")
+        try await waitFor("previews.childElementCount === 1 && !send.disabled")
+        try await view.evaluateJavaScript("window.rejectImage = true; send.click()")
+        try await waitFor("""
+            document.querySelector('#notice').textContent.includes('Upload refused') &&
+              input.value === 'Compare this' && previews.childElementCount === 1 && !send.disabled &&
+              !document.querySelector('#reply-draft').hidden
+            """)
+        try await view.evaluateJavaScript("window.rejectImage = false; send.click()")
+        try await waitFor("""
+            calls.filter(r => r.action === 'steer' && r.images && r.text === 'Compare this' && r.replyingTo === 'answer').length === 2 &&
+            !input.value && !previews.childElementCount && document.querySelector('#reply-draft').hidden
+            """)
+        try await view.evaluateJavaScript("paste(file)")
+        try await waitFor("previews.childElementCount === 1")
         try await view.evaluateJavaScript("""
             document.querySelector('#back').click();
             document.querySelector('[data-tab=Review]').click();
@@ -85,6 +168,6 @@ final class MobileWebTests: XCTestCase {
         try await view.evaluateJavaScript("revision = 'second'; window.dispatchEvent(new Event('online')); void 0")
         try await waitFor("!document.querySelector('dialog').open && !calls.some(r => r.action === 'approve')")
         try await view.evaluateJavaScript("paired = false; window.dispatchEvent(new Event('online')); void 0")
-        try await waitFor("!document.querySelector('#pair').hidden && !document.body.innerText.includes('Orbit') && !document.querySelector('#content').childElementCount")
+        try await waitFor("!document.querySelector('#pair').hidden && !document.body.innerText.includes('Orbit') && !document.querySelector('#content').childElementCount && !previews.childElementCount && !imageDrafts.size")
     }
 }

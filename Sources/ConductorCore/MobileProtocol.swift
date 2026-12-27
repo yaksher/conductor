@@ -12,6 +12,8 @@ public struct MobileRequest: Codable, Sendable {
     public var agentID: String?
     public var revision: String?
     public var text: String?
+    public var replyingTo: String?
+    public var images: [String]?
     public var approvalID: String?
     public var before: String?
     public var audience: Audience?
@@ -58,6 +60,15 @@ public struct MobileMessage: Codable, Sendable {
     public let id, kind, text: String
     public let timestamp: Double
     public let streaming, truncated: Bool
+    /// Journal sequence remains the feed ID. Only eligible rows have a local reply target.
+    public var itemID: String?
+    public var reply: MobileReply?
+}
+
+public struct MobileReply: Codable, Sendable {
+    public let itemID, authorName, excerpt: String
+    /// Exclusive history cursor pointing just past the source, even across long gaps.
+    public let before: String
 }
 
 public struct MobilePost: Codable, Sendable {
