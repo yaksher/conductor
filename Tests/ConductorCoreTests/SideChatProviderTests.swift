@@ -3,8 +3,8 @@ import XCTest
 @testable import ConductorCore
 
 final class SideChatProviderTests: XCTestCase {
-    /// Run the production transport against a local JSON-RPC peer. The peer
-    /// never receives credentials and never launches Codex.
+    /// Run the production transport against a local JSON-RPC peer that
+    /// supplies a synthetic account and never launches Codex.
     private static let script = #"""
     import json, sys
     def emit(obj):
@@ -40,11 +40,13 @@ final class SideChatProviderTests: XCTestCase {
                    'approvalPolicy':'never', 'approvalsReviewer':'user'})
         elif method == 'experimentalFeature/list':
             assert p['threadId'] == 'chat'
-            reply({'data':[{'name':n, 'enabled':n == 'shell_tool' and mode == 'shell'} for n in names]})
+            flags = [{'name':n, 'enabled':n == 'shell_tool' and mode == 'shell'} for n in names]
+            flags.append({'name':'skip_host_skill_discovery','enabled':mode != 'skills'})
+            reply({'data':flags})
         elif method == 'mcpServerStatus/list':
             reply({'data':[{'runtimeStatus':'connected' if mode == 'mcp' else 'disabled'}]})
         elif method == 'turn/start':
-            assert mode not in ['key','network','persistent','shell','mcp']
+            assert mode not in ['key','network','persistent','shell','skills','mcp']
             assert p['threadId'] == 'chat' and p['environments'] == [] and p['effort'] == 'low'
             assert p['sandboxPolicy'] == {'type':'readOnly','networkAccess':False}
             assert p['approvalPolicy'] == 'never' and p['approvalsReviewer'] == 'user'
@@ -85,7 +87,7 @@ final class SideChatProviderTests: XCTestCase {
 
     func testRefusesUnsafeSettingsRequestsAndIncompleteTurns() async throws {
         XCTAssertTrue(SideChatRPC.disabled.contains("shell_tool"))
-        for mode in ["key", "network", "persistent", "shell", "mcp", "tool", "approval", "command", "failed"] {
+        for mode in ["key", "network", "persistent", "shell", "skills", "mcp", "tool", "approval", "command", "failed"] {
             do {
                 _ = try await reply(mode)
                 XCTFail("Unexpected answer in \(mode)")

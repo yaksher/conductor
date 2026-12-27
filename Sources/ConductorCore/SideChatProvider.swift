@@ -120,6 +120,7 @@ struct SideChatRPC: Sendable {
         let features = try await transport.call("experimentalFeature/list", params: query)
         let mcp = try await transport.call("mcpServerStatus/list", params: query)
         guard let flags = features["data"].array,
+              flags.first(where: { $0["name"] == "skip_host_skill_discovery" })?["enabled"] == true,
               Self.disabled.allSatisfy({ name in flags.first { $0["name"].string == name }?["enabled"] == false }),
               let inventory = mcp["data"].array, mcp["nextCursor"] == .null,
               inventory.allSatisfy({ $0["runtimeStatus"] == "disabled" }) else { throw SideChatFailure.isolation }

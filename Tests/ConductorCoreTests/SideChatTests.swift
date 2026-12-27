@@ -96,6 +96,37 @@ final class SideChatTests: XCTestCase {
         try await eventually { await engine.snapshot().sideChats[0].messages.count == 2 }
     }
 
+    func testClosingChatDiscardsLateReplyAndReleasesSlot() async throws {
+        let (engine, _, replies) = try await setup()
+        let id = try await engine.openSideChat(title: "holding")
+        try await engine.sendSideChat(id, text: "hold")
+        try await eventually { await replies.inputs.count == 1 }
+        do {
+            try await engine.sendSideChat(id, text: "duplicate")
+            XCTFail("Accepted a second question during an active reply")
+        } catch is ConductorError {}
+        await engine.closeSideChat(id)
+        try await eventually { await engine.sideChatTasks.isEmpty }
+        let next = try await engine.openSideChat(title: "next")
+        try await engine.sendSideChat(next, text: "new")
+        try await eventually { await engine.snapshot().sideChats.first?.messages.count == 2 }
+        let chats = await engine.snapshot().sideChats
+        XCTAssertEqual(chats.map(\.id), [next])
+        XCTAssertEqual(chats[0].messages.map(\.text), ["new", "reply 2"])
+    }
+
+    func testShutdownCancelsAndReapsActiveReply() async throws {
+        let (engine, _, replies) = try await setup()
+        let id = try await engine.openSideChat(title: "holding")
+        try await engine.sendSideChat(id, text: "hold")
+        try await eventually { await replies.inputs.count == 1 }
+        await engine.shutdown()
+        let chats = await engine.snapshot().sideChats
+        let running = await engine.sideChatTasks.count
+        XCTAssertTrue(chats.isEmpty)
+        XCTAssertEqual(running, 0)
+    }
+
     func testCommandContextEligibility() throws {
         func request(_ params: JSONValue, _ kind: Approval.Kind = .command) throws -> Approval {
             try XCTUnwrap(Approval(id: 1, method: kind.rawValue, params: params))
