@@ -1,5 +1,5 @@
 {
-  "assignee" : "worker-1461de37-3e7",
+  "assignee" : "worker-9a81d6f6-734",
   "createdAt" : "2026-12-27T01:37:15.543Z",
   "dependencies" : [
     "reply-chat"
@@ -12,5 +12,5 @@
   "parentID" : "replies",
   "status" : "todo",
   "title" : "Port Mac replies and prompt delivery to the candidate",
-  "updatedAt" : "2026-12-27T02:24:34.922Z"
+  "updatedAt" : "2026-12-27T02:24:49.071Z"
 }
