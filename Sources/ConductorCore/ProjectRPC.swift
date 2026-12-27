@@ -63,6 +63,8 @@ enum ProjectRPC: Codable, Sendable {
     case askAboutCommand(lifetimeID: UUID, selection: ModelSelection?, forUserOnly: Bool)
     case selectSideChatModel(UUID, selection: ModelSelection?)
     case sendSideChat(UUID, text: String), retrySideChat(UUID), cancelSideChat(UUID), closeSideChat(UUID)
+    case humanChat(scope: String, request: HumanChatRequest)
+    case setHumanChatSharing(scope: String, channelID: String, enabled: Bool, confirmed: Bool)
     case hostMultiplayer(name: String, port: UInt16, loopbackOnly: Bool)
     case joinMultiplayer(invite: String, name: String, host: String?, sshDestination: String?)
     case syncMultiplayer(machineID: String?), resolveMultiplayerSettings(MultiplayerSettingsChoice)
@@ -122,6 +124,11 @@ enum ProjectRPC: Codable, Sendable {
         case .retrySideChat(let id): try await engine.retrySideChat(id)
         case .cancelSideChat(let id): await engine.cancelSideChat(id)
         case .closeSideChat(let id): await engine.closeSideChat(id)
+        case let .humanChat(scope, request):
+            return .humanChat(try await request.execute(on: engine, scope: scope))
+        case let .setHumanChatSharing(scope, channel, enabled, confirmed):
+            return .humanChat(.channel(try await engine.setHumanChatSharing(
+                scope: scope, channelID: channel, enabled: enabled, confirmed: confirmed)))
         case let .hostMultiplayer(name, port, loopback):
             try await engine.hostMultiplayer(name: name, port: port, loopbackOnly: loopback)
         case let .joinMultiplayer(invite, name, host, ssh):
@@ -137,6 +144,7 @@ enum ProjectRPC: Codable, Sendable {
 
 enum ProjectReply: Codable, Sendable {
     case ok
+    case humanChat(HumanChatResponse)
     case snapshot(ProjectSnapshot), url(URL)
     case items([TranscriptItem]), item(TranscriptItem), posts([BoardPost]), post(BoardPost)
     case inspection(GitInspection), tickets([Ticket]), agent(Agent), remoteAgent(MultiplayerAgent), chat(UUID)

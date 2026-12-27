@@ -57,6 +57,25 @@ actor HostProjectRPC {
     }
 }
 
+// Desktop calls always enter through the local engine's scoped API. Sharing
+// remains a separate desktop-only command outside the peer request type.
+extension HumanChatRequest {
+    func execute(on engine: ProjectEngine, scope: String) async throws -> HumanChatResponse {
+        switch self {
+        case .directory:
+            return .directory(try await engine.humanChatDirectory(scope: scope))
+        case let .messages(channel, before, limit):
+            guard (1...50).contains(limit) else { throw ConductorError("Choose a chat page size between 1 and 50.") }
+            return .messages(try await engine.humanChatMessages(scope: scope, channelID: channel,
+                                                               before: before, limit: limit))
+        case .create(let name):
+            return .channel(try await engine.createHumanChatChannel(scope: scope, name: name))
+        case let .send(channel, text, id):
+            return .message(try await engine.sendHumanChatMessage(scope: scope, channelID: channel, text: text, id: id))
+        }
+    }
+}
+
 private extension ProjectEngine {
     func attachment(generation: UUID) -> ProjectAttachment {
         .init(snapshot: snapshot(), cursor: .init(generation: generation, sequence: eventSequence))
