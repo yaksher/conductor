@@ -129,7 +129,7 @@ struct Sidebar: View {
 
     private var projectPicker: some View {
         Menu {
-            ForEach(studio.recent, id: \.self) { path in
+            ForEach(studio.projectPaths, id: \.self) { path in
                 let url = URL(fileURLWithPath: path)
                 Button { studio.open(url) } label: {
                     Label(url.lastPathComponent, systemImage: path == studio.selected ? "checkmark" : "folder")
@@ -252,7 +252,8 @@ struct Sidebar: View {
     }
 
     private var status: String {
-        switch project.snapshot.connection {
+        if project.reconnecting { return "Reconnecting…" }
+        return switch project.snapshot.connection {
         case .ready: "Codex · ChatGPT"
         case .connecting: "Connecting…"
         case .signedOut: "Sign in to Codex"

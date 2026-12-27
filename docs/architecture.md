@@ -2,7 +2,9 @@
 
 ## Execution model
 
-A `Studio` keeps one `ProjectWindow` and one `ProjectEngine` actor per open checkout. The UI consumes changed transcript items and project snapshots over an async stream. A project owns one long-lived local `codex app-server --stdio` subprocess. The server executes turns for multiple threads. All local scheduling stays in the project engine.
+The app's `Studio` keeps a `ProjectWindow` with a `ProjectClient` for each open checkout. Clients send requests and receive snapshots, changed transcript items and board posts over local IPC. Disconnecting a client leaves the running project intact while another client or the [background menu](daemons.md) stays connected.
+
+`ConductorHost` owns one `ProjectEngine` actor and one journal writer per open checkout. It schedules work, runs the main conductor through Codex and owns multiplayer state. `ConductorManagement` runs the delegated Codex sessions for workers, coordinators and subagents, handles side chat replies and serves mobile control. The host applies project mutations and routes results to the right thread.
 
 | Identity | Lifetime |
 | --- | --- |
@@ -53,7 +55,7 @@ Worktrees isolate ordinary edits. They are not security boundaries between proce
 
 The main conductor uses `thread/start` with `ephemeral: true` and its current dynamic tools. Conductor checks the returned `thread.ephemeral` flag before sending any turn. The live thread supports follow-ups, steering and approvals. It receives no Codex chat title. Older saved main thread IDs are discarded locally, leaving existing Codex chats untouched.
 
-After a restart, disconnect or thread closure, the next turn includes a short text reference from the local journal. [PrivateSession.swift](../Sources/ConductorCore/PrivateSession.swift) selects up to 12 recent user-visible excerpts within 16 KiB. It uses confirmed user inputs, assistant replies and delivered reports. Older projects lack input delivery records, so their earlier user requests remain available only in local history. Internal chatter, command output, attachments and provider state are excluded. **New Codex Session…** starts a clean context and keeps the local transcript.
+Reopening the UI while the host is still connected leaves the live thread intact. After a host restart, Codex disconnect or thread closure, the next turn includes a short text reference from the local journal. [PrivateSession.swift](../Sources/ConductorCore/PrivateSession.swift) selects up to 12 recent user-visible excerpts within 16 KiB. It uses confirmed user inputs, assistant replies and delivered reports. Older projects lack input delivery records, so their earlier user requests remain available only in local history. Internal chatter, command output, attachments and provider state are excluded. **New Codex Session…** starts a clean context and keeps the local transcript.
 
 Ephemeral mode keeps new main chats out of durable Codex thread history. Model inputs, including restored excerpts, still go to Codex and use the signed-in account. The project journal remains on disk.
 
@@ -75,7 +77,7 @@ Only an active reply reserves capacity. A busy chat offers **Retry** and holds n
 | Recent paths and optional default prompts | The app’s macOS preferences |
 | Codex credentials and persistent sessions | Managed by the installed Codex client |
 
-Use **Project Settings → Project → Show local project data** to locate the journal. The key is derived from the checkout’s canonical path. Moving the checkout changes that key. Quit Conductor before backing up the project data directory. Preserve linked worktree directories and Git metadata together. Deleting project data can destroy uncommitted worker edits.
+Use **Project Settings → Project → Show local project data** to locate the journal. The key is derived from the checkout’s canonical path. Moving the checkout changes that key. Before backing up the project data directory, [stop background operation](daemons.md#stopping-services) and quit Conductor. Wait for the host to exit. Preserve linked worktree directories and Git metadata together. Deleting project data can destroy uncommitted worker edits.
 
 [TicketStore](../Sources/ConductorCore/Tickets.swift) checks IDs, references, timestamps and dependency cycles. A save prepares a separate Git index and updates the current checkout’s branch with a ticket-only commit. It checks the prior ref, preserves unrelated staged content and rejects conflicting edits. Automatic ticket commits bypass hooks, filters and signing. They never push. Refresh the tickets view after bringing in external ticket edits.
 
@@ -93,7 +95,7 @@ Conversation history loads 60 entries at a time. The editor, viewport and ticket
 
 ## Verification
 
-Run `swift test` and `swift test -c release` on macOS with a graphical session available for AppKit and WebKit. The suite covers native views, scrollbar behavior, prompt changes, delivery races, concurrency, durable queues, batching, Git isolation, approvals, shell transport and preview restrictions. To capture the sample screens, set `CONDUCTOR_CAPTURE_DIR` to a new temporary directory and filter on `KitTests.testNativeWindows`.
+Use the [bundled lifecycle test](daemons.md#verification) to check IPC and shutdown. Run `swift test` and `swift test -c release` on macOS with a graphical session available for AppKit and WebKit. The suite covers native views, scrollbar behavior, prompt changes, delivery races, concurrency, durable queues, batching, Git isolation, approvals, shell transport and preview restrictions. To capture the sample screens, set `CONDUCTOR_CAPTURE_DIR` to a new temporary directory and filter on `KitTests.testNativeWindows`.
 
 The following opt-in tests require a local Codex installation with a ChatGPT account. The first checks the connection. The others consume plan usage in disposable projects. The tests use ephemeral model sessions and a lightweight catalog selection. Set `CONDUCTOR_TEST_MODEL` if your account does not list a matching lightweight model with low effort.
 

@@ -9,13 +9,13 @@ final class MacImageDeliveryTests: XCTestCase {
     func testImageOnlySubmissionReachesProviderInput() async throws {
         let fixture = try await MacImageFixture.make()
         addTeardownBlock {
-            await fixture.project.engine.shutdown()
+            await fixture.engine.shutdown()
             await fixture.cleanUp()
         }
         let project = fixture.project
         let image = try fixture.image(named: "Only image.png")
         let source = TranscriptItem(agentID: "main", kind: .assistant, text: "Show me the screenshot")
-        await project.engine.record(source)
+        await fixture.engine.record(source)
         project.reply(to: source)
         let side = SideChat(title: "Side", context: "", approvalID: nil, model: .init())
         project.sideChats.show(side.id)
@@ -28,7 +28,7 @@ final class MacImageDeliveryTests: XCTestCase {
         try XCTUnwrap(fixture.editor(in: host)?.submit)(false)
         try await fixture.waitForQueuedMessage()
         try await fixture.assertDelivery(text: "", files: [image])
-        let queued = await project.engine.snapshot().state.conductor.queue.last
+        let queued = await fixture.engine.snapshot().state.conductor.queue.last
         XCTAssertEqual(queued?.reply?.itemID, source.id)
         XCTAssertNil(project.draft.reply)
         XCTAssertFalse(project.draft.canSend)
@@ -40,14 +40,14 @@ final class MacImageDeliveryTests: XCTestCase {
     func testFailedImageSubmissionRestoresOnlyItsOwnDraft() async throws {
         let fixture = try await MacImageFixture.make()
         addTeardownBlock {
-            await fixture.project.engine.shutdown()
+            await fixture.engine.shutdown()
             await fixture.cleanUp()
         }
         let project = fixture.project
         let draft = project.draft
         let image = try fixture.image(named: "Retry.png")
         let source = TranscriptItem(agentID: "main", kind: .assistant, text: "Show me the screenshot")
-        await project.engine.record(source)
+        await fixture.engine.record(source)
         project.reply(to: source)
         let oversized = String(repeating: "x", count: 512 * 1024 + 1)
         draft.text = oversized
@@ -69,8 +69,8 @@ final class MacImageDeliveryTests: XCTestCase {
         XCTAssertNil(sideDraft.reply)
         XCTAssertEqual(sideDraft.text, "Separate question")
         XCTAssertTrue(sideDraft.files.isEmpty)
-        let snapshot = await project.engine.snapshot()
-        let history = try await project.engine.history(Agent.mainID)
+        let snapshot = await fixture.engine.snapshot()
+        let history = try await fixture.engine.history(Agent.mainID)
         XCTAssertTrue(snapshot.state.conductor.queue.isEmpty)
         XCTAssertFalse(history.contains(where: { $0.kind == .user }))
     }
@@ -81,6 +81,7 @@ struct MacImageFixture {
     let root: URL
     let window: NSWindow
     let project: ProjectWindow
+    let engine: ProjectEngine
 
     static func make() async throws -> Self {
         _ = NSApplication.shared
@@ -100,7 +101,7 @@ struct MacImageFixture {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 500),
                                   styleMask: [.titled], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
-            return Self(root: root, window: window, project: project)
+            return Self(root: root, window: window, project: project, engine: engine)
         } catch {
             try? FileManager.default.removeItem(at: root)
             throw error
@@ -141,7 +142,7 @@ struct MacImageFixture {
 
     func waitForQueuedMessage() async throws {
         try await wait("the message to enter the offline queue") {
-            let snapshot = await project.engine.snapshot()
+            let snapshot = await engine.snapshot()
             return !snapshot.state.conductor.queue.isEmpty
         }
     }
@@ -163,16 +164,16 @@ struct MacImageFixture {
     }
 
     func assertDelivery(text: String, files: [URL], file: StaticString = #filePath, line: UInt = #line) async throws {
-        let state = await project.engine.snapshot().state
+        let state = await engine.snapshot().state
         let message = try XCTUnwrap(state.conductor.queue.last, file: file, line: line)
-        let history = try await project.engine.history(Agent.mainID)
+        let history = try await engine.history(Agent.mainID)
         let row = try XCTUnwrap(history.last(where: { $0.kind == .user }), file: file, line: line)
         XCTAssertEqual(row.id, message.id, file: file, line: line)
         XCTAssertEqual(row.text, text, file: file, line: line)
         XCTAssertEqual(row.files, files, file: file, line: line)
 
-        let prompt = await project.engine.prompt(for: message, agent: state.conductor).text
-        let config = try await project.engine.configuration(for: state.conductor)
+        let prompt = await engine.prompt(for: message, agent: state.conductor).text
+        let config = try await engine.configuration(for: state.conductor)
         let params = CodexProvider.turnParams(thread: "offline-fixture", message: message, prompt: prompt, config: config)
         let input = try XCTUnwrap(params["input"].array, file: file, line: line)
         XCTAssertEqual(input.compactMap { $0["type"].string }, ["text"] + files.map { _ in "localImage" }, file: file, line: line)

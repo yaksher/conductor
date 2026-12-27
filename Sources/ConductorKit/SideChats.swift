@@ -45,7 +45,7 @@ final class SideChatSessions {
 
     func reconcile(_ previous: [SideChat], with chats: [SideChat]) {
         // Opening can return its ID before the event loop receives that chat.
-        // Only discard drafts for chats actually removed by the engine.
+        // Only discard drafts for chats actually removed by the client.
         guard !previous.isEmpty else { return }
         let removed = Set(previous.map(\.id)).subtracting(chats.map(\.id))
         for id in removed { drafts[id] = nil }
@@ -74,7 +74,7 @@ extension ProjectWindow {
         guard canOpenConversation(parentID), !filtered || row?.isForUser != false else { return }
         let context = row?.sideChatContext ?? ""
         run {
-            let id = try await self.engine.openSideChat(title: title, context: context, parentID: parentID, forUserOnly: filtered)
+            let id = try await self.client.openSideChat(title: title, context: context, parentID: parentID, forUserOnly: filtered)
             self.showSideChat(id)
         }
     }
@@ -90,12 +90,12 @@ extension ProjectWindow {
     }
 
     func sendSideChat(_ chat: SideChat, draft: Draft) {
-        guard draft.canSend, !chat.isRunning, draft.text.utf8.count <= SideChat.maxMessageBytes else { return }
+        guard !reconnecting, draft.canSend, !chat.isRunning, draft.text.utf8.count <= SideChat.maxMessageBytes else { return }
         let text = draft.text
         draft.text = ""
         draft.focus()
-        run {
-            do { try await self.engine.sendSideChat(chat.id, text: text) }
+        sendDraft {
+            do { try await self.client.sendSideChat(chat.id, text: text) }
             catch {
                 draft.text = text + draft.text
                 throw error

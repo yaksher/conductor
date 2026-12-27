@@ -245,6 +245,55 @@ final class MobileServerTests: XCTestCase {
     }
 
     @MainActor
+    func testManagedListenerSurvivesAppDetachAndForwardsAuthenticatedUploads() async throws {
+        let fixture = try ProjectFixture()
+        let provider = TestProvider()
+        let engine = try ProjectEngine(location: fixture.location, provider: { provider })
+        await engine.connect()
+        let host = HostMobileRPC(engine: engine)
+        let service = ManagementMobile { request in
+            let reply = try await host.handle("mobile.session", DaemonRPC.encode(request))
+            return try DaemonRPC.decode(Data.self, from: reply)
+        }
+        let client = MobileClient(projectID: fixture.location.id, service: service)
+        let port = UInt16.random(in: 49152...65535)
+        _ = try await client.start(origin: "https://mac.example", port: port, identity: nil, approvals: false)
+        defer { service.stop() }
+        func send(_ request: String, _ status: Int) async throws -> String {
+            let response = try await Task.detached { try Self.loopback(port, request) }.value
+            XCTAssertTrue(response.hasPrefix("HTTP/1.1 \(status) "))
+            return response
+        }
+        _ = try await send(raw(), 401)
+        let code = try await client.issuePairing()
+        let response = try await send(raw("/pair", body: pairBody(code.code)), 200)
+        let field = try XCTUnwrap(response.components(separatedBy: "\r\n").first { $0.hasPrefix("Set-Cookie: ") })
+        let cookie = String(field.dropFirst("Set-Cookie: ".count).prefix { $0 != ";" })
+        let pending = try await client.issuePairing()
+        await service.cancelPairings()
+        _ = try await send(raw("/pair", body: pairBody(pending.code)), 401)
+        let attached = MobileClient(projectID: fixture.location.id, service: service)
+        let state = try await attached.status()
+        XCTAssertTrue(state.running)
+        XCTAssertNil(state.pairingExpiresAt)
+        XCTAssertEqual(state.devices.count, 1)
+        let snapshot = try await send(raw(body: #"{"id":"read","action":"snapshot"}"#, cookie: cookie), 200)
+        let json = try XCTUnwrap(snapshot.components(separatedBy: "\r\n\r\n").last)
+        let body = try JSONDecoder().decode(MobileResponse.self, from: Data(json.utf8))
+        let main = try XCTUnwrap(body.snapshot?.threads.first)
+        try await checkImageSend(main, fixture: fixture, provider: provider, cookie: cookie, send: send)
+        try await attached.revoke(XCTUnwrap(state.devices.first?.id))
+        _ = try await send(raw("/session", cookie: cookie), 401)
+        let expiring = try await attached.issuePairing()
+        await engine.disconnectMultiplayer()
+        _ = try await send(raw("/pair", body: pairBody(expiring.code)), 401)
+        let status = try await attached.status()
+        XCTAssertFalse(status.running)
+        await engine.shutdown()
+        withExtendedLifetime(fixture) {}
+    }
+
+    @MainActor
     private func checkImageSend(_ thread: MobileThread, fixture: ProjectFixture, provider: TestProvider,
                                 cookie: String, send: (String, Int) async throws -> String) async throws {
         func decode(_ response: String) throws -> MobileResponse {

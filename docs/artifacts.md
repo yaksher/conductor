@@ -8,7 +8,7 @@ Pin a shared item with the pin button, or use the **+** pin button to pick a loc
 
 Click a local Markdown link, an attachment or an artifact. Documents open in the default macOS app. Use **Show in Finder** in the attachment’s context menu, folder button or image actions menu to find the file on disk. Chat and inspector media keep their built-in preview controls. Use **Open in Default App** in the menu to open a media file separately. HTML demos stay in the offline viewer.
 
-For apps, review the full path and choose **Open App** only if you trust that build. Conductor asks macOS to launch a different build of itself separately and leaves the current app running. A project already open in one instance stays locked to that instance.
+For apps, review the full path and choose **Open App** only if you trust that build. Conductor asks macOS to launch a different build of itself separately and leaves the current app running. If another build owns the running services, the new build may be unable to connect. To switch builds, [stop the services](daemons.md#stopping-services) first.
 
 Use `[Build](dist/Conductor.app)` for a build in the sender’s checkout. Enclose paths with spaces in angle brackets, as in `[Build](</Users/me/My Project/dist/Conductor.app>)`, or use a file URL like `[Report](file:///Users/me/My%20Project/report.pdf)`. Opening a document outside the current checkout requires confirmation. Executables, scripts, installers and unrecognized formats are shown in Finder.
 

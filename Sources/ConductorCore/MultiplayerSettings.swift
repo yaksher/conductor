@@ -4,18 +4,20 @@ public enum MultiplayerSettingsChoice: String, Codable, Sendable {
     case keepLocal, apply, cancel
 }
 
-public struct MultiplayerSettingChange: Hashable, Identifiable, Sendable {
+public struct MultiplayerSettingChange: Codable, Hashable, Identifiable, Sendable {
     public let id: String
     public let title: String
     public let oldValue: String?
     public let newValue: String?
 }
 
-public struct MultiplayerSettingsReview: Hashable, Sendable {
+public struct MultiplayerSettingsReview: Codable, Hashable, Sendable {
     public let hostName: String
     public let changes: [MultiplayerSettingChange]
-    public let localOnly = ["Codex account and credentials", "Models and reasoning effort", "Worker and subagent limits",
-                            "Sandbox and approvals", "Local paths and shared files", "Schedules and thread history"]
+    public var localOnly: [String] {
+        ["Codex account and credentials", "Models and reasoning effort", "Worker and subagent limits",
+         "Sandbox and approvals", "Local paths and shared files", "Schedules and thread history"]
+    }
 
     init(hostName: String, local: SharedProjectSettings, incoming: SharedProjectSettings) {
         self.hostName = hostName

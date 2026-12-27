@@ -18,7 +18,7 @@ A native Mac workspace for running a team of local Codex threads. Talk to the co
 
 **Ticket edits make local Git commits automatically** under `.conductor/tasks/` on the primary checkout’s current branch. Each ticket has its own JSON file. Keep secrets out of tickets, assignments, shared notes, board messages and prompts. Model calls use your ChatGPT account allowance. Local execution still sends model inputs and tool results to Codex.
 
-The main chat stays in Conductor. It uses an ephemeral Codex thread and restores [recent chat excerpts](docs/architecture.md#main-chat-continuity) after a restart or reconnect. Earlier Codex chats remain untouched. Workers and coordinators keep their resumable Codex threads.
+The main chat stays in Conductor. It uses an ephemeral Codex thread and restores [recent chat excerpts](docs/architecture.md#main-chat-continuity) after the project host or its Codex session restarts. Earlier Codex chats remain untouched. Workers and coordinators keep their resumable Codex threads.
 
 ## Models
 
@@ -65,7 +65,7 @@ Each question sends the displayed context and side chat messages to Codex using 
 
 On a command approval, **Ask subagent** immediately sends the command and any supplied reason and working directory for an explanation using the project default. To choose the model and reasoning effort first, click the arrow beside **Ask subagent**, make your selection, then click **Ask subagent** in the popover. You still decide on the approval card. Resolving the request discards its linked chat.
 
-Choose a model and reasoning effort below the side chat editor. Your choice applies only to that chat, including retries. **Use project default** follows the project’s subagent settings. Each active reply uses one subagent slot. Idle chats use no slots. Use **+** for another chat and the chat title to switch. **Stop** interrupts just that reply. **Retry** repeats a stopped or failed request, including when all subagents were busy. **×** hides the panel, and the title-bar bubbles reopen it. Conductor keeps chats and drafts in memory for this project session, even when you switch threads or projects. Use the trash button to discard one chat. Quitting discards them all.
+Choose a model and reasoning effort below the side chat editor. Your choice applies only to that chat, including retries. **Use project default** follows the project’s subagent settings. Each active reply uses one subagent slot. Idle chats use no slots. Use **+** for another chat and the chat title to switch. **Stop** interrupts just that reply. **Retry** repeats a stopped or failed request, including when all subagents were busy. **×** hides the panel, and the title-bar bubbles reopen it. Conductor keeps chats and drafts in memory for this project session, even when you switch threads or projects. Use the trash button to discard one chat. Unsent drafts disappear when the app quits. Side chats disappear when the project host stops.
 
 ### Prompts
 
@@ -92,7 +92,7 @@ In **Tickets** (⌘3), open **All statuses** to check any combination of statuse
 
 The **Worktrees** heading and the inspector’s **Delegated threads** heading show how many workers are running across the project. Starting workers count, as do workers with an active turn and queued follow-ups. Paused, stopping, idle and queued-only workers are excluded. Coordinators can occupy worker slots but are excluded from this count, as are the conductor and subagents. Filtering tickets leaves the inspector’s ticket and artifact lists unchanged.
 
-Pause stops new dispatches and requests interruption of active turns. Review any partial work before resuming. Closing the window keeps open projects running. Quitting stops the local servers. Interrupted threads require explicit review and resume after restart. Schedules run while the project is open and the Mac is awake, with missed runs coalesced.
+Pause stops new dispatches and requests interruption of active turns. Review any partial work before resuming. Closing the project window (⌘W) follows the same checks as quitting (⌘Q). Both stop local services by default. Turn on [Run Conductor in the background](docs/daemons.md) in **Global Settings** to keep work and multiplayer hosting active after you quit. The menu bar item lets you reopen Conductor and reconnect. Interrupted threads require explicit review and resume after restart. Schedules run while the project is open and the Mac is awake, with missed runs coalesced.
 
 Use the branch name in the title bar to review changes. A worker finishing typically moves its ticket to **Review**. Marking a prerequisite **Done** releases its dependents. Code integration is a separate decision. Inspect and commit the worker’s code before merging or cherry-picking its branch.
 
@@ -104,7 +104,7 @@ Choose **Project → Multiplayer…** to host a project or join from another Mac
 
 ## Control from a phone
 
-Open **Project → Mobile Control…** on the Mac to pair a trusted phone with this project. Follow the [mobile setup guide](docs/mobile.md) for private access with Tailscale Serve, a public HTTPS domain or an IP with a matching certificate. The phone can read chats, tickets and board posts and direct agents using the Mac’s account and permissions. Mobile access and phone command approvals both start off. Closing the window keeps paired sessions active. Stop mobile control or quit to revoke them.
+Open **Project → Mobile Control…** on the Mac to pair a trusted phone with this project. Follow the [mobile setup guide](docs/mobile.md) for private access with Tailscale Serve, a public HTTPS domain or an IP with a matching certificate. The phone can read chats, tickets and board posts and direct agents using the Mac’s account and permissions. Mobile access and phone command approvals both start off. Paired phones can stay connected while Conductor runs in the background. Choose **Stop Mobile Control** to revoke access.
 
 ## Build and check
 
@@ -112,13 +112,14 @@ The deployment target is macOS 14 or later. Use a recent Xcode toolchain with Sw
 
 ```sh
 scripts/build-app.sh release
+scripts/test-daemons.sh release
 open dist/Conductor.app
 dist/Conductor.app/Contents/MacOS/conductorctl doctor
 swift test
 swift test -c release
 ```
 
-The build script produces an ad-hoc signed app for local use. The doctor command checks account type and available models without starting a turn. Standard tests use temporary Git repositories, simulated provider events and native rendering checks. [Live integration tests](docs/architecture.md#verification) require explicit opt-in.
+The build script produces an ad-hoc signed app for local use. The [service smoke test](docs/daemons.md#verification) uses an isolated copy and leaves Login Items unchanged. The doctor command checks account type and available models without starting a turn. Standard tests use temporary Git repositories, simulated provider events and native rendering checks. [Live integration tests](docs/architecture.md#verification) require explicit opt-in.
 
 ## Boundaries
 

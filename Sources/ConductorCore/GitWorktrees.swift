@@ -17,7 +17,7 @@ public struct GitWorkspace: Codable, Hashable, Sendable {
     }
 }
 
-public struct GitInspection: Sendable {
+public struct GitInspection: Codable, Sendable {
     public let summary: String
     /// Includes committed work since the original branch point for managed worktrees.
     public let diff: String

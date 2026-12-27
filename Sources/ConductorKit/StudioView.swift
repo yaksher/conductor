@@ -98,10 +98,14 @@ struct StudioView: View {
                 studio.sidebarFitsWithChat = geometry.size.width - width >= 860
             }
             .overlay {
-                if let opening = studio.opening {
+                if studio.opening != nil || studio.restoring {
                     HStack(spacing: 12) {
                         ProgressView().controlSize(.small)
-                        Text("Opening \(opening.lastPathComponent)…").lineLimit(1)
+                        if let opening = studio.opening {
+                            Text("Opening \(opening.lastPathComponent)…").lineLimit(1)
+                        } else {
+                            Text("Reconnecting to projects…")
+                        }
                     }
                     .padding(22).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 15))
                 }
@@ -120,6 +124,9 @@ struct StudioView: View {
         .alert("Conductor", isPresented: Binding(get: { studio.error != nil || studio.current?.error != nil }, set: {
             if !$0 { studio.error = nil; studio.current?.error = nil }
         })) {
+            if studio.restoreIncomplete, studio.error != nil {
+                Button("Reconnect") { studio.restore(arguments: []) }
+            }
             Button("OK") {}
         } message: {
             Text(studio.error ?? studio.current?.error ?? "")
@@ -207,7 +214,13 @@ struct MainPane: View {
             let canShowInspector = proxy.size.width >= 790
             VStack(spacing: 0) {
                 ProjectBar(studio: studio, project: project)
-                if project.state.paused {
+                if project.reconnecting {
+                    HStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        Text("Reconnecting to the project service…")
+                        Spacer()
+                    }.font(.callout).padding(.horizontal, 18).frame(height: 36).background(Color.warn.opacity(0.10))
+                } else if project.state.paused {
                     HStack(spacing: 10) {
                         Symbol("pause.circle", size: 13)
                         Text("Project paused").fontWeight(.medium)

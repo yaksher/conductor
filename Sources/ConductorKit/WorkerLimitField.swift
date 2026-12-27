@@ -70,6 +70,7 @@ struct SlotLimitFields: View {
 }
 
 struct GlobalSettingsView: View {
+    let background: BackgroundMode
     @AppStorage(AppAppearance.preferenceKey) private var appearance = AppAppearance.system
     @AppStorage(SlotPreference.workers.key) private var savedWorkers = ProjectSettings.defaultMaxWorkers
     @AppStorage(SlotPreference.subagents.key) private var savedSubagents = ProjectSettings.defaultMaxSubagents
@@ -92,6 +93,8 @@ struct GlobalSettingsView: View {
                 }
             }
             .pickerStyle(.segmented)
+            Line()
+            BackgroundSettings(mode: background)
             Line()
             Labeled("Concurrent turns for new projects") {
                 SlotLimitFields(workers: workerText, subagents: subagentText,

@@ -11,6 +11,7 @@ extension ProjectEngine {
         case .accountChanged, .loginEnded:
             accountGeneration += 1
             account = nil
+            for task in sideChatTasks.values { task.cancel() }
             publish()
             if case .loginEnded(let error) = event, let error {
                 connection = .signedOut
@@ -23,6 +24,12 @@ extension ProjectEngine {
             }
         case .limits(let windows):
             await updateLimits(windows)
+        case .unconfirmed(let threads):
+            for thread in threads {
+                guard let id = threadMap[thread] else { continue }
+                forgetEphemeralSession(id)
+                pauseUnconfirmed(id)
+            }
         case .threadClosed(let thread):
             guard let id = threadMap[thread] else { return }
             forgetEphemeralSession(id)
@@ -137,7 +144,7 @@ extension ProjectEngine {
             if saved.streaming { streams[key] = saved }
             else { streams.removeValue(forKey: key) }
             changed.remove(key)
-            output.yield(.items([saved]))
+            emit(.items([saved]))
         } catch { failStorage(error) }
     }
 
@@ -165,7 +172,7 @@ extension ProjectEngine {
         streamFlush = nil
         let updated = changed.compactMap { streams[$0] }
         changed.removeAll(keepingCapacity: true)
-        if !updated.isEmpty { output.yield(.items(updated)) }
+        if !updated.isEmpty { emit(.items(updated)) }
     }
 
     func finishStreams(_ agentID: String, turn: String?) {

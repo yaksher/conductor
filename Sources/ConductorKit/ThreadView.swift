@@ -36,14 +36,15 @@ struct ThreadView: View {
                         ApprovalCard(approval: request.request, chat: chat, models: project.snapshot.models, askWithModel: { choice in
                             let filtered = project.streamMode.filters(request.agentID)
                             project.run {
-                                let id = try await project.engine.askAboutCommand(request, selection: choice, forUserOnly: filtered)
+                                let id = try await project.client.askAboutCommand(request, selection: choice, forUserOnly: filtered)
                                 project.showSideChat(id)
                             }
                         }) { answer in
                             project.run {
-                                try await project.engine.respond(request.id, result: answer, lifetimeID: request.lifetimeID)
+                                try await project.client.respond(request.id, result: answer, lifetimeID: request.lifetimeID)
                             }
                         }.id(request.lifetimeID)
+                        .disabled(project.reconnecting)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { approvalHeight = $0 }
                     }
                     .scrollBounceBehavior(.basedOnSize)
@@ -160,7 +161,7 @@ struct ThreadView: View {
                             Text(message.text).lineLimit(3).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
                             if let id = message.ticketID { Text(id).font(.caption.monospaced()).foregroundStyle(Color.mutedInk) }
                             IconButton("xmark", "Remove from queue", size: 11) {
-                                project.run { try await project.engine.removeQueued(message.id, from: agent.id) }
+                                project.run { try await project.client.removeQueued(message.id, from: agent.id) }
                             }
                         }.font(.callout).padding(.horizontal, 8)
                     }
@@ -221,7 +222,7 @@ private struct TranscriptView: View {
                 }
             }
             .task(id: readingLatest) {
-                if readingLatest && !Task.isCancelled { await project.engine.markRead(Agent.mainID) }
+                if readingLatest && !Task.isCancelled { try? await project.client.markRead(Agent.mainID) }
             }
             .overlay(alignment: .bottom) {
                 if !following || conversation.historyTarget != nil {

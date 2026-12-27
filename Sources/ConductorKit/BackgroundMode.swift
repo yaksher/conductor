@@ -1,0 +1,203 @@
+import ConductorCore
+import Observation
+import ServiceManagement
+import SwiftUI
+
+/// Reconcile with macOS instead of persisting a second, potentially stale,
+/// copy of the user's choice in defaults.
+protocol BackgroundRegistration {
+    var status: SMAppService.Status { get }
+    var isPackaged: Bool { get }
+    func register() throws
+    func unregister() async throws
+}
+
+extension SMAppService: BackgroundRegistration {
+    var isPackaged: Bool {
+        guard let app = ConductorInstallation.appURL else { return false }
+        let plist = app.appending(path: "Contents/Library/LaunchAgents/\(ConductorInstallation.menuPlistName)")
+        let helper = ConductorInstallation.executable("ConductorManagement")
+        return FileManager.default.isReadableFile(atPath: plist.path)
+            && FileManager.default.isExecutableFile(atPath: helper.path)
+    }
+}
+
+enum BackgroundHandoff: Equatable {
+    case ready, unavailable, disconnected, mobileBusy
+
+    // A denied or revoked permission never turns an opt-in into a forced quit.
+    var canQuitAnyway: Bool { self == .disconnected || self == .mobileBusy }
+}
+
+@Observable @MainActor
+final class BackgroundMode {
+    private let service: any BackgroundRegistration
+    private let menuConnected: () async -> Bool
+    private let appConnected: () async -> Bool
+    private let timeout: Duration
+    private(set) var status: SMAppService.Status
+    private(set) var ready = false
+    private(set) var changing = false
+    private(set) var issue: String?
+    var enabled: Bool { status == .enabled }
+    // A never-registered agent can report notFound even when its bundle is
+    // complete. Only an explicit user action may try to register it.
+    var canRegister: Bool { status == .notRegistered || (status == .notFound && service.isPackaged) }
+
+    init(service: any BackgroundRegistration = BackgroundAgent.service,
+         menuConnected: @escaping () async -> Bool = { await DaemonRuntime.menuConnected() },
+         appConnected: @escaping () async -> Bool = { await DaemonRuntime.appConnected() },
+         timeout: Duration = .seconds(5)) {
+        self.service = service
+        self.menuConnected = menuConnected
+        self.appConnected = appConnected
+        self.timeout = timeout
+        status = service.status
+    }
+
+    func refresh() {
+        let current = service.status
+        if current != status {
+            status = current
+            ready = false
+            issue = nil
+        }
+    }
+
+    func checkConnection() async {
+        refresh()
+        guard enabled, !changing else { return }
+        let connected = await menuConnected()
+        refresh()
+        if enabled, !changing { ready = connected }
+    }
+
+    /// Registration is allowed only after the user explicitly chooses it.
+    /// An already enabled agent still needs to prove it holds *both* leases
+    /// before the UI can release its own.
+    @discardableResult
+    func prepare(allowRegistration: Bool) async -> Bool {
+        guard !changing else { return false }
+        changing = true
+        defer { changing = false }
+        refresh()
+        issue = nil
+        if allowRegistration, canRegister {
+            do { try service.register() }
+            catch {
+                refresh()
+                if status != .requiresApproval { issue = error.localizedDescription }
+                return false
+            }
+            refresh()
+            if canRegister { issue = "macOS didn’t register the background item. Try again." }
+        }
+        let deadline = ContinuousClock.now + timeout
+        while enabled, !Task.isCancelled {
+            let connected = await menuConnected()
+            refresh()
+            guard enabled, !Task.isCancelled else { return false }
+            ready = connected
+            if connected { return true }
+            if ContinuousClock.now >= deadline { return false }
+            try? await Task.sleep(for: .milliseconds(200))
+            refresh()
+        }
+        return false
+    }
+
+    func handoff(allowRegistration: Bool, prepareToDetach: () async -> Bool) async -> BackgroundHandoff {
+        guard await prepare(allowRegistration: allowRegistration) else {
+            return enabled && issue == nil ? .disconnected : .unavailable
+        }
+        // A command or pairing cancellation can take time. Keep all clients
+        // attached and usable until the last permission and lease check passes.
+        let drained = await prepareToDetach()
+        await checkConnection()
+        guard enabled else { return .unavailable }
+        guard ready else { return .disconnected }
+        return drained ? .ready : .mobileBusy
+    }
+
+    func disable(confirmInterruption: () -> Bool = { false }) async {
+        guard !changing else { return }
+        refresh()
+        guard enabled || status == .requiresApproval else { return }
+        changing = true
+        defer { changing = false }
+        issue = nil
+        // Unregistering kills the menu process. Make sure the foreground
+        // leases are holding our projects before removing an active agent.
+        if enabled, !(await appConnected()), !confirmInterruption() { return }
+        do {
+            try await service.unregister()
+            refresh()
+            if enabled || status == .requiresApproval { issue = "macOS hasn’t removed the background item yet." }
+        } catch {
+            refresh()
+            issue = error.localizedDescription
+        }
+    }
+
+    var explanation: String? {
+        if let issue { return issue }
+        switch status {
+        case .enabled:
+            return ready || changing ? nil : "The menu bar item hasn’t connected to both services. Keep Conductor open until it connects."
+        case .requiresApproval:
+            return "Background activity is off. Allow Conductor in System Settings under Login Items to turn it on."
+        case .notRegistered: return nil
+        case .notFound:
+            return canRegister ? nil : "To use background activity, open a signed copy of Conductor.app that includes the menu bar item."
+        @unknown default: return "macOS couldn’t verify background permission."
+        }
+    }
+}
+
+struct BackgroundSettings: View {
+    let mode: BackgroundMode
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Toggle("Run Conductor in the background", isOn: Binding(get: { mode.enabled }, set: { enable in
+                    Task {
+                        if enable { await mode.prepare(allowRegistration: true) }
+                        else { await mode.disable(confirmInterruption: confirmInterruption) }
+                    }
+                }))
+                .toggleStyle(.switch)
+                .disabled(mode.changing || (!mode.enabled && !mode.canRegister))
+                if mode.changing { ProgressView().controlSize(.small) }
+            }
+            Text("Keep agents, multiplayer hosting and mobile control running after you quit. A menu bar item starts at login. Changes apply immediately.")
+                .font(.callout).foregroundStyle(Color.mutedInk)
+            if let explanation = mode.explanation {
+                Text(explanation).font(.callout).foregroundStyle(Color.trouble)
+            }
+            if mode.status == .requiresApproval {
+                HStack {
+                    Button("Open Login Items…") { SMAppService.openSystemSettingsLoginItems() }
+                    Button("Remove Request") { Task { await mode.disable() } }
+                }
+                .disabled(mode.changing)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .task {
+            while !Task.isCancelled {
+                await mode.checkConnection()
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+    }
+
+    private func confirmInterruption() -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "Turn off background activity anyway?"
+        alert.informativeText = "Conductor hasn’t reconnected to both services. Turning off the menu bar item now may interrupt work, multiplayer hosting or mobile control."
+        alert.addButton(withTitle: "Keep On")
+        alert.addButton(withTitle: "Turn Off Anyway").hasDestructiveAction = true
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+}

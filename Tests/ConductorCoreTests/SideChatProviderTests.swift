@@ -95,10 +95,23 @@ final class SideChatProviderTests: XCTestCase {
         let fixture = try ProjectFixture()
         defer { withExtendedLifetime(fixture) {} }
         let provider = TestProvider()
-        let engine = try ProjectEngine(location: fixture.location, sideChatReply: { chat in
+        let host = HostSideChat()
+        let endpoint = SideChatEndpoint(role: .host) { method, payload in
+            XCTAssertEqual(method, "side.read")
+            return try await host.handle(payload)
+        }
+        let managed = ManagementSideChats(host: endpoint) { chat in
+            XCTAssertNil(chat.checkout)
+            XCTAssertNotNil(chat.access)
             let transport = CodexTransport(executable: URL(fileURLWithPath: "/usr/bin/python3"),
                 arguments: ["-I", "-u", "-c", Self.script, "attached"] + SideChatRPC.disabled)
             return try await CodexProvider.sideChatReply(chat, transport: transport, timeout: .seconds(5))
+        }
+        let service = SideChatEndpoint(role: .management) { method, payload in
+            try await managed.handle(method, payload)
+        }
+        let engine = try ProjectEngine(location: fixture.location, sideChatReply: { chat in
+            try await host.reply(chat, via: service)
         }, provider: { provider })
         await engine.connect()
         let id = try await engine.openSideChat(title: "LEAK", context: "/untrusted")
@@ -108,6 +121,39 @@ final class SideChatProviderTests: XCTestCase {
         let result = await engine.snapshot().sideChats.first
         XCTAssertEqual(result?.messages.last?.text, "answer", result?.error ?? "")
         await engine.shutdown()
+    }
+
+    func testCancellingManagedReplyRevokesCallbackAndWaitsForProviderExit() async throws {
+        actor Probe {
+            var access: SideAccess?
+            var stopped = false
+            func run(_ chat: SideChat) async throws -> String {
+                access = chat.access
+                defer { stopped = true }
+                try await Task.sleep(for: .seconds(15))
+                return "Late reply"
+            }
+        }
+        let probe = Probe()
+        let host = HostSideChat()
+        let endpoint = SideChatEndpoint(role: .host) { _, payload in try await host.handle(payload) }
+        let managed = ManagementSideChats(host: endpoint) { try await probe.run($0) }
+        let service = SideChatEndpoint(role: .management) { method, payload in try await managed.handle(method, payload) }
+        var chat = SideChat(title: "Question", context: "", approvalID: nil, model: .init())
+        chat.access = SideAccess { _, _ in "scoped result" }
+        let pending = Task { [chat] in try await host.reply(chat, via: service) }
+        try await eventually { await probe.access != nil }
+        let captured = await probe.access
+        let remote = try XCTUnwrap(captured)
+        let live = try await remote.read("read_chat", [:])
+        XCTAssertEqual(live, "scoped result")
+        pending.cancel()
+        do { _ = try await pending.value; XCTFail("Cancellation returned a late answer") }
+        catch {}
+        let stopped = await probe.stopped
+        XCTAssertTrue(stopped)
+        do { _ = try await remote.read("read_chat", [:]); XCTFail("Expired callback remained authorized") }
+        catch {}
     }
 
     func testOnlyFinalMatchingAnswerIsUsed() async throws {

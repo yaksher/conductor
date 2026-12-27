@@ -168,7 +168,9 @@ extension ProjectEngine {
             }
         } catch {
             guard self.provider === provider, state.agents[id]?.run?.id == runID else { return }
-            if state.agents[id]?.run?.turnID != nil {
+            if error is UnconfirmedDelivery {
+                pauseUnconfirmed(id)
+            } else if state.agents[id]?.run?.turnID != nil {
                 // A notification can confirm the start before a late RPC error.
                 issue(error.localizedDescription)
             } else if isSuspended(id) {
@@ -192,6 +194,11 @@ extension ProjectEngine {
                 let input = prompt(for: message, agent: agent)
                 try await provider.steer(thread: thread, turn: turn, message: message, prompt: input.text)
                 accepted = input.context
+            } catch is UnconfirmedDelivery {
+                if self.provider === provider, state.agents[id]?.run?.steering?.id == message.id {
+                    pauseUnconfirmed(id)
+                }
+                return
             } catch {
                 problem = error.localizedDescription
             }
@@ -312,6 +319,14 @@ extension ProjectEngine {
         return retry
     }
 
+    func pauseUnconfirmed(_ id: String) {
+        guard state.agents[id]?.run != nil else { return }
+        // A completion may be held pending the steer acknowledgement. Do
+        // not pump either input back into a new turn, even after Resume.
+        state.agents[id]?.run?.steering = nil
+        finish(id, .failure(UnconfirmedDelivery().localizedDescription), retry: false)
+    }
+
     func failRun(_ id: String, error: String) {
         if let steering = state.agents[id]?.run?.steering {
             if steering.origin != .reportContext { state.agents[id]?.queue.insert(steering, at: 0) }
@@ -331,7 +346,7 @@ extension ProjectEngine {
         }
     }
 
-    func finish(_ id: String, _ outcome: TurnOutcome) {
+    func finish(_ id: String, _ outcome: TurnOutcome, retry: Bool = true) {
         // A helper may have just returned from posting through its shell.
         // Accept the signed submission before retiring the sender.
         if state.agents[id]?.role == .subagent { consumeShell() }
@@ -395,14 +410,22 @@ extension ProjectEngine {
             agent.paused = true
             agent.failure = message
             agent.hasUnread = true
-            if run.message.origin != .capacity { agent.queue.insert(Self.continuation(run), at: 0) }
+            if !retry {
+                // The parent was captured above. With no continuation left,
+                // retaining its assignment would block a reviewed redispatch.
+                agent.assignment = nil
+            } else if run.message.origin != .capacity {
+                agent.queue.insert(Self.continuation(run), at: 0)
+            }
             record(TranscriptItem(agentID: id, kind: .problem, text: message))
             if agent.role == .subagent { releaseEphemeral(&agent) }
             if recipient != nil { result = "Needs attention. \(message)" }
         }
         state.agents[id] = agent
         if let job = agent.multiplayerJob {
-            if let result, agent.failure == nil {
+            if !retry, let failure = agent.failure {
+                saveResult(job, text: result ?? failure, success: false)
+            } else if let result, agent.failure == nil {
                 saveResult(job, text: result, success: !run.discardOnInterrupt)
             } else if run.discardOnInterrupt {
                 saveResult(job, text: "Stopped by request.", success: false)

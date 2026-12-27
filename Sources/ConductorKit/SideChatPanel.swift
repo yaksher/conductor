@@ -21,7 +21,7 @@ struct SideChatPanel: View {
         .background(Color.tintPanel)
         .confirmationDialog("Close this side chat?", isPresented: $confirmingClose, titleVisibility: .visible) {
             Button("Close Side Chat", role: .destructive) {
-                project.run { await project.engine.closeSideChat(chat.id) }
+                project.run { try await project.client.closeSideChat(chat.id) }
             }
         } message: {
             Text("This discards the chat and draft and stops any reply. Hide the panel to keep them.")
@@ -159,7 +159,7 @@ struct SideChatPanel: View {
                 HStack {
                     Text(verbatim: error).foregroundStyle(Color.warn).textSelection(.enabled)
                     Spacer(minLength: 4)
-                    Button("Retry") { project.run { try await project.engine.retrySideChat(chat.id) } }
+                    Button("Retry") { project.run { try await project.client.retrySideChat(chat.id) } }
                         .buttonStyle(.borderless)
                 }.font(.callout)
             }
@@ -174,11 +174,11 @@ struct SideChatPanel: View {
                     modelMenu.disabled(chat.isRunning)
                     Spacer()
                     if chat.isRunning {
-                        Button { project.run { await project.engine.cancelSideChat(chat.id) } } label: {
+                        Button { project.run { try await project.client.cancelSideChat(chat.id) } } label: {
                             Label("Stop", systemImage: "stop.fill")
                         }.controlSize(.small).help("Stop side chat reply")
                     } else {
-                        let canSend = draft.canSend && draft.text.utf8.count <= SideChat.maxMessageBytes
+                        let canSend = !project.reconnecting && draft.canSend && draft.text.utf8.count <= SideChat.maxMessageBytes
                         Button(action: send) {
                             Symbol("arrow.up", size: 15, weight: .semibold)
                                 .frame(width: 28, height: 28).foregroundStyle(Color.canvas)
@@ -200,7 +200,7 @@ struct SideChatPanel: View {
     }
 
     private func choose(_ selection: ModelSelection?) {
-        project.run { try await project.engine.selectSideChatModel(chat.id, selection: selection) }
+        project.run { try await project.client.selectSideChatModel(chat.id, selection: selection) }
     }
 
     private var modelMenu: some View {

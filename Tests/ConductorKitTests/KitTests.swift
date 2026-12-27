@@ -211,10 +211,10 @@ final class KitTests: XCTestCase {
         XCTAssertEqual(project.visibleConductor.queue.map(\.text), ["your request"])
         XCTAssertEqual(project.pending, [approval])
         let conversation = project.conversation
-        try await conversation.load("main", engine: engine)
+        try await conversation.load("main", client: project.client)
         XCTAssertTrue(conversation.hasEarlier)
         XCTAssertEqual(conversation.rows.map(\.text), (2...61).map { "Visible \($0)" })
-        try await conversation.load("main", engine: engine, more: true)
+        try await conversation.load("main", client: project.client, more: true)
         XCTAssertFalse(conversation.hasEarlier)
         XCTAssertEqual(conversation.rows.map(\.text), (1...61).map { "Visible \($0)" })
         let results = try await project.searchMessages("Visible")

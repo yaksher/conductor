@@ -171,7 +171,7 @@ struct SettingsSheet: View {
             guard draft === project.settingsDraft else { return }
             do {
                 let finished = try await draft.save { settings, initial in
-                    try await project.engine.configure(settings, replacing: initial)
+                    try await project.client.configure(settings, replacing: initial)
                 }
                 if finished { project.finishSettings(draft) }
             } catch { problem = error.localizedDescription }
@@ -368,9 +368,9 @@ struct SettingsSheet: View {
                     }
                 }
             }
-            Button("Refresh account") { project.run { try await project.engine.refreshAccount() } }
+            Button("Refresh account") { project.run { try await project.client.refreshAccount() } }
         } else if project.connected {
-            Button("Refresh account") { project.run { try await project.engine.refreshAccount() } }
+            Button("Refresh account") { project.run { try await project.client.refreshAccount() } }
         } else { ConnectionBanner(project: project) }
         Text("Conductor uses your existing local Codex sign-in. Only ChatGPT sessions can start turns. Account credentials are managed by Codex.")
             .font(.callout).foregroundStyle(Color.mutedInk)
@@ -399,11 +399,11 @@ struct SettingsSheet: View {
                 Toggle("Enabled", isOn: Binding(get: { schedule.enabled }, set: { enabled in
                     var value = schedule
                     value.enabled = enabled
-                    project.run { try await project.engine.schedule(value) }
+                    project.run { try await project.client.schedule(value) }
                 })).labelsHidden().toggleStyle(.switch).controlSize(.small)
             }
         }
-        Text("Schedules run while this project is open and the Mac is awake. Missed runs are combined when work resumes. Schedule changes are saved immediately.")
+        Text("Schedules run while this project is open and the Mac is awake. Enable background activity in Global Settings to keep schedules running after you quit. Missed runs are combined when work resumes. Schedule changes are saved immediately.")
             .font(.callout).foregroundStyle(Color.mutedInk)
     }
 }
@@ -429,7 +429,7 @@ struct ScheduleSheet: View {
     var body: some View {
         SheetForm(title: existing == nil ? "New schedule" : "Edit schedule", submit: "Save schedule",
                   allowed: !value.title.clean.isEmpty && !value.prompt.clean.isEmpty,
-                  action: { try await project.engine.schedule(value) }) {
+                  action: { try await project.client.schedule(value) }) {
             Labeled("Name") { TextField("Schedule name", text: $value.title).textFieldStyle(.roundedBorder) }
             Labeled("Prompt") { MultilineEditor(text: $value.prompt, height: 88) }
             Picker("Thread", selection: $value.agentID) {
@@ -444,7 +444,7 @@ struct ScheduleSheet: View {
                 Text("Daily").tag(Optional(1440))
                 Text("Weekly").tag(Optional(10080))
             }
-            Text("Runs use your ChatGPT plan. Keep Conductor and this project open on your Mac.")
+            Text("Runs use your ChatGPT plan. Keep this project open and your Mac awake.")
                 .font(.callout).foregroundStyle(Color.mutedInk)
             if existing != nil {
                 HStack {
@@ -455,7 +455,7 @@ struct ScheduleSheet: View {
             }
         }
         .confirmationDialog("Delete this schedule?", isPresented: $deleting) {
-            Button("Delete", role: .destructive) { Task { await project.engine.removeSchedule(value.id); dismiss() } }
+            Button("Delete", role: .destructive) { project.run { try await project.client.removeSchedule(value.id); dismiss() } }
         }
     }
 }

@@ -1,0 +1,250 @@
+import AppKit
+import ConductorCore
+import ServiceManagement
+import SwiftUI
+
+@MainActor
+final class AppLifecycle: NSObject, NSApplicationDelegate {
+    weak var studio: Studio?
+    let background = BackgroundMode()
+    private var reviewingQuit = false
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        let saved = UserDefaults.standard.string(forKey: AppAppearance.preferenceKey)
+        let appearance = saved.flatMap(AppAppearance.init(rawValue:)) ?? .system
+        NSApplication.shared.appearance = appearance.nativeAppearance
+        DaemonRuntime.shared.start()
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApplication.shared.setActivationPolicy(.regular)
+        NSApplication.shared.activate(ignoringOtherApps: true)
+        NSWindow.allowsAutomaticWindowTabbing = false
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        background.refresh()
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard !reviewingQuit, !background.changing else { return .terminateCancel }
+        reviewingQuit = true
+        Task {
+            let quit = await approveTermination()
+            if quit { studio?.detach() }
+            reviewingQuit = false
+            sender.reply(toApplicationShouldTerminate: quit)
+        }
+        return .terminateLater
+    }
+
+    private func approveTermination() async -> Bool {
+        background.refresh()
+        let review = background.enabled ? QuitReview(studio: studio) : await QuitReview.checked(studio: studio)
+        background.refresh()
+        var optIn = false
+        if !background.enabled, let warning = review.interruption {
+            let alert = NSAlert()
+            alert.messageText = "Keep Conductor running in the background?"
+            alert.informativeText = warning + "\n\n" + (background.explanation ??
+                "Allow Conductor to keep working after you quit. A menu bar item will start at login. You can turn it off in Global Settings.")
+            alert.addButton(withTitle: "Cancel")
+            alert.addButton(withTitle: background.status == .requiresApproval ? "Open Login Items…" : "Run in Background")
+                .isEnabled = background.canRegister || background.status == .requiresApproval
+            alert.addButton(withTitle: "Stop and Quit").hasDestructiveAction = true
+            switch alert.runModal() {
+            case .alertSecondButtonReturn:
+                if background.status == .requiresApproval {
+                    SMAppService.openSystemSettingsLoginItems()
+                    return false
+                }
+                optIn = true
+            case .alertThirdButtonReturn: break
+            default: return false
+            }
+        }
+        // Only the view owns this work. A successful handoff won't save it.
+        if let warning = review.unsaved {
+            let alert = NSAlert()
+            alert.messageText = "Discard unsaved changes and quit?"
+            alert.informativeText = warning
+            alert.addButton(withTitle: "Keep Editing")
+            alert.addButton(withTitle: "Discard and Quit").hasDestructiveAction = true
+            guard alert.runModal() == .alertSecondButtonReturn else { return false }
+        }
+        guard background.enabled || optIn else { return true }
+        let handoff = await background.handoff(allowRegistration: optIn) {
+            await self.studio?.prepareToDetach() != false
+        }
+        return handoff == .ready || confirmInterruptedHandoff(handoff)
+    }
+
+    private func confirmInterruptedHandoff(_ handoff: BackgroundHandoff) -> Bool {
+        let alert = NSAlert()
+        if handoff.canQuitAnyway {
+            alert.messageText = "Quit without waiting for Conductor?"
+            alert.informativeText = handoff == .mobileBusy
+                ? "Conductor is still updating mobile access. Quit now and the change might not finish."
+                : "The menu bar item hasn’t connected to both services. Quitting may interrupt work, multiplayer hosting or mobile control. Background activity will remain enabled."
+            alert.addButton(withTitle: "Keep Open")
+            alert.addButton(withTitle: "Quit Anyway").hasDestructiveAction = true
+            return alert.runModal() == .alertSecondButtonReturn
+        }
+        alert.messageText = "Conductor is staying open"
+        alert.informativeText = background.explanation ??
+            "Background activity isn’t available. Check Global Settings before quitting."
+        alert.addButton(withTitle: "OK")
+        if background.status == .requiresApproval { alert.addButton(withTitle: "Open Login Items…") }
+        if alert.runModal() == .alertSecondButtonReturn { SMAppService.openSystemSettingsLoginItems() }
+        return false
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        // Release only this process's leases. The services stop when the last
+        // client leaves, including when macOS later revokes the menu agent.
+        DaemonRuntime.shared.stop()
+    }
+}
+
+struct QuitReview {
+    var active = 0
+    var hosting = false
+    var mobile = false
+    var pending = false
+    var uncertain = false
+    var drafts = 0
+    var sending = false
+    var settings = false
+
+    var interruption: String? {
+        var reasons = [String]()
+        if let turns = quitWarning(active: active, drafts: 0, settings: false) { reasons.append(turns) }
+        if hosting { reasons.append("Quitting stops multiplayer hosting and disconnects guests.") }
+        if mobile { reasons.append("Quitting stops mobile control.") }
+        if pending { reasons.append("Project changes are still in progress. Quitting may interrupt work.") }
+        if uncertain { reasons.append("Conductor couldn’t check all projects. Quitting may interrupt work.") }
+        return reasons.isEmpty ? nil : reasons.joined(separator: "\n")
+    }
+
+    var unsaved: String? {
+        let warning = quitWarning(active: 0, drafts: drafts, settings: settings)
+        guard sending else { return warning }
+        return [warning, "Messages still being sent may be lost."].compactMap { $0 }.joined(separator: "\n\n")
+    }
+}
+
+extension QuitReview {
+    @MainActor init(studio: Studio?) {
+        guard let studio else { return }
+        uncertain = studio.restoring || studio.restoreIncomplete || studio.opening != nil
+        for project in studio.projects.values {
+            // activeCount includes reserved subagent slots, including side chat replies.
+            active += project.snapshot.activeCount
+            hosting = hosting || project.snapshot.multiplayer.mode == .hosting
+            mobile = mobile || project.mobile.running || project.mobile.starting
+            uncertain = uncertain || project.reconnecting || project.mobile.statusUnavailable
+            pending = pending || project.client.hasPendingActivity || project.hasPendingSends
+            drafts += project.unsentDraftCount
+            sending = sending || project.hasPendingSends
+            settings = settings || project.settingsDraft?.isProtected == true
+        }
+    }
+
+    /// A completed mutation can precede the matching UI event. Before a
+    /// silent shutdown, verify apparently idle projects directly with the host.
+    @MainActor static func checked(studio: Studio?, timeout: Duration = .seconds(2)) async -> Self {
+        let initial = Self(studio: studio)
+        guard initial.interruption == nil, let studio, !studio.projects.isEmpty else { return initial }
+        let clients = studio.projects.values.map(\.client)
+        var active = 0, hosting = false, failed = false
+        do {
+            try await withThrowingTaskGroup(of: (Int, Bool).self) { group in
+                for client in clients {
+                    group.addTask {
+                        let snapshot = try await client.snapshot()
+                        return (snapshot.activeCount, snapshot.multiplayer.mode == .hosting)
+                    }
+                }
+                group.addTask {
+                    try await Task.sleep(for: timeout)
+                    throw CancellationError()
+                }
+                defer { group.cancelAll() }
+                for _ in clients {
+                    if let (turns, hosted) = try await group.next() {
+                        active += turns
+                        hosting = hosting || hosted
+                    }
+                }
+            }
+        } catch { failed = true }
+        var review = Self(studio: studio)
+        review.active = max(review.active, active)
+        review.hosting = review.hosting || hosting
+        review.uncertain = review.uncertain || failed
+        return review
+    }
+}
+
+func quitWarning(active: Int, drafts: Int, settings: Bool) -> String? {
+    var reasons = [String]()
+    if active > 0 { reasons.append("Quitting interrupts \(active) active turn\(active == 1 ? "" : "s").") }
+    if drafts > 0 { reasons.append("\(drafts) unsent draft\(drafts == 1 ? "" : "s") will be lost.") }
+    if settings { reasons.append("Unsaved project settings, including any role prompt edits, will be lost.") }
+    return reasons.isEmpty ? nil : reasons.joined(separator: "\n\n")
+}
+
+struct StudioWindowLifecycle: View {
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        StudioCloseHandler()
+            .onAppear {
+                if CommandLine.arguments.contains(BackgroundAgent.settingsArgument) { openSettings() }
+            }
+            .onReceive(DistributedNotificationCenter.default().publisher(
+                for: BackgroundAgent.showSettings, object: String(ProcessInfo.processInfo.processIdentifier) as NSString
+            )) { _ in openSettings() }
+    }
+}
+
+/// Route the red close button and Cmd-W on the single project window through
+/// the same checks as Cmd-Q, before SwiftUI discards any editor state.
+struct StudioCloseHandler: NSViewRepresentable {
+    final class WindowDelegate: NSObject, NSWindowDelegate {
+        weak var original: NSWindowDelegate?
+
+        func windowShouldClose(_ sender: NSWindow) -> Bool {
+            NSApp.terminate(sender)
+            return false
+        }
+
+        // Preserve SwiftUI's delegate for resizing, full screen, restoration, etc.
+        override func responds(to selector: Selector!) -> Bool {
+            super.responds(to: selector) || original?.responds(to: selector) == true
+        }
+
+        override func forwardingTarget(for selector: Selector!) -> Any? { original }
+    }
+
+    final class Attachment: NSView {
+        let proxy = WindowDelegate()
+
+        override func viewWillMove(toWindow next: NSWindow?) {
+            if let window, window.delegate === proxy { window.delegate = proxy.original }
+            super.viewWillMove(toWindow: next)
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window, window.delegate !== proxy else { return }
+            proxy.original = window.delegate
+            window.delegate = proxy
+        }
+    }
+
+    func makeNSView(context: Context) -> Attachment { Attachment() }
+    func updateNSView(_ view: Attachment, context: Context) {}
+}

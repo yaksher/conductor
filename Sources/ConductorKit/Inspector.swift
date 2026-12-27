@@ -178,7 +178,7 @@ struct ChangesSheet: View {
                 problem = nil
                 inspection = nil
                 do {
-                    let value = try await project.engine.inspect(workspaceID: workspace, includeUntrackedContents: includeNewFiles)
+                    let value = try await project.client.inspect(workspaceID: workspace, includeUntrackedContents: includeNewFiles)
                     if !Task.isCancelled { inspection = value }
                 } catch { if !Task.isCancelled { problem = error.localizedDescription } }
             }

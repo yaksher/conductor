@@ -66,12 +66,12 @@ final class Conversation {
         self.target = target
     }
 
-    func load(_ id: String, engine: ProjectEngine, more: Bool = false) async throws {
+    func load(_ id: String, client: ProjectClient, more: Bool = false) async throws {
         guard !isLoading else { return }
         isLoading = true
         defer { isLoading = false; hiddenDuringLoad.removeAll() }
         let before = more ? earlierCursor : target.map { $0.sequence + 1 } ?? .max
-        let page = try await engine.history(id, before: before, limit: 61, forUserOnly: forUserOnly)
+        let page = try await client.history(id, before: before, limit: 61, forUserOnly: forUserOnly)
         hasEarlier = page.count > 60
         let visible = page.suffix(60)
         earlierCursor = visible.first?.sequence ?? before
@@ -125,7 +125,7 @@ final class Conversation {
 
 @MainActor @Observable
 final class ProjectWindow {
-    let engine: ProjectEngine
+    let client: ProjectClient
     let location: ProjectLocation
     let artifacts: ProjectArtifacts
     let mobile: ProjectMobileControl
@@ -134,6 +134,9 @@ final class ProjectWindow {
     private let preferences: UserDefaults
     private let streamKey: String
     private(set) var snapshot: ProjectSnapshot
+    private(set) var reconnecting = false
+    private var pendingSends = 0
+    var hasPendingSends: Bool { pendingSends > 0 }
     private(set) var branch = ""
     private(set) var page: Destination = .conversation(Agent.mainID)
     var lastConversation = Agent.mainID
@@ -174,16 +177,18 @@ final class ProjectWindow {
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private var boardToken = UUID()
     @ObservationIgnored private var initialized = false
-    @ObservationIgnored private var creating = false
+    @ObservationIgnored private var isCurrent = true
+    @ObservationIgnored private var hasPresented = false
 
-    init(engine: ProjectEngine, initial: ProjectSnapshot, preferences: UserDefaults = .standard) {
-        self.engine = engine
-        self.mobile = ProjectMobileControl(engine: engine)
-        self.location = engine.location
-        self.artifacts = ProjectArtifacts(location: engine.location)
+    init(client: ProjectClient, mobileClient: MobileClient? = nil, preferences: UserDefaults = .standard) {
+        let initial = client.initialSnapshot
+        self.client = client
+        self.mobile = ProjectMobileControl(client: mobileClient ?? MobileClient(projectID: client.location.id))
+        self.location = client.location
+        self.artifacts = ProjectArtifacts(location: client.location)
         self.snapshot = initial
         self.preferences = preferences
-        streamKey = "conductorStream." + engine.location.id
+        streamKey = "conductorStream." + client.location.id
         let mode = preferences.string(forKey: streamKey).flatMap(StreamMode.init(rawValue:)) ?? .forYou
         streamMode = mode
         conversation = Conversation(forUserOnly: mode == .forYou)
@@ -192,7 +197,7 @@ final class ProjectWindow {
         drafts[Agent.mainID] = draft
     }
 
-    deinit { eventTask?.cancel(); toastTask?.cancel() }
+    deinit { eventTask?.cancel(); toastTask?.cancel(); client.detach() }
 
     var state: ProjectState { snapshot.state }
     var tickets: [Ticket] { snapshot.tickets }
@@ -222,7 +227,7 @@ final class ProjectWindow {
     }
     var children: [Agent] { visibleAgents.filter { $0.parentID == agent.id } }
     var myTickets: [Ticket] { tickets.filter { $0.assignee == lastConversation } }
-    var connected: Bool { snapshot.connection == .ready }
+    var connected: Bool { !reconnecting && snapshot.connection == .ready }
     var unsentDraftCount: Int {
         drafts.values.lazy.filter { $0.canSend || $0.pendingAttachments > 0 || $0.reply != nil }.count
             + sideChats.drafts.values.lazy.filter(\.canSend).count
@@ -248,29 +253,24 @@ final class ProjectWindow {
     }
 
     func searchMessages(_ query: String) async throws -> [TranscriptItem] {
-        try await engine.search(query, forUserOnly: streamMode == .forYou)
+        try await client.search(query, forUserOnly: streamMode == .forYou)
     }
 
-    func start() {
+    func start() async {
         guard !initialized else { return }
         initialized = true
-        do { try artifacts.restore() }
-        catch { self.error = error.localizedDescription }
-        loadEarlierArtifacts()
-        eventTask = Task { [weak self, engine] in
-            for await event in engine.events {
+        isCurrent = false
+        eventTask = Task { [weak self, client] in
+            for await event in client.events {
                 guard let self, !Task.isCancelled else { return }
                 switch event {
-                case .snapshot(let snapshot):
-                    self.sideChats.reconcile(self.snapshot.sideChats, with: snapshot.sideChats)
-                    let wasMarkedRemote = self.snapshot.multiplayer.isRemote
-                    self.snapshot = snapshot
-                    if let id = self.selectedID, !self.canOpenConversation(id) { self.select(.overview) }
-                    if wasMarkedRemote != snapshot.multiplayer.isRemote, self.page == .board {
-                        self.board = []
-                        self.loadBoard()
-                    }
+                case .snapshot(let snapshot): self.update(snapshot)
+                case .reconnecting: self.reconnecting = true
+                case .resync(let snapshot):
+                    self.reconnecting = false
+                    self.update(snapshot, resync: true)
                 case .items(let items):
+                    guard self.hasPresented else { continue }
                     self.artifacts.receive(items, state: self.state)
                     if let main = self.drafts[Agent.mainID], let reply = main.reply,
                        items.contains(where: { $0.agentID == Agent.mainID && $0.id == reply.itemID && !$0.isForUser }) {
@@ -292,9 +292,58 @@ final class ProjectWindow {
                 }
             }
         }
-        select(remoteMode ? .overview : .conversation(Agent.mainID))
-        refreshBranch()
-        Task { [engine] in await engine.connect() }
+        run { try await self.client.connect() }
+        await mobile.refresh()
+    }
+
+    // Restoring the list of open projects must not mark their unseen messages as read.
+    func setCurrent(_ current: Bool) {
+        isCurrent = current
+        guard current, initialized else { return }
+        if !hasPresented {
+            hasPresented = true
+            do { try artifacts.restore() }
+            catch { self.error = error.localizedDescription }
+            loadEarlierArtifacts()
+            select(remoteMode ? .overview : .conversation(Agent.mainID))
+            refreshBranch()
+        } else if let id = selectedID, conversation.historyTarget == nil, agent.hasUnread {
+            run { try await self.client.markRead(id) }
+        }
+    }
+
+    private func update(_ next: ProjectSnapshot, resync: Bool = false) {
+        sideChats.reconcile(snapshot.sideChats, with: next.sideChats)
+        let changedScope = snapshot.multiplayer.isRemote != next.multiplayer.isRemote
+        snapshot = next
+        if resync {
+            Task { await mobile.refresh() }
+            // A gap in the event stream may include edits to already displayed rows.
+            // Rebuild from the host, keeping the selected thread, draft and history target.
+            artifacts.resetHistory()
+            if hasPresented { loadEarlierArtifacts() }
+            if let main = drafts[Agent.mainID], let reply = main.reply {
+                Task { [client] in
+                    let source = try? await client.replySource(reply.itemID, in: Agent.mainID)
+                    if main.reply == reply, source == nil { main.reply = nil }
+                }
+            }
+        }
+        guard hasPresented else { return }
+        if let id = selectedID, !canOpenConversation(id) {
+            select(.overview)
+        } else if page == .board, changedScope || resync {
+            board = []
+            loadBoard()
+        } else if resync, let id = selectedID {
+            select(.conversation(id), jump: conversation.target)
+        }
+    }
+
+    func detach() {
+        eventTask?.cancel()
+        client.detach()
+        mobile.detach()
     }
 
     func refreshBranch() {
@@ -333,16 +382,16 @@ final class ProjectWindow {
             let target = target.flatMap { filtered && !$0.isForUser ? nil : $0 }
             // Bind each request to one viewport so rapid switches cannot mix audiences.
             conversation = Conversation(forUserOnly: filtered, target: target)
-            run { [engine, conversation] in
+            run { [client, conversation] in
                 guard self.selectedID == id, self.conversation === conversation else { return }
-                try await conversation.load(id, engine: engine)
-                guard self.selectedID == id, self.conversation === conversation, target == nil else { return }
-                await engine.markRead(id)
+                try await conversation.load(id, client: client)
+                guard self.isCurrent, self.selectedID == id, self.conversation === conversation, target == nil else { return }
+                try await client.markRead(id)
             }
             input.focus()
         case .board: loadBoard()
         case .overview, .tickets:
-            if !remoteMode { run { try await self.engine.refreshTickets() } }
+            if !remoteMode { run { try await self.client.refreshTickets() } }
         }
     }
 
@@ -366,15 +415,15 @@ final class ProjectWindow {
     func showOriginal(_ reply: ReplyReference) {
         guard let id = selectedID, reply.canDisplay(in: id), canOpenConversation(id) else { return }
         run { [conversation] in
-            let source = try await self.engine.replySource(reply.itemID, in: id)
+            let source = try await self.client.replySource(reply.itemID, in: id)
             guard self.selectedID == id, self.conversation === conversation, self.canOpenConversation(id) else { return }
             self.select(.conversation(id), target: source)
         }
     }
 
     func earlier() {
-        run { [conversation, lastConversation, engine] in
-            try await conversation.load(lastConversation, engine: engine, more: true)
+        run { [conversation, lastConversation, client] in
+            try await conversation.load(lastConversation, client: client, more: true)
         }
     }
     func loadBoard(more: Bool = false) {
@@ -384,7 +433,7 @@ final class ProjectWindow {
         let query = boardQuery
         run {
             guard token == self.boardToken else { return }
-            let posts = try await self.engine.posts(before: before, limit: 101, query: query)
+            let posts = try await self.client.posts(before: before, limit: 101, query: query)
             guard token == self.boardToken else { return }
             self.boardHasEarlier = posts.count > 100
             let retained = more ? self.board : self.board.filter { query.isEmpty && $0.sequence > (posts.last?.sequence ?? .max) }
@@ -400,17 +449,27 @@ final class ProjectWindow {
         }
     }
 
+    // Once the editor clears, quit review must still account for a message
+    // until the service acknowledges it or the draft is restored.
+    func sendDraft(_ job: @escaping @MainActor () async throws -> Void) {
+        pendingSends += 1
+        run {
+            defer { self.pendingSends -= 1 }
+            try await job()
+        }
+    }
+
     func submit(steer: Bool = true) {
         let id = lastConversation
         let input = draft
-        guard input.canSend else { return }
+        guard !reconnecting, input.canSend else { return }
         let text = input.text, files = input.files, reply = input.reply
         if conversation.historyTarget != nil { show(id) }
         input.text = ""
         input.files = []
         input.setReply(nil)
-        run {
-            do { try await self.engine.submit(text, to: id, files: files, steer: steer, replyingTo: reply?.itemID) }
+        sendDraft {
+            do { try await self.client.submit(text, to: id, files: files, steer: steer, replyingTo: reply?.itemID) }
             catch {
                 input.text = text + input.text
                 input.addAttachments(files)
@@ -422,9 +481,9 @@ final class ProjectWindow {
 
     func signIn() {
         run {
-            let url = try await self.engine.beginLogin()
+            let url = try await self.client.beginLogin()
             if !NSWorkspace.shared.open(url) {
-                try await self.engine.cancelLogin()
+                try await self.client.cancelLogin()
                 throw ConductorError("Unable to open the ChatGPT sign-in page.")
             }
         }
@@ -467,20 +526,20 @@ final class ProjectWindow {
 
     func modelChanged(_ selection: ModelSelection) {
         let id = lastConversation
-        run { try await self.engine.selectModel(selection, for: id) }
+        run { try await self.client.selectModel(selection, for: id) }
     }
 
     func permissions(_ permission: PermissionSettings) {
         let initial = state.settings
         var settings = initial
         settings.permissions = permission
-        run { try await self.engine.configure(settings, replacing: initial) }
+        run { try await self.client.configure(settings, replacing: initial) }
     }
 
-    func control(_ id: String, _ action: AgentControl) { run { try await self.engine.control(id, action) } }
+    func control(_ id: String, _ action: AgentControl) { run { try await self.client.control(id, action) } }
 
     func togglePause() {
         let value = !state.paused
-        run { await self.engine.setProjectPaused(value) }
+        run { try await self.client.setProjectPaused(value) }
     }
 }
