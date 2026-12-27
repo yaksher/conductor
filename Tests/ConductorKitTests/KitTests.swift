@@ -31,10 +31,10 @@ final class KitTests: XCTestCase {
             Ticket(id: "t-\(i)", title: "Task \(i)", status: i == 4999 ? .review : .todo,
                    parentID: i == 0 ? nil : "t-\(i - 1)")
         }
-        let outline = TaskOutline(tickets: tickets, query: "4999", status: .review, collapsed: [])
+        let outline = TaskOutline(tickets: tickets, query: "4999", statuses: [.review], collapsed: [])
         XCTAssertEqual(outline.matching, 1)
         XCTAssertEqual(outline.rows.last?.depth, 4999)
-        let folded = TaskOutline(tickets: tickets, query: "", status: nil, collapsed: ["t-1"])
+        let folded = TaskOutline(tickets: tickets, query: "", statuses: Set(TicketStatus.allCases), collapsed: ["t-1"])
         XCTAssertEqual(folded.rows.count, 2)
     }
 
@@ -141,6 +141,11 @@ final class KitTests: XCTestCase {
         project.draft.text = ""
         project.select(.tickets)
         try await render("tickets", width: 924, height: 645)
+        project.ticketStatuses = [.review, .todo]
+        try await render("filtered-tickets", width: 800, height: 580)
+        project.ticketStatuses = []
+        try await render("empty-filter", width: 800, height: 580)
+        project.ticketStatuses = Set(TicketStatus.allCases)
         project.select(.board)
         try await render("board", width: 880, height: 580, dark: true)
         project.select(.overview)

@@ -1,8 +1,8 @@
 import ConductorCore
 import SwiftUI
 
-/// Build the outline once, away from SwiftUI's rendering path. A filter keeps
-/// matching ancestors for context. Deep task hierarchies avoid recursive views.
+/// Build the outline away from SwiftUI's rendering path. Keep ancestors for
+/// context without counting them as matches. Avoid recursion for deep trees.
 struct TaskOutline: Sendable {
     struct Row: Identifiable, Sendable {
         var ticket: Ticket
@@ -13,8 +13,9 @@ struct TaskOutline: Sendable {
     var rows = [Row]()
     var matching = 0
 
-    init(tickets: [Ticket], query: String, status: TicketStatus?, collapsed: Set<String>) {
-        let filtered = !query.isEmpty || status != nil
+    init(tickets: [Ticket], query: String, statuses: Set<TicketStatus>, collapsed: Set<String>) {
+        guard !statuses.isEmpty else { return }
+        let filtered = !query.isEmpty || statuses.count != TicketStatus.allCases.count
         var parents = [String: String]()
         var children: [String: [Ticket]] = [:]
         var included = Set<String>()
@@ -23,7 +24,7 @@ struct TaskOutline: Sendable {
             if let parent = ticket.parentID { parents[ticket.id] = parent }
             children[ticket.parentID ?? "", default: []].append(ticket)
             if filtered {
-                guard status == nil || status == ticket.status else { continue }
+                guard statuses.contains(ticket.status) else { continue }
                 if !query.isEmpty {
                     let fields = [ticket.title, ticket.id, ticket.details, ticket.assignee ?? ""] + ticket.labels
                     guard fields.contains(where: { $0.localizedCaseInsensitiveContains(query) }) else { continue }
@@ -63,17 +64,7 @@ struct TicketPage: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 SearchEntry(text: $query, prompt: "Filter tickets")
-                Menu {
-                    Button("All statuses") { project.ticketFilter = nil }
-                    Divider()
-                    ForEach(TicketStatus.allCases, id: \.self) { status in
-                        Button { project.ticketFilter = status } label: { Label(status.title, systemImage: status.icon) }
-                    }
-                } label: {
-                    Label(project.ticketFilter?.title ?? "Status", systemImage: "line.3.horizontal.decrease")
-                        .frame(height: 30).padding(.horizontal, 12)
-                        .background(Color.panel, in: RoundedRectangle(cornerRadius: 8))
-                }.discreetMenu()
+                TicketStatusFilter(statuses: $project.ticketStatuses)
                 Button { project.sheet = .ticket(.init(title: "")) } label: {
                     Label("New ticket", systemImage: "plus")
                 }.buttonStyle(FilledStyle())
@@ -85,10 +76,19 @@ struct TicketPage: View {
                     Text("Ask Conductor to plan a feature, or create the first ticket here.")
                 } actions: {
                     Button("Go to Conductor") { project.show(Agent.mainID) }
-                }
+                }.frame(maxHeight: .infinity)
+            } else if project.ticketStatuses.isEmpty {
+                ContentUnavailableView {
+                    Label("No statuses selected", systemImage: "line.3.horizontal.decrease")
+                } description: {
+                    Text("Choose one or more statuses to show tickets.")
+                } actions: {
+                    Button("Select All") { project.ticketStatuses = Set(TicketStatus.allCases) }
+                }.frame(maxHeight: .infinity)
             } else if let outline {
                 HStack {
-                    Text("\(outline.matching) tickets").fontWeight(.medium).monospacedDigit()
+                    Text(outline.matching == 1 ? "1 ticket" : "\(outline.matching) tickets")
+                        .fontWeight(.medium).monospacedDigit()
                     Spacer()
                     Text("Tracked in .conductor/tasks").foregroundStyle(Color.faintInk)
                     IconButton("folder", "Show ticket files", size: 12) {
@@ -97,7 +97,7 @@ struct TicketPage: View {
                 }.font(.callout).padding(.horizontal, 26).padding(.bottom, 5)
                 Line()
                 if outline.rows.isEmpty {
-                    ContentUnavailableView.search(text: query)
+                    emptyResults.frame(maxHeight: .infinity)
                 } else {
                     OverflowScrollView {
                         LazyVStack(spacing: 0) {
@@ -117,17 +117,68 @@ struct TicketPage: View {
             }
         }
         .onChange(of: project.tickets) { refresh = UUID() }
-        .onChange(of: project.ticketFilter) { refresh = UUID() }
+        .onChange(of: project.ticketStatuses) { refresh = UUID() }
         .onChange(of: query) { collapsed = []; refresh = UUID() }
         .onChange(of: collapsed) { refresh = UUID() }
         .task(id: refresh) {
             guard !Task.isCancelled else { return }
             let build = Task.detached(priority: .userInitiated) {
-                [tickets = project.tickets, query, status = project.ticketFilter, collapsed] in
-                TaskOutline(tickets: tickets, query: query.clean, status: status, collapsed: collapsed)
+                [tickets = project.tickets, query, statuses = project.ticketStatuses, collapsed] in
+                TaskOutline(tickets: tickets, query: query.clean, statuses: statuses, collapsed: collapsed)
             }
             let result = await withTaskCancellationHandler { await build.value } onCancel: { build.cancel() }
             if !Task.isCancelled { outline = result }
+        }
+    }
+
+    @ViewBuilder private var emptyResults: some View {
+        if query.clean.isEmpty {
+            ContentUnavailableView("No tickets with these statuses", systemImage: "checklist",
+                                   description: Text("Choose other statuses to see more tickets."))
+        } else {
+            ContentUnavailableView.search(text: query)
+        }
+    }
+}
+
+private struct TicketStatusFilter: View {
+    @Binding var statuses: Set<TicketStatus>
+    @State private var showing = false
+
+    private var title: String {
+        if statuses.count == TicketStatus.allCases.count { return "All statuses" }
+        if statuses.count == 1, let status = statuses.first { return status.title }
+        return "\(statuses.count) statuses"
+    }
+
+    var body: some View {
+        Button { showing.toggle() } label: {
+            Label(title, systemImage: "line.3.horizontal.decrease")
+                .frame(height: 30).padding(.horizontal, 12)
+                .background(Color.panel, in: RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(HoverStyle()).fixedSize()
+        .accessibilityLabel("Filter by status, \(title)")
+        .popover(isPresented: $showing) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Button("Select All") { statuses = Set(TicketStatus.allCases) }
+                        .disabled(statuses.count == TicketStatus.allCases.count)
+                    Spacer()
+                    Button("Clear All") { statuses.removeAll() }.disabled(statuses.isEmpty)
+                }.buttonStyle(.borderless)
+                Divider()
+                ForEach(TicketStatus.allCases, id: \.self) { status in
+                    Toggle(isOn: Binding(
+                        get: { statuses.contains(status) },
+                        set: { selected in
+                            if selected { statuses.insert(status) } else { statuses.remove(status) }
+                        }
+                    )) {
+                        Label(status.title, systemImage: status.icon)
+                    }.toggleStyle(.checkbox)
+                }
+            }.frame(width: 175).padding(14)
         }
     }
 }

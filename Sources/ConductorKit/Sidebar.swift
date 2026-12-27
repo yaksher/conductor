@@ -2,6 +2,32 @@ import AppKit
 import ConductorCore
 import SwiftUI
 
+extension ProjectState {
+    /// Slot usage can include coordinators and interrupted runs awaiting shutdown.
+    var runningWorkerCount: Int {
+        guard !paused else { return 0 }
+        return agents.values.count {
+            $0.role == .worker && !$0.retired && !$0.paused && $0.run?.interrupting == false
+        }
+    }
+}
+
+struct RunningWorkerCount: View {
+    let count: Int
+
+    var body: some View {
+        let description = count == 1 ? "1 worker running" : "\(count) workers running"
+        ViewThatFits(in: .horizontal) {
+            Text(description)
+            Text("\(count) running")
+        }
+        .font(.caption).monospacedDigit().lineLimit(1)
+        .foregroundStyle(count > 0 ? Color.success : Color.mutedInk)
+        .accessibilityLabel(description)
+        .help("\(description) across this project. Excludes coordinators and subagents.")
+    }
+}
+
 struct Sidebar: View {
     var studio: Studio
     @Bindable var project: ProjectWindow
@@ -46,9 +72,10 @@ struct Sidebar: View {
                             Spacer()
                         }.padding(.horizontal, 10).frame(height: 31)
                     }.buttonStyle(HoverStyle()).foregroundStyle(Color.mutedInk)
-                    HStack {
-                        GroupHeading("Worktrees")
-                        Spacer()
+                    HStack(spacing: 4) {
+                        GroupHeading("Worktrees").fixedSize()
+                        Spacer(minLength: 0)
+                        RunningWorkerCount(count: state.runningWorkerCount)
                         IconButton("plus", "New worktree and worker", size: 13) { project.addWorker() }
                     }.padding(.leading, 10).padding(.trailing, 5).padding(.top, 18).foregroundStyle(Color.mutedInk)
                     if state.workspaces.isEmpty {

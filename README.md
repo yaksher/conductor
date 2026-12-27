@@ -56,6 +56,10 @@ Conductor supplies the concatenated role text at Codex’s developer-instruction
 | ⇧⌘P | Pause or resume the project |
 | ⌥⌘I / ⌃⌘S | Toggle inspector / sidebar |
 
+In **Tickets** (⌘3), open **All statuses** to check any combination of statuses. **Clear All** leaves the list empty until you check a status or choose **Select All**. Search narrows the selected statuses. The count includes matches inside collapsed branches. Parents appear for context even when they don't match. Changing statuses keeps your search and collapsed branches. Editing the search expands the tree.
+
+The **Worktrees** heading and the inspector’s **Delegated threads** heading show how many workers are running across the project. Starting workers count, as do workers with an active turn and queued follow-ups. Paused, stopping, idle and queued-only workers are excluded. Coordinators can occupy worker slots but are excluded from this count, as are the conductor and subagents. Filtering tickets leaves the inspector’s ticket and artifact lists unchanged.
+
 Pause stops new dispatches and requests interruption of active turns. Review any partial work before resuming. Closing the window keeps open projects running. Quitting stops the local servers. Interrupted threads require explicit review and resume after restart. Schedules run while the project is open and the Mac is awake, with missed runs coalesced.
 
 Use the branch name in the title bar to review changes. A worker finishing typically moves its ticket to **Review**. Marking a prerequisite **Done** releases its dependents. Code integration is a separate decision. Inspect and commit the worker’s code before merging or cherry-picking its branch. Removing a clean managed worktree retains its branch and thread history.

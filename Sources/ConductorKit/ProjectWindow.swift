@@ -119,7 +119,7 @@ final class ProjectWindow {
     var boardHasEarlier = false
     var boardQuery = ""
     var error: String?
-    var ticketFilter: TicketStatus?
+    var ticketStatuses = Set(TicketStatus.allCases)
     var collapsedTrees = Set<String>()
     var draft = Draft()
     var announcement: String?

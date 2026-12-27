@@ -43,9 +43,12 @@ struct Inspector: View {
                 entry("doc.richtext", "Preview HTML…") { project.chooseDemo() }
                 if !project.children.isEmpty || agent.role.canSpawnSubagents {
                     Line()
-                    HStack {
-                        GroupHeading(agent.role == .worker ? "Subagents" : "Delegated threads")
-                        Spacer()
+                    HStack(spacing: 4) {
+                        GroupHeading(agent.role == .worker ? "Subagents" : "Delegated threads").fixedSize()
+                        Spacer(minLength: 0)
+                        if agent.role.isCoordinator {
+                            RunningWorkerCount(count: project.state.runningWorkerCount)
+                        }
                         if agent.role.canSpawnSubagents && !agent.retired {
                             IconButton("plus", "Spawn a subagent", size: 12) {
                                 project.sheet = .dispatch(.subagent, parent: agent.id, workspace: agent.workspaceID, ticket: nil)
