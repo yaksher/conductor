@@ -1,17 +1,30 @@
 import CryptoKit
 import Foundation
 
-public struct MobilePairing: Sendable {
+public struct MobilePairing: Codable, Sendable {
     public let code: String
     public let expiresAt: Date
 }
 
-public struct MobileDevice: Identifiable, Sendable, Equatable {
+public struct MobileDevice: Codable, Identifiable, Sendable, Equatable {
     public let id: UUID
     public let name: String
     public let pairedAt: Date
     public let expiresAt: Date
     public fileprivate(set) var lastSeen: Date
+}
+
+/// The listener authenticates before invoking either a local test session or
+/// a capability bound to a host-side MobileControlSession.
+protocol MobileAuthority: AnyObject, Sendable {
+    var valid: Bool { get }
+    func invalidate()
+    func canPair() async -> Bool
+    func handle(_ data: Data, imageSubmission: Bool) async -> Data
+}
+
+extension MobileControlSession: MobileAuthority {
+    func canPair() async -> Bool { valid }
 }
 
 /// Owned by a single listener generation. Only the Mac can issue a code.
@@ -20,19 +33,20 @@ public struct MobileDevice: Identifiable, Sendable, Equatable {
 final class MobileSessions {
     private struct Challenge {
         // Bind the code to the authority at issuance, before the first phone request.
-        let control: MobileControlSession
+        let control: any MobileAuthority
         let digest: SHA256.Digest
         let expiresAt: Date
         var attempts = 10
+        var checking = false
     }
 
     private final class Session {
         var device: MobileDevice
-        let control: MobileControlSession
+        let control: any MobileAuthority
         var requests = Set<UUID>()
         var expiry: Task<Void, Never>?
 
-        init(device: MobileDevice, control: MobileControlSession) {
+        init(device: MobileDevice, control: any MobileAuthority) {
             self.device = device
             self.control = control
         }
@@ -44,12 +58,12 @@ final class MobileSessions {
     }
 
     private static let lifetime = 12 * 60 * 60
-    private let makeSession: @MainActor () -> MobileControlSession
+    private let makeSession: (@MainActor () -> MobileControlSession)?
     private let now: () -> Date
     private var pending: Challenge?
     private var sessions = [SHA256.Digest: Session]()
 
-    init(now: @escaping () -> Date = Date.init, makeSession: @escaping @MainActor () -> MobileControlSession) {
+    init(now: @escaping () -> Date = Date.init, makeSession: (@MainActor () -> MobileControlSession)?) {
         self.now = now
         self.makeSession = makeSession
     }
@@ -69,7 +83,7 @@ final class MobileSessions {
         return pending?.expiresAt
     }
 
-    func issuePairing() throws -> MobilePairing {
+    func issuePairing(for remote: (any MobileAuthority)? = nil) throws -> MobilePairing {
         expire()
         guard sessions.count < 8 else { throw ConductorError("Revoke a device before pairing another phone.") }
         let alphabet = Array("0123456789ABCDEFGHJKMNPQRSTVWXYZ")
@@ -77,8 +91,9 @@ final class MobileSessions {
         let code = String((0..<26).map { _ in alphabet.randomElement(using: &random)! })
         let expiry = now().addingTimeInterval(300)
         cancelPairing()
-        let control = makeSession()
-        guard control.valid else { throw ConductorError("Mobile control is unavailable for this project.") }
+        guard let control = remote ?? makeSession?(), control.valid else {
+            throw ConductorError("Mobile control is unavailable for this project.")
+        }
         pending = Challenge(control: control, digest: SHA256.hash(data: Data(code.utf8)), expiresAt: expiry)
         var display = code
         for index in [20, 15, 10, 5] {
@@ -111,8 +126,8 @@ final class MobileSessions {
         }
     }
 
-    private func pair(_ request: MobileHTTPRequest) throws -> MobileHTTPResponse {
-        guard let challenge = pending else { throw MobileHTTPError.unauthorized }
+    private func pair(_ request: MobileHTTPRequest) async throws -> MobileHTTPResponse {
+        guard let challenge = pending, !challenge.checking else { throw MobileHTTPError.unauthorized }
         guard request.body.count <= 1024,
               let fields = try? JSONDecoder().decode([String: String].self, from: request.body),
               fields.count == 2, let submittedName = fields["name"], let submittedCode = fields["code"],
@@ -128,6 +143,14 @@ final class MobileSessions {
                 cancelPairing()
                 throw MobileHTTPError.limited
             }
+            throw MobileHTTPError.unauthorized
+        }
+        // A legitimate code can race a scope change or revocation. Validate
+        // the host grant after authentication and before issuing any cookie.
+        pending?.checking = true
+        guard await challenge.control.canPair(), pending?.control === challenge.control,
+              challenge.expiresAt > now(), !Task.isCancelled else {
+            if pending?.control === challenge.control { cancelPairing() }
             throw MobileHTTPError.unauthorized
         }
         pending = nil
@@ -179,7 +202,7 @@ final class MobileSessions {
 
     func respond(_ request: MobileHTTPRequest) async throws -> MobileHTTPResponse {
         expire()
-        if request.path == "/pair" { return try pair(request) }
+        if request.path == "/pair" { return try await pair(request) }
         let images = request.path == MobileHTTPRequest.imagePath
         guard images || ["/session", "/logout", "/api"].contains(request.path) else { throw MobileHTTPError.missing }
         let (key, session, requestID) = try authenticated(request)

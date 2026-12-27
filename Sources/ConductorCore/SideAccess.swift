@@ -6,6 +6,10 @@ final class SideAccess: Equatable, Sendable {
     static func == (lhs: SideAccess, rhs: SideAccess) -> Bool { lhs === rhs }
     let read: @Sendable (String, JSONValue) async throws -> String
 
+    init(read: @escaping @Sendable (String, JSONValue) async throws -> String) {
+        self.read = read
+    }
+
     init(engine: ProjectEngine, id: UUID, token: UUID) {
         read = { [weak engine] tool, arguments in
             guard let engine else { throw SideChatFailure.isolation }

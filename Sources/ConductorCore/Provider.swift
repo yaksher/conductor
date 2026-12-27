@@ -24,7 +24,7 @@ public struct AccountSummary: Codable, Equatable, Sendable {
     }
 }
 
-struct ThreadConfiguration: Sendable {
+struct ThreadConfiguration: Codable, Sendable {
     var agent: Agent
     var directory: URL
     var instructions: String
@@ -34,18 +34,18 @@ struct ThreadConfiguration: Sendable {
     var systemPrompt: String? = nil
 }
 
-struct ThreadSession: Sendable, Equatable {
+struct ThreadSession: Codable, Sendable, Equatable {
     var id: String
     var model: String?
 }
 
-struct ToolDefinition: Sendable {
+struct ToolDefinition: Codable, Sendable {
     let name: String
     let description: String
     let schema: JSONValue
 }
 
-struct ToolCall: Sendable {
+struct ToolCall: Codable, Sendable {
     var id: JSONValue
     var threadID: String
     var turnID: String
@@ -53,13 +53,21 @@ struct ToolCall: Sendable {
     var arguments: JSONValue
 }
 
-enum TurnOutcome: Equatable, Sendable { case success, interrupted, failure(String) }
+enum TurnOutcome: Codable, Equatable, Sendable { case success, interrupted, failure(String) }
 
-enum ProviderEvent: Sendable {
+/// Transport failure after dispatch is different from an explicit rejection.
+struct UnconfirmedDelivery: LocalizedError {
+    var errorDescription: String? {
+        "Management disconnected before delivery could be confirmed. Check the thread and worktree before resuming. The input will not be resent."
+    }
+}
+
+enum ProviderEvent: Codable, Sendable {
     case accountChanged
     case loginEnded(error: String?)
     case limits([AccountSummary.UsageWindow])
     case threadClosed(String)
+    case unconfirmed([String])
     case started(thread: String, turn: String)
     case rerouted(thread: String, turn: String, model: String)
     case ended(thread: String, turn: String, outcome: TurnOutcome)

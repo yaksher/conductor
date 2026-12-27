@@ -11,6 +11,7 @@ extension ProjectEngine {
         case .accountChanged, .loginEnded:
             accountGeneration += 1
             account = nil
+            for task in sideChatTasks.values { task.cancel() }
             publish()
             if case .loginEnded(let error) = event, let error {
                 connection = .signedOut
@@ -23,6 +24,12 @@ extension ProjectEngine {
             }
         case .limits(let windows):
             await updateLimits(windows)
+        case .unconfirmed(let threads):
+            for thread in threads {
+                guard let id = threadMap[thread] else { continue }
+                forgetEphemeralSession(id)
+                pauseUnconfirmed(id)
+            }
         case .threadClosed(let thread):
             guard let id = threadMap[thread] else { return }
             forgetEphemeralSession(id)

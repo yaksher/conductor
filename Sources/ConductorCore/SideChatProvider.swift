@@ -1,6 +1,6 @@
 import Foundation
 
-enum SideChatFailure: Error {
+enum SideChatFailure: String, Codable, Error {
     case isolation, timeout, noAnswer, signedOut
 
     var message: String {

@@ -27,6 +27,11 @@ public final class MobileServer {
 
     public func start(origin: String, port: UInt16, identity: SecIdentity? = nil,
                       makeSession: @escaping @MainActor () -> MobileControlSession) async throws {
+        try await listen(origin: origin, port: port, identity: identity, makeSession: makeSession)
+    }
+
+    func listen(origin: String, port: UInt16, identity: SecIdentity?,
+                makeSession: (@MainActor () -> MobileControlSession)? = nil) async throws {
         guard listener == nil else { throw ConductorError("Mobile access is already starting or running.") }
         let endpoint = try MobileOrigin(origin)
         guard port > 0, let localPort = NWEndpoint.Port(rawValue: port) else {
@@ -108,9 +113,11 @@ public final class MobileServer {
         connections.removeAll()
     }
 
-    public func issuePairing() throws -> MobilePairing {
+    public func issuePairing() throws -> MobilePairing { try issuePairing(for: nil) }
+
+    func issuePairing(for remote: (any MobileAuthority)?) throws -> MobilePairing {
         guard isRunning, let sessions else { throw ConductorError("Start mobile access before pairing a phone.") }
-        return try sessions.issuePairing()
+        return try sessions.issuePairing(for: remote)
     }
 
     public func cancelPairing() { sessions?.cancelPairing() }
