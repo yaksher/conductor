@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-9a81d6f6-734",
   "createdAt" : "2026-12-27T02:06:10.560Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "capacity-models",
   "status" : "todo",
   "title" : "Complete scoped side chats and model picker",
-  "updatedAt" : "2026-12-27T02:06:10.561Z"
+  "updatedAt" : "2026-12-27T02:06:21.907Z"
 }
