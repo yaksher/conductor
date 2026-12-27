@@ -78,7 +78,7 @@ struct SearchSheet: View {
                     if !results.isEmpty {
                         header("Messages")
                         ForEach(results, id: \.sequence) { item in
-                            result("text.bubble", item.text, project.state.agents[item.agentID]?.name ?? "") {
+                            result("text.bubble", item.text, source(item)) {
                                 openMessage(item)
                             }
                         }
@@ -95,7 +95,7 @@ struct SearchSheet: View {
                 if submittedQuery != query { submittedQuery = nil }
                 let snapshot = project.snapshot
                 async let local = ProjectMatches.find(query, in: snapshot)
-                let rows: [TranscriptItem] = query.isEmpty ? [] : (try? await project.engine.search(query)) ?? []
+                let rows: [TranscriptItem] = query.isEmpty ? [] : (try? await project.searchMessages(query)) ?? []
                 guard let found = try? await local, !Task.isCancelled, query == text.clean else { return }
                 agents = found.agents
                 matches = found.tickets
@@ -117,6 +117,11 @@ struct SearchSheet: View {
     private func openMessage(_ row: TranscriptItem) {
         dismiss()
         project.select(.conversation(row.agentID), target: row)
+    }
+
+    private func source(_ item: TranscriptItem) -> String {
+        let name = project.state.agents[item.agentID]?.name ?? ""
+        return item.agentID == Agent.mainID && !item.isForUser ? "\(name) · Internal" : name
     }
 
     private func openTicket(_ ticket: Ticket) {

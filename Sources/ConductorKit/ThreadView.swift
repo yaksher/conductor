@@ -4,9 +4,12 @@ import SwiftUI
 
 struct ThreadView: View {
     @Bindable var project: ProjectWindow
+    @State private var approvalHeight: CGFloat = 180
     private var agent: Agent { project.agent }
+    private var visibleAgent: Agent { agent.id == Agent.mainID ? project.visibleConductor : agent }
     private var isNew: Bool {
-        project.conversation.isEmpty && !project.conversation.isLoading && agent.run == nil && !agent.retired
+        project.conversation.isEmpty && !project.conversation.isLoading && visibleAgent.run == nil
+            && project.pending.isEmpty && agent.failure == nil && !agent.retired
     }
 
     var body: some View {
@@ -16,6 +19,7 @@ struct ThreadView: View {
                 welcome
             } else {
                 TranscriptView(project: project, conversation: project.conversation)
+                    .id(ObjectIdentifier(project.conversation))
             }
             VStack(alignment: .leading, spacing: 9) {
                 if project.canUseAgentControls && agent.hasOlderTools && agent.canStartFreshSession {
@@ -30,8 +34,9 @@ struct ThreadView: View {
                     OverflowScrollView {
                         let chat = project.snapshot.sideChats.first { $0.approvalID == request.lifetimeID }
                         ApprovalCard(approval: request.request, chat: chat, models: project.snapshot.models, askWithModel: { choice in
+                            let filtered = project.streamMode.filters(request.agentID)
                             project.run {
-                                let id = try await project.engine.askAboutCommand(request, selection: choice)
+                                let id = try await project.engine.askAboutCommand(request, selection: choice, forUserOnly: filtered)
                                 project.showSideChat(id)
                             }
                         }) { answer in
@@ -39,11 +44,13 @@ struct ThreadView: View {
                                 try await project.engine.respond(request.id, result: answer, lifetimeID: request.lifetimeID)
                             }
                         }.id(request.lifetimeID)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { approvalHeight = $0 }
                     }
                     .scrollBounceBehavior(.basedOnSize)
-                    .frame(maxHeight: 288)
+                    .frame(maxHeight: min(288, ceil(approvalHeight)))
                 }
-                if !agent.queue.isEmpty { queue.disabled(!project.canUseAgentControls) }
+                let messages = visibleAgent.queue
+                if !messages.isEmpty { queue(messages).disabled(!project.canUseAgentControls) }
                 if agent.retired {
                     HStack {
                         Symbol("checkmark.circle").foregroundStyle(Color.success)
@@ -71,6 +78,7 @@ struct ThreadView: View {
             .padding(.horizontal, 26)
             .padding(.top, isNew ? 26 : 9)
             .padding(.bottom, isNew ? 15 : 22)
+            .layoutPriority(project.pending.isEmpty ? 0 : 1)
             if isNew {
                 Spacer(minLength: 20)
                 Spacer().frame(maxHeight: 78)
@@ -128,23 +136,23 @@ struct ThreadView: View {
     }
 
     @State private var expandedQueue = false
-    private var queue: some View {
+    private func queue(_ messages: [DispatchMessage]) -> some View {
         VStack(spacing: 4) {
             Button { expandedQueue.toggle() } label: {
                 HStack(spacing: 6) {
                     Symbol("clock", size: 12)
-                    Text("\(agent.queue.count) queued").fontWeight(.medium)
-                    if let author = agent.queue.first?.author {
+                    Text("\(messages.count) queued").fontWeight(.medium)
+                    if let author = messages.first?.author {
                         Text("from \(author.name)").lineLimit(1).foregroundStyle(Color.brand).help(author.path)
                     }
-                    Text(agent.queue.first?.text ?? "").lineLimit(1)
+                    Text(messages.first?.text ?? "").lineLimit(1)
                     Spacer(minLength: 2)
                     Symbol(expandedQueue ? "chevron.up" : "chevron.down", size: 10)
                 }.font(.callout).foregroundStyle(Color.mutedInk).padding(.horizontal, 8).frame(height: 22)
             }.buttonStyle(HoverStyle())
             if expandedQueue {
                 OverflowScrollView {
-                    ForEach(agent.queue) { message in
+                    ForEach(messages) { message in
                         HStack {
                             if let author = message.author {
                                 Text(author.name).lineLimit(1).foregroundStyle(Color.brand).help(author.path)
@@ -166,8 +174,11 @@ private struct TranscriptView: View {
     var project: ProjectWindow
     var conversation: Conversation
     @State private var following = true
-    @State private var jump = UUID()
     private var agent: Agent { project.agent }
+    private var readingLatest: Bool {
+        agent.id == Agent.mainID && agent.hasUnread && following && conversation.historyTarget == nil
+            && conversation.revision > 0
+    }
     var body: some View {
         ScrollViewReader { proxy in
             OverflowScrollView {
@@ -179,9 +190,15 @@ private struct TranscriptView: View {
                     }
                     ForEach(conversation.rows) { row in
                         MessageRow(project: project, row: row)
+                            .background {
+                                if row.id == conversation.historyTarget {
+                                    RoundedRectangle(cornerRadius: 12).fill(Color.brandSurface).padding(-5)
+                                }
+                            }
                             .id(row.id)
                     }
-                    if let run = agent.run, project.pending.isEmpty, conversation.historyTarget == nil {
+                    if let run = agent.run, !conversation.forUserOnly || run.isForUser,
+                       project.pending.isEmpty, conversation.historyTarget == nil {
                         HStack(spacing: 8) {
                             ProgressView().controlSize(.mini)
                             Text(agent.status)
@@ -196,7 +213,7 @@ private struct TranscriptView: View {
                 .frame(maxWidth: 770, alignment: .leading)
                 .padding(.horizontal, 26).padding(.vertical, 16)
                 .frame(maxWidth: .infinity)
-                .background(ScrollObserver(following: $following))
+                .background(ScrollObserver(following: conversation.historyTarget == nil ? $following : .constant(false)))
             }
             .onChange(of: conversation.revision, initial: true) {
                 if let target = conversation.historyTarget {
@@ -204,6 +221,9 @@ private struct TranscriptView: View {
                 } else if following {
                     proxy.scrollTo("bottom", anchor: .bottom)
                 }
+            }
+            .task(id: readingLatest) {
+                if readingLatest && !Task.isCancelled { await project.engine.markRead(Agent.mainID) }
             }
             .overlay(alignment: .bottom) {
                 if !following || conversation.historyTarget != nil {
@@ -214,7 +234,10 @@ private struct TranscriptView: View {
                     } label: {
                         HStack(spacing: 5) {
                             Symbol("arrow.down", size: 12)
-                            if conversation.historyTarget != nil { Text("Latest").font(.callout) }
+                            if conversation.historyTarget != nil {
+                                Text("Latest").font(.callout)
+                                if agent.hasUnread { Circle().fill(Color.brand).frame(width: 7, height: 7) }
+                            }
                         }.padding(8).background(.regularMaterial, in: Capsule()).shadow(radius: 2, y: 1)
                     }.buttonStyle(.plain).padding(.bottom, 8).help("Jump to latest")
                 }

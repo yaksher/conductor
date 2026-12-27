@@ -24,8 +24,12 @@ extension ProjectEngine {
         case .limits(let windows):
             await updateLimits(windows)
         case .threadClosed(let thread):
-            if let id = threadMap[thread], state.agents[id]?.run != nil {
+            guard let id = threadMap[thread] else { return }
+            forgetEphemeralSession(id)
+            if state.agents[id]?.run != nil {
                 failRun(id, error: "Codex closed this thread while a turn was running.")
+            } else {
+                publish()
             }
         case .started(let thread, let turn):
             guard let id = active(thread, turn), let run = state.agents[id]?.run, run.turnID == nil else { return }
@@ -118,6 +122,15 @@ extension ProjectEngine {
             item.timestamp = previous.timestamp
             if item.text.isEmpty { item.text = previous.text }
             if item.detail?.isEmpty != false { item.detail = previous.detail }
+        }
+        if item.kind == .assistant, let run = state.agents[item.agentID]?.run {
+            let duplicate = !item.streaming && lastReports[item.agentID] == item.text.trimmed
+            item.audience = run.isForUser && !duplicate ? .user : .coordination
+            if !item.streaming && !run.isForUser && run.steering?.isForUser == true {
+                pendingUserAnswers[item.agentID] = item
+            }
+        } else if item.audience == nil {
+            item.audience = item.isForUser ? .user : .coordination
         }
         do {
             let saved = try journal.put(item)

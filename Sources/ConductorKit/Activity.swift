@@ -142,7 +142,7 @@ struct OverviewPage: View {
                     metric("Subagents", "\(project.snapshot.liveSubagents) / \(project.state.settings.maxSubagents)")
                         .help("Running one-shot subagents and active side chat replies")
                     Line(vertical: true)
-                    metric("In queue", "\(project.state.queueCount)")
+                    metric("In queue", "\(project.visibleQueueCount)")
                     Line(vertical: true)
                     metric("Tickets done", "\(tasksDone) / \(taskCount)")
                     Line(vertical: true)
@@ -172,7 +172,7 @@ struct OverviewPage: View {
                                 else { Symbol(agent.role.symbol, size: 16).frame(width: 21).foregroundStyle(Color.mutedInk) }
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(agent.name).fontWeight(.medium).lineLimit(1)
-                                    Text(agent.run?.message.text ?? agent.failure ?? project.state.workspace(for: agent)?.git.branch ?? agent.role.title)
+                                    Text(project.preview(for: agent) ?? agent.failure ?? project.state.workspace(for: agent)?.git.branch ?? agent.role.title)
                                         .lineLimit(1).truncationMode(.tail).font(.callout).foregroundStyle(Color.mutedInk)
                                 }
                                 Spacer()

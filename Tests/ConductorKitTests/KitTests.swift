@@ -31,10 +31,10 @@ final class KitTests: XCTestCase {
             Ticket(id: "t-\(i)", title: "Task \(i)", status: i == 4999 ? .review : .todo,
                    parentID: i == 0 ? nil : "t-\(i - 1)")
         }
-        let outline = TaskOutline(tickets: tickets, query: "4999", status: .review, collapsed: [])
+        let outline = TaskOutline(tickets: tickets, query: "4999", statuses: [.review], collapsed: [])
         XCTAssertEqual(outline.matching, 1)
         XCTAssertEqual(outline.rows.last?.depth, 4999)
-        let folded = TaskOutline(tickets: tickets, query: "", status: nil, collapsed: ["t-1"])
+        let folded = TaskOutline(tickets: tickets, query: "", statuses: Set(TicketStatus.allCases), collapsed: ["t-1"])
         XCTAssertEqual(folded.rows.count, 2)
     }
 
@@ -111,11 +111,7 @@ final class KitTests: XCTestCase {
         XCTAssertEqual(draft.text.count, 1044)
     }
 
-    @MainActor
-    func testNativeWindows() async throws {
-        _ = NSApplication.shared
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: root) }
+    private func makeProject(in root: URL) throws -> ProjectLocation {
         let location = ProjectLocation(root: root.appendingPathComponent("Orbit", isDirectory: true),
                                        storage: root.appendingPathComponent("state", isDirectory: true))
         try FileManager.default.createDirectory(at: location.root, withIntermediateDirectories: true)
@@ -130,6 +126,179 @@ final class KitTests: XCTestCase {
             process.waitUntilExit()
             XCTAssertEqual(process.terminationStatus, 0)
         }
+        return location
+    }
+
+    @MainActor
+    func testAudienceAppliesToQueuePreviewsAndArtifactSources() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let location = try makeProject(in: root)
+        let visible = TranscriptItem(agentID: "main", kind: .assistant, text: "[visible](public.pdf)")
+        let hidden = TranscriptItem(agentID: "main", kind: .result, text: "[new](public.pdf) [internal](internal.pdf)")
+        do {
+            let journal = try ProjectJournal(storage: location.storage)
+            try journal.save(ProjectState())
+            try journal.put(visible)
+            try journal.put(hidden)
+        }
+        let engine = try await ProjectEngine.open(location)
+        let suite = UUID().uuidString
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        var state = ProjectState()
+        state.agents["main"]?.queue = [.init("internal", origin: .result), .init("request", origin: .user)]
+        state.agents["main"]?.run = Run(message: .init("agent request", origin: .conductor))
+        state.agents["main"]?.run?.userSteered = true
+        let project = ProjectWindow(engine: engine, initial: .init(state: state), preferences: preferences)
+        XCTAssertEqual(project.visibleQueueCount, 1)
+        XCTAssertNil(project.preview(for: state.conductor))
+        try await project.artifacts.load(state: state)
+        XCTAssertEqual(project.artifacts.recents.map(\.messageID), [visible.id])
+        XCTAssertTrue(project.artifacts(for: hidden).isEmpty)
+        project.setStreamMode(.fullStream)
+        XCTAssertEqual(project.visibleQueueCount, 2)
+        XCTAssertEqual(project.preview(for: state.conductor), "agent request")
+        try await project.artifacts.load(state: state)
+        XCTAssertEqual(project.artifacts.recents.count, 2)
+        let file = try XCTUnwrap(project.artifacts.recents.first { $0.name == "internal.pdf" })
+        project.pin(file)
+        XCTAssertTrue(project.isPinned(file))
+        project.showSource(file)
+        XCTAssertEqual(project.conversation.historyTarget, hidden.id)
+        project.setStreamMode(.forYou)
+        XCTAssertNil(project.conversation.historyTarget)
+        XCTAssertFalse(project.isPinned(file))
+        project.showSource(file)
+        XCTAssertNil(project.conversation.historyTarget)
+        XCTAssertEqual(project.error, "Open Full Stream to see this source.")
+        project.setStreamMode(.fullStream)
+        XCTAssertTrue(project.isPinned(file))
+        await engine.shutdown()
+    }
+
+    @MainActor
+    func testAudiencePagingAndSearch() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let location = try makeProject(in: root)
+        do {
+            let journal = try ProjectJournal(storage: location.storage)
+            var state = ProjectState()
+            state.agents["main"]?.hasUnread = true
+            try journal.save(state)
+            for i in 1...61 {
+                try journal.put(.init(agentID: "main", kind: .assistant, text: "Visible \(i)"))
+            }
+            try journal.put(.init(agentID: "worker", kind: .command, text: "Visible worker"))
+            for i in 1...80 {
+                try journal.put(.init(agentID: "main", kind: .command, text: "Visible only in full stream \(i)"))
+            }
+        }
+        let engine = try await ProjectEngine.open(location)
+        let suite = UUID().uuidString
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let request = try XCTUnwrap(Approval(id: .int(7), method: Approval.Kind.command.rawValue,
+                                             params: ["command": "swift test"]))
+        let approval = PendingApproval(agentID: "main", request: request)
+        var state = ProjectState()
+        state.agents["worker"] = Agent(id: "worker", name: "Worker", path: "/main/worker", role: .worker)
+        state.agents["main"]?.queue = [.init("internal", origin: .result), .init("your request", origin: .user)]
+        let snapshot = ProjectSnapshot(state: state, approvals: [approval])
+        let project = ProjectWindow(engine: engine, initial: snapshot, preferences: preferences)
+        XCTAssertEqual(project.streamMode, .forYou)
+        XCTAssertEqual(project.visibleConductor.queue.map(\.text), ["your request"])
+        XCTAssertEqual(project.pending, [approval])
+        let conversation = project.conversation
+        try await conversation.load("main", engine: engine)
+        XCTAssertTrue(conversation.hasEarlier)
+        XCTAssertEqual(conversation.rows.map(\.text), (2...61).map { "Visible \($0)" })
+        try await conversation.load("main", engine: engine, more: true)
+        XCTAssertFalse(conversation.hasEarlier)
+        XCTAssertEqual(conversation.rows.map(\.text), (1...61).map { "Visible \($0)" })
+        let results = try await project.searchMessages("Visible")
+        XCTAssertEqual(results.count, 35)
+        XCTAssertEqual(results.first?.agentID, "worker")
+        XCTAssertTrue(results.dropFirst().allSatisfy { $0.kind == .assistant })
+
+        project.select(.conversation("main"), target: results.last)
+        try await waitForPage(project)
+        let history = await engine.snapshot()
+        XCTAssertTrue(history.state.conductor.hasUnread)
+        XCTAssertEqual(project.conversation.rows.last?.id, results.last?.id)
+        project.draft.text = "Keep this draft"
+        project.setStreamMode(.fullStream)
+        XCTAssertEqual(project.conversation.historyTarget, results.last?.id)
+        XCTAssertEqual(project.visibleConductor.queue.count, 2)
+        XCTAssertEqual(project.pending, [approval])
+        XCTAssertEqual(ProjectWindow(engine: engine, initial: snapshot, preferences: preferences).streamMode, .fullStream)
+        let other = try await ProjectEngine.open(makeProject(in: root.appendingPathComponent("another")))
+        XCTAssertEqual(ProjectWindow(engine: other, initial: snapshot, preferences: preferences).streamMode, .forYou)
+        await other.shutdown()
+        let fullResults = try await project.searchMessages("Visible")
+        XCTAssertEqual(fullResults.first?.kind, .command)
+        project.select(.conversation("main"), target: fullResults.first)
+        XCTAssertNotNil(project.conversation.historyTarget)
+        project.setStreamMode(.forYou)
+        XCTAssertNil(project.conversation.historyTarget)
+        XCTAssertEqual(project.draft.text, "Keep this draft")
+        project.show("worker")
+        XCTAssertFalse(project.conversation.forUserOnly)
+        try await waitForPage(project)
+        XCTAssertEqual(project.conversation.rows.map(\.text), ["Visible worker"])
+        XCTAssertTrue(project.pending.isEmpty)
+        project.show("main")
+        project.setStreamMode(.fullStream)
+        project.setStreamMode(.forYou)
+        try await waitForPage(project)
+        XCTAssertEqual(project.conversation.rows.map(\.text), (2...61).map { "Visible \($0)" })
+        let latest = await engine.snapshot()
+        XCTAssertFalse(latest.state.conductor.hasUnread)
+        await engine.shutdown()
+    }
+
+    @MainActor
+    private func waitForPage(_ project: ProjectWindow) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while project.conversation.revision == 0 && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertGreaterThan(project.conversation.revision, 0)
+        XCTAssertNil(project.error)
+    }
+
+    @MainActor
+    func testLiveAudienceUpdates() {
+        let conversation = Conversation(forUserOnly: true)
+        var row = TranscriptItem(agentID: "main", kind: .assistant, text: "internal", streaming: true)
+        row.audience = .coordination
+        row.sequence = 1
+        conversation.receive([row], for: "main")
+        XCTAssertTrue(conversation.isEmpty)
+        XCTAssertEqual(conversation.revision, 0)
+        var report = TranscriptItem(agentID: "main", kind: .report, text: "report")
+        report.sequence = 2
+        conversation.receive([report], for: "main")
+        row.audience = .user
+        row.text = "first"
+        conversation.receive([row], for: "main")
+        XCTAssertEqual(conversation.rows.map(\.text), ["first", "report"])
+        row.text = "final"
+        row.streaming = false
+        conversation.receive([row], for: "main")
+        XCTAssertEqual(conversation.rows.map(\.text), ["final", "report"])
+        row.audience = .coordination
+        conversation.receive([row, .init(agentID: "main", kind: .problem, text: "error")], for: "main")
+        XCTAssertEqual(conversation.rows.map(\.text), ["report", "error"])
+    }
+
+    @MainActor
+    func testNativeWindows() async throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let location = try makeProject(in: root)
         let tickets = [
             Ticket(id: "export", title: "Export reports", status: .inProgress),
             Ticket(id: "csv", title: "Write CSV encoder", status: .review, parentID: "export", assignee: "w1", labels: ["io"]),
@@ -151,7 +320,10 @@ final class KitTests: XCTestCase {
         busy.messages.append(.init(isUser: true, text: "Which edge cases are missing?"))
         busy.error = "All subagents are busy. Try again when a slot opens."
         mock.sideChats = [side, busy]
-        let project = ProjectWindow(engine: engine, initial: mock)
+        let suite = UUID().uuidString
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let project = ProjectWindow(engine: engine, initial: mock, preferences: preferences)
         let studio = Studio()
         studio.recent = [location.id]
         studio.projects[location.id] = project
@@ -185,12 +357,23 @@ final class KitTests: XCTestCase {
         project.show("w2")
         try await render("empty", width: 800, height: 585)
         project.show(Agent.mainID)
+        try await waitForPage(project)
         try await render("conversation")
         XCTAssertTrue(project.conversation.rows.contains(where: { $0.kind == .assistant }))
+        XCTAssertFalse(project.conversation.rows.contains(where: { $0.kind == .command }))
+        project.setStreamMode(.fullStream)
+        try await waitForPage(project)
+        try await render("full-stream")
+        XCTAssertTrue(project.conversation.rows.contains(where: { $0.kind == .command }))
+        project.setStreamMode(.forYou)
+        try await waitForPage(project)
         project.inspectorVisible = true
         try await render("inspector", dark: true)
         project.inspectorVisible = false
         let question = TranscriptItem(agentID: "main", kind: .user, text: "Get a second opinion on edge cases.")
+        var internalMessage = TranscriptItem(agentID: "main", kind: .direct, text: "I’ll run the newline cases before handing off the encoder.")
+        internalMessage.linkedAgent = "w1"
+        internalMessage.audience = .conductor
         var note = TranscriptItem(agentID: "main", kind: .report, text: "I’m checking the two fixtures that contain line breaks.")
         note.linkedAgent = "c"
         note.producingModel = "gpt-6-luna"
@@ -198,8 +381,14 @@ final class KitTests: XCTestCase {
                                     text: "**One case needs a test.** Check that the exporter quotes a field containing a literal newline and preserves the newline when the file is read back.")
         answer.linkedAgent = "helper"
         answer.producingModel = "gpt-6.3-astra"
-        project.conversation.receive([question, note, answer], for: "main")
+        project.conversation.receive([question, internalMessage, note, answer], for: "main")
         try await render("reports", width: 1030, height: 700)
+        XCTAssertEqual(project.conversation.rows.last?.producingModel, "gpt-6-luna")
+        XCTAssertFalse(project.conversation.rows.contains { $0.id == internalMessage.id })
+        project.setStreamMode(.fullStream)
+        try await render("full-stream-compact", width: 800, height: 580)
+        project.conversation.receive([question, internalMessage, note, answer], for: "main")
+        try await render("full-reports", width: 1030, height: 700)
         XCTAssertEqual(project.conversation.rows.last?.producingModel, "gpt-6.3-astra")
         project.draft.text = "Main draft"
         project.showSideChat(side.id)
@@ -226,10 +415,27 @@ final class KitTests: XCTestCase {
         project.draft.text = ""
         project.select(.tickets)
         try await render("tickets", width: 924, height: 645)
+        project.ticketStatuses = [.review, .todo]
+        try await render("filtered-tickets", width: 800, height: 580)
+        project.ticketStatuses = []
+        try await render("empty-filter", width: 800, height: 580)
+        project.ticketStatuses = Set(TicketStatus.allCases)
         project.select(.board)
         try await render("board", width: 880, height: 580, dark: true)
         project.select(.overview)
         try await render("overview", width: 1000, height: 690)
+        var reviewing = mock
+        let request = try XCTUnwrap(Approval(id: .int(7), method: Approval.Kind.command.rawValue,
+                                             params: ["command": "swift test --filter CSVTests"]))
+        reviewing.approvals = [PendingApproval(agentID: "main", request: request)]
+        reviewing.state.agents["main"]?.run = Run(message: .init("Internal coordination", origin: .conductor))
+        let pending = ProjectWindow(engine: engine, initial: reviewing, preferences: preferences)
+        studio.projects[location.id] = pending
+        pending.setStreamMode(.forYou)
+        try await render("for-you-approval", width: 800, height: 580)
+        XCTAssertEqual(pending.pending.first?.id, request.id)
+        XCTAssertNil(pending.visibleConductor.run)
+        XCTAssertNotNil(pending.agent.run)
         let settings = NSHostingView(rootView: SettingsSheet(project: project, page: .prompts))
         window.contentView = settings
         window.setContentSize(settings.fittingSize)

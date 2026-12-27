@@ -20,6 +20,7 @@ public struct SideChat: Identifiable, Equatable, Sendable {
     public internal(set) var model: ModelSelection
     public internal(set) var parentID = Agent.mainID
     public internal(set) var parentName = "Conductor"
+    var forUserOnly = true
     var workspaceID: String?
     var checkout: SideAccess.Checkout?
     var override: ModelSelection?
@@ -45,14 +46,15 @@ extension Approval {
 }
 
 extension ProjectEngine {
-    public func openSideChat(title: String, context: String = "", parentID: String = Agent.mainID) throws -> UUID {
-        let id = try createChat(title: title, context: context, parentID: parentID, approvalID: nil)
+    public func openSideChat(title: String, context: String = "", parentID: String = Agent.mainID,
+                             forUserOnly: Bool = true) throws -> UUID {
+        let id = try createChat(title: title, context: context, parentID: parentID, approvalID: nil, forUserOnly: forUserOnly)
         publish()
         return id
     }
 
     private func createChat(title: String, context: String, parentID: String, approvalID: UUID?,
-                            selection: ModelSelection? = nil) throws -> UUID {
+                            forUserOnly: Bool, selection: ModelSelection? = nil) throws -> UUID {
         guard !closing else { throw CancellationError() }
         guard context.utf8.count <= SideChat.maxContextBytes else {
             throw ConductorError("This context exceeds the 32 KiB side chat limit.")
@@ -64,6 +66,7 @@ extension ProjectEngine {
                             approvalID: approvalID, model: try sideChatModel(selection))
         chat.override = selection == .init() ? nil : selection
         chat.parentID = parentID
+        chat.forUserOnly = parentID == Agent.mainID && forUserOnly
         chat.parentName = parent.name
         chat.workspaceID = parent.workspaceID
         guard let root = sideRoot(chat) else { throw ConductorError("The attached checkout is unavailable.") }
@@ -72,12 +75,13 @@ extension ProjectEngine {
         return chat.id
     }
 
-    public func askAboutCommand(_ approval: PendingApproval, selection: ModelSelection? = nil) throws -> UUID {
+    public func askAboutCommand(_ approval: PendingApproval, selection: ModelSelection? = nil,
+                                forUserOnly: Bool = true) throws -> UUID {
         guard approvals.contains(approval), !responsesInFlight.contains(approval.id),
               let context = approval.request.commandContext else { throw CancellationError() }
         if let chat = sideChats.first(where: { $0.approvalID == approval.lifetimeID }) { return chat.id }
         let id = try createChat(title: "Command review", context: context, parentID: approval.agentID,
-                                approvalID: approval.lifetimeID, selection: selection)
+                                approvalID: approval.lifetimeID, forUserOnly: forUserOnly, selection: selection)
         try sendSideChat(id, text: """
             What is this command for? Explain the steps, important flags, side effects and risks in plain language. \
             Distinguish the stated reason from what the command actually does, and flag anything uncertain.

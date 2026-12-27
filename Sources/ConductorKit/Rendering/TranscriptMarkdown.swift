@@ -8,15 +8,22 @@ public struct TranscriptMarkdown: View {
     private let streaming: Bool
     private let compact: Bool
     private let onLocalLink: ((String) -> Void)?
+    private let onRevealLocalLink: ((String) -> Void)?
     @Environment(\.colorScheme) private var scheme
     @StateObject private var presentation = MarkdownPresentation()
 
     public init(text: String, streaming: Bool = false, compact: Bool = false,
                 onLocalLink: ((String) -> Void)? = nil) {
+        self.init(text: text, streaming: streaming, compact: compact, onLocalLink: onLocalLink, onRevealLocalLink: nil)
+    }
+
+    init(text: String, streaming: Bool, compact: Bool,
+         onLocalLink: ((String) -> Void)?, onRevealLocalLink: ((String) -> Void)?) {
         self.text = text
         self.streaming = streaming
         self.compact = compact
         self.onLocalLink = onLocalLink
+        self.onRevealLocalLink = onRevealLocalLink
     }
 
     public var body: some View {
@@ -37,9 +44,9 @@ public struct TranscriptMarkdown: View {
     @ViewBuilder private func block(_ item: MarkdownDocument.Block) -> some View {
         switch item {
         case .prose(let text):
-            NativeText(value: text, onLocalLink: onLocalLink, compact: compact)
+            NativeText(value: text, onLocalLink: onLocalLink, onRevealLocalLink: onRevealLocalLink, compact: compact)
         case .quote(let text):
-            NativeText(value: text, onLocalLink: onLocalLink, compact: compact)
+            NativeText(value: text, onLocalLink: onLocalLink, onRevealLocalLink: onRevealLocalLink, compact: compact)
                 .padding(.leading, 13)
                 .overlay(alignment: .leading) {
                     Capsule().fill(.tertiary).frame(width: 2.5)
@@ -49,10 +56,10 @@ public struct TranscriptMarkdown: View {
         case let .table(text, columns):
             let minimumWidth = min(CGFloat(columns) * 106, 4096)
             ViewThatFits(in: .horizontal) {
-                NativeText(value: text, onLocalLink: onLocalLink, inset: 1)
+                NativeText(value: text, onLocalLink: onLocalLink, onRevealLocalLink: onRevealLocalLink, inset: 1)
                     .frame(minWidth: minimumWidth, maxWidth: .infinity)
                 OverflowScrollView(.horizontal) {
-                    NativeText(value: text, onLocalLink: onLocalLink, inset: 1)
+                    NativeText(value: text, onLocalLink: onLocalLink, onRevealLocalLink: onRevealLocalLink, inset: 1)
                         .frame(width: minimumWidth)
                 }
                 .scrollBounceBehavior(.basedOnSize)
@@ -167,6 +174,7 @@ private struct CopyCode: View {
 private struct NativeText: NSViewRepresentable {
     let value: NSAttributedString
     let onLocalLink: ((String) -> Void)?
+    var onRevealLocalLink: ((String) -> Void)?
     var inset: CGFloat = 0
     var compact = false
 
@@ -176,6 +184,7 @@ private struct NativeText: NSViewRepresentable {
 
     func updateNSView(_ view: TranscriptTextView, context: Context) {
         view.onLocalLink = onLocalLink
+        view.onRevealLocalLink = onRevealLocalLink
         view.display(value)
     }
 
@@ -191,7 +200,8 @@ private struct NativeText: NSViewRepresentable {
 
 /// Deliberately use a TextKit 1 stack. NSTextTableBlock, NSTextAttachment
 /// baselines and the layout used to measure a selection all stay in sync.
-final class TranscriptTextView: NSTextView {
+final class TranscriptTextView: NSTextView, NSTextViewDelegate {
+    var onRevealLocalLink: ((String) -> Void)?
     var onLocalLink: ((String) -> Void)?
     private var displayed: NSAttributedString?
     private var lastSize: CGSize?
@@ -204,6 +214,7 @@ final class TranscriptTextView: NSTextView {
         layout.addTextContainer(container)
         storage.addLayoutManager(layout)
         super.init(frame: .zero, textContainer: container)
+        delegate = self
         isEditable = false
         isSelectable = true
         isRichText = true
@@ -276,6 +287,35 @@ final class TranscriptTextView: NSTextView {
         case .external(let url): NSWorkspace.shared.open(url)
         case .local(let path): onLocalLink?(path)
         }
+    }
+
+    // Keep AppKit's generic Open Link action from bypassing local file checks.
+    func textView(_ view: NSTextView, menu: NSMenu, for event: NSEvent, at charIndex: Int) -> NSMenu? {
+        guard let storage = textStorage, (0..<storage.length).contains(charIndex),
+              let url = storage.attribute(.link, at: charIndex, effectiveRange: nil) as? URL,
+              case let .local(path) = TranscriptLink(url) else { return menu }
+        let local = NSMenu()
+        func add(_ title: String, _ action: Selector) {
+            let item = local.addItem(withTitle: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.representedObject = path
+        }
+        if onLocalLink != nil { add("Open Link", #selector(openLinkItem)) }
+        if onRevealLocalLink != nil { add("Show in Finder", #selector(revealLinkItem)) }
+        add("Copy Path", #selector(copyLinkItem))
+        return local
+    }
+
+    @objc private func openLinkItem(_ item: NSMenuItem) {
+        if let path = item.representedObject as? String { onLocalLink?(path) }
+    }
+
+    @objc private func revealLinkItem(_ item: NSMenuItem) {
+        if let path = item.representedObject as? String { onRevealLocalLink?(path) }
+    }
+
+    @objc private func copyLinkItem(_ item: NSMenuItem) {
+        if let path = item.representedObject as? String { copyText(path) }
     }
 
     override func copy(_ sender: Any?) {

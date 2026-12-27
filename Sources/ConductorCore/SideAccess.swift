@@ -142,14 +142,14 @@ extension ProjectEngine {
                 let offset = arguments["offset"].int ?? 0
                 guard fields.keys.allSatisfy({ ["offset", "sequence"].contains($0) }),
                       sequence > 0, sequence < Int.max, offset >= 0,
-                      let row = try history(chat.parentID, before: Int64(sequence + 1), limit: 1).first,
+                      let row = try history(chat.parentID, before: Int64(sequence + 1), limit: 1, forUserOnly: chat.forUserOnly).first,
                       row.sequence == sequence else { throw SideChatFailure.isolation }
                 let rest = row.text.dropFirst(offset)
                 return String(rest.prefix(8192))
             }
             guard fields.keys.allSatisfy({ $0 == "before" }) else { throw SideChatFailure.isolation }
             let before = Int64(arguments["before"].int ?? Int.max)
-            let rows = try history(chat.parentID, before: before, limit: 12)
+            let rows = try history(chat.parentID, before: before, limit: 12, forUserOnly: chat.forUserOnly)
             return JSONValue.array(rows.map { row in
                 ["sequence": .int(Int(row.sequence)), "role": .string(row.kind.rawValue),
                  "text": .string(String(row.text.prefix(2048))),

@@ -33,7 +33,7 @@ extension DispatcherTests {
         XCTAssertEqual(turns.count, 1)
     }
 
-    private func tool(_ engine: ProjectEngine, _ agentID: String,
+    func tool(_ engine: ProjectEngine, _ agentID: String,
                       _ name: String, _ arguments: JSONValue) async throws -> JSONValue {
         let state = await engine.snapshot().state
         let agent = try XCTUnwrap(state.agents[agentID])
@@ -196,10 +196,11 @@ extension DispatcherTests {
         XCTAssertTrue(config.instructions.contains("script"))
         let schema = try XCTUnwrap(config.tools.first { $0.name == "project_batch" }?.schema)
         let names = try XCTUnwrap(schema["properties"]["calls"]["items"]["properties"]["tool"]["enum"].array)
-        XCTAssertFalse(names.contains("project_message_user"))
+        XCTAssertTrue(names.contains("project_message_user"))
+        XCTAssertTrue(names.contains("project_message_conductor"))
         XCTAssertFalse(names.contains("project_control"))
         XCTAssertFalse(names.contains("project_batch"))
-        for forbidden in ["project_message_user", "project_control", "project_batch", "shell"] {
+        for forbidden in ["project_control", "project_batch", "shell"] {
             do {
                 _ = try await tool(engine, one.id, "project_batch", ["calls": [
                     ["tool": "project_board", "arguments": ["action": "post", "text": "no"]],

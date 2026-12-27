@@ -193,11 +193,25 @@ public struct MessageAuthor: Hashable, Codable, Sendable {
 }
 
 public struct DispatchMessage: Identifiable, Hashable, Codable, Sendable {
-    public enum Origin: String, Codable, Sendable { case user, assignment, direct, result, schedule, continuation, capacity }
+    public enum Origin: String, Codable, Sendable { case user, assignment, direct, result, schedule, continuation, capacity, conductor, reportContext }
     public let id: String
     public let origin: Origin
+    var continuedUserTurn: Bool?
+    var reportThrough: Int64?
+
+    /// Only dispatcher-supplied provenance can make a turn user-facing.
+    public var isForUser: Bool {
+        switch origin {
+        case .user, .schedule: true
+        case .direct: from == nil
+        case .continuation: continuedUserTurn ?? (from == nil)
+        case .assignment, .result, .capacity, .conductor, .reportContext: false
+        }
+    }
+
     public var text: String
     public var files: [URL]
+    public internal(set) var reply: ReplyReference?
     public var from: String?
     public internal(set) var author: MessageAuthor?
     public internal(set) var tags: [String]?
@@ -246,13 +260,17 @@ public struct Run: Codable, Hashable, Sendable {
     var discardOnInterrupt = false
     var interruptSent = false
     public var steering: DispatchMessage?
+    var userSteered: Bool?
+    var deferredReports: Bool?
+    var startingReportThrough: Int64?
+    public var isForUser: Bool { message.isForUser || userSteered == true }
     public var tokenCount: Int?
 }
 
 public struct Agent: Identifiable, Hashable, Codable, Sendable {
     public static let mainID = "main"
     // Codex persists the dynamic tools registered at thread creation.
-    static let currentToolset = 3
+    static let currentToolset = 4
     var multiplayerSession: String?
     var multiplayerJob: MultiplayerJob?
     public var id: String
@@ -267,6 +285,8 @@ public struct Agent: Identifiable, Hashable, Codable, Sendable {
     }
     var deliveredContext: DeliveredContext?
     public internal(set) var toolsetVersion: Int?
+    var contextStartSequence: Int64?
+    var confirmedUserInputs: [String]?
     public var actualModel: String?
     public var createdAt = Date()
     public var lastActivity = Date()
@@ -283,7 +303,11 @@ public struct Agent: Identifiable, Hashable, Codable, Sendable {
     public var lastTokenCount: Int?
     public var hasUnread = false
     public var isConductorHelper: Bool { role == .subagent && parentID == Agent.mainID }
-    public var canMessageUser: Bool { role == .coordinator || isConductorHelper }
+    public var canMessageUser: Bool { role != .subagent || isConductorHelper }
+    var latestReport: Int64?
+    var deliveredReport: Int64?
+    // A user may quote a later report before earlier pages reach the model.
+    var quotedReports: Set<Int64>?
     public var hasOlderTools: Bool { threadID != nil && !retired && toolsetVersion != Self.currentToolset }
     public var canStartFreshSession: Bool {
         !retired && role != .subagent && threadID != nil && run == nil && assignment == nil && queue.isEmpty
@@ -368,6 +392,22 @@ public struct TranscriptItem: Identifiable, Codable, Hashable, Sendable {
     public var agentID: String
     public var turnID: String?
     public var kind: Kind
+    public enum Audience: String, Codable, Sendable { case user, coordination, conductor }
+    public internal(set) var audience: Audience?
+    public var isConductorMessage: Bool { audience == .conductor }
+
+    /// Legacy finals predate turn attribution. Preserve them, along with
+    /// explicit reports, requests and failures. Keep Journal.forUser in sync.
+    public var isForUser: Bool {
+        if let audience { return audience == .user }
+        switch kind {
+        case .user, .assistant, .report, .problem: return true
+        case .direct: return author?.id == "user"
+        case .assignment: return linkedAgent == nil && author == nil
+        default: return false
+        }
+    }
+
     public var text: String
     public var detail: String?
     public var timestamp: Date
@@ -379,6 +419,7 @@ public struct TranscriptItem: Identifiable, Codable, Hashable, Sendable {
     public internal(set) var tags: [String]?
     public var producingModel: String?
     public var files: [URL] = []
+    public internal(set) var reply: ReplyReference?
 
     public init(id: String = UUID().uuidString.lowercased(), agentID: String, turnID: String? = nil, kind: Kind,
                 text: String, detail: String? = nil, timestamp: Date = Date(), streaming: Bool = false) {

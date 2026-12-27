@@ -69,8 +69,12 @@ struct InspectorArtifacts: View {
     }
 
     private func sections(expanded: Bool) -> ArtifactSections {
-        ArtifactSections(pins: project.artifacts.pins, recents: project.artifacts.recents,
-                         hasEarlier: project.artifacts.hasEarlier, expanded: expanded)
+        func visible(_ artifact: ProjectArtifact) -> Bool {
+            artifact.agentID.map(project.canOpenConversation) ?? true
+        }
+        return ArtifactSections(pins: project.artifacts.pins.filter(visible),
+                                recents: project.artifacts.recents.filter(visible),
+                                hasEarlier: project.artifacts.hasEarlier, expanded: expanded)
     }
 
     @ViewBuilder private func contents(_ sections: ArtifactSections) -> some View {
@@ -116,19 +120,12 @@ private struct InspectorArtifactRow: View {
     @State private var preview: LocalMedia.Preview?
 
     private var canPreview: Bool {
-        [.image, .video, .audio].contains(artifact.kind) || htmlRoot != nil
-    }
-
-    private var htmlRoot: URL? {
-        guard ["htm", "html"].contains(artifact.url.pathExtension.lowercased()) else { return nil }
-        return (project.state.workspaces.map(\.git.path) + [project.location.root]).first {
-            (try? PreviewFiles(file: artifact.url, root: $0)) != nil
-        }
+        [.image, .video, .audio].contains(artifact.kind) || project.canPreviewHTML(artifact)
     }
 
     var body: some View {
         HStack(spacing: 1) {
-            Button { open(reveal: false) } label: {
+            Button { open() } label: {
                 HStack(spacing: 8) {
                     Group {
                         if let image = preview?.image {
@@ -156,7 +153,7 @@ private struct InspectorArtifactRow: View {
                 }.padding(.vertical, 2)
             }
             .buttonStyle(HoverStyle())
-            .help((canPreview ? "Preview" : "Show in Finder") + "\n" + artifact.url.path)
+            .help((canPreview ? "Preview" : artifact.openLabel) + "\n" + artifact.url.path)
             IconButton(pinned ? "pin.fill" : "pin", pinned ? "Unpin \(artifact.name)" : "Pin \(artifact.name)", size: 12) {
                 if pinned { project.unpin(artifact) } else { project.pin(artifact) }
             }
@@ -174,8 +171,17 @@ private struct InspectorArtifactRow: View {
     }
 
     @ViewBuilder private var actions: some View {
-        if canPreview { Button("Preview") { open(reveal: false) } }
-        Button("Show in Finder") { open(reveal: true) }
+        if canPreview { Button("Preview") { open() } }
+        if artifact.kind == .app || artifact.isDocument {
+            Button(artifact.openLabel) {
+                browsing = false
+                project.openFile(artifact)
+            }
+        }
+        Button("Show in Finder") {
+            browsing = false
+            project.openFile(artifact, revealOnly: true)
+        }
         if artifact.messageID != nil, let id = artifact.agentID, project.canOpenConversation(id) {
             Button("Show in Chat") {
                 browsing = false
@@ -185,18 +191,12 @@ private struct InspectorArtifactRow: View {
         Button("Copy Path") { project.copy(artifact.url.path) }
     }
 
-    private func open(reveal: Bool) {
+    private func open() {
         browsing = false
-        guard let file = artifact.availableURL else {
-            project.error = "This artifact is missing or unavailable.\n" + artifact.url.path
-            return
-        }
-        if !reveal, [.image, .video, .audio].contains(artifact.kind) {
+        if [.image, .video, .audio].contains(artifact.kind) {
             media = artifact
-        } else if !reveal, let root = htmlRoot {
-            project.follow(file.path, in: root)
         } else {
-            NSWorkspace.shared.activateFileViewerSelecting([file])
+            project.openFile(artifact)
         }
     }
 }

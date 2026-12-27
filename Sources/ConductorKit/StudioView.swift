@@ -211,7 +211,7 @@ struct MainPane: View {
                     HStack(spacing: 10) {
                         Symbol("pause.circle", size: 13)
                         Text("Project paused").fontWeight(.medium)
-                        Text("\(project.state.queueCount) queued").foregroundStyle(.secondary)
+                        Text("\(project.visibleQueueCount) queued").foregroundStyle(.secondary)
                         Spacer()
                         Button("Resume") { project.togglePause() }.buttonStyle(.borderless)
                     }.font(.callout).padding(.horizontal, 18).frame(height: 36).background(Color.warn.opacity(0.10))

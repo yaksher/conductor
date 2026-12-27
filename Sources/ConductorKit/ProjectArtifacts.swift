@@ -4,7 +4,25 @@ import Observation
 
 @MainActor @Observable
 final class ProjectArtifacts {
-    private(set) var pins = [ProjectArtifact]()
+    private var storedPins = [ProjectArtifact]()
+    private var forUserOnly = false
+    private var generation = 0
+    var pins: [ProjectArtifact] {
+        storedPins.filter { !forUserOnly || $0.agentID != Agent.mainID || $0.sourceIsForUser == true }
+    }
+
+    func setAudience(forUserOnly: Bool) {
+        guard self.forUserOnly != forUserOnly else { return }
+        self.forUserOnly = forUserOnly
+        generation += 1
+        cursor = .max
+        recents = []
+        capacity = 100
+        isLoading = false
+        hasEarlier = true
+        cache.removeAll()
+    }
+
     private(set) var recents = [ProjectArtifact]()
     private(set) var isLoading = false
     private(set) var hasEarlier = true
@@ -20,21 +38,21 @@ final class ProjectArtifacts {
 
     func restore() throws {
         do {
-            pins = try JSONDecoder().decode([ProjectArtifact].self, from: Data(contentsOf: pinFile))
+            storedPins = try JSONDecoder().decode([ProjectArtifact].self, from: Data(contentsOf: pinFile))
         } catch CocoaError.fileReadNoSuchFile {
-            pins = []
+            storedPins = []
         }
     }
 
     func setPinned(_ artifact: ProjectArtifact, _ pinned: Bool) throws {
-        var updated = pins.filter { $0.id != artifact.id }
+        var updated = storedPins.filter { $0.id != artifact.id }
         if pinned { updated.insert(artifact, at: 0) }
         try JSONEncoder().encode(updated).write(to: pinFile, options: .atomic)
-        pins = updated
+        storedPins = updated
     }
 
     func files(for row: TranscriptItem, state: ProjectState) -> [ProjectArtifact] {
-        guard !row.streaming else { return [] }
+        guard !row.streaming, !forUserOnly || row.agentID != Agent.mainID || row.isForUser else { return [] }
         // Persisted message IDs are unique within a thread. Live replacements
         // invalidate their entry before the corresponding row is rendered.
         let key = row.agentID + "/" + row.id
@@ -59,15 +77,17 @@ final class ProjectArtifacts {
     func load(state: ProjectState) async throws {
         guard !isLoading, hasEarlier else { return }
         isLoading = true
-        defer { isLoading = false }
+        let version = generation
+        defer { if version == generation { isLoading = false } }
         let seen = Set(recents.map(\.id))
         let start = cursor
-        let task = Task.detached(priority: .utility) { [location] in
-            try ArtifactPage.read(location: location, state: state, before: start, excluding: seen)
+        let task = Task.detached(priority: .utility) { [location, forUserOnly] in
+            try ArtifactPage.read(location: location, state: state, before: start, excluding: seen, forUserOnly: forUserOnly)
         }
         let page = try await withTaskCancellationHandler {
             try await task.value
         } onCancel: { task.cancel() }
+        guard generation == version else { return }
         // If live traffic displaced entries while we were reading, preserve
         // the newer cursor so the displaced paths can be requested again.
         if cursor == start {
@@ -121,7 +141,12 @@ extension ProjectWindow {
             error = "This conversation is no longer available."
             return
         }
-        select(.conversation(id), messageID: message, endingAt: artifact.sequence)
+        guard !streamMode.filters(id) || artifact.sourceIsForUser == true else {
+            error = "Open Full Stream to see this source."
+            return
+        }
+        select(.conversation(id), jump: .init(id: message, sequence: artifact.sequence,
+                                               isForUser: artifact.sourceIsForUser == true))
     }
 
     func loadEarlierArtifacts() {

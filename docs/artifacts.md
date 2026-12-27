@@ -4,6 +4,14 @@ Open the inspector with **⌥⌘I**. **Artifacts** shows project pins first, the
 
 Pin a shared item with the pin button, or use the **+** pin button to pick a local app, file or folder. For a current build, choose the app at a stable location such as `dist/Conductor.app`. Rebuilding there keeps the pin useful. Renaming a file, removing its worktree or clearing a provider cache can make a link unavailable. Unpinning leaves the original file untouched.
 
+## Opening a file or app
+
+Click a local Markdown link, an attachment or an artifact. Documents open in the default macOS app. To see the file on disk instead, use **Show in Finder** in its context menu or the folder button on an attachment. Chat and inspector media keep their built-in preview controls. Use **Open in Default App** in the menu to open a media file separately. HTML demos stay in the offline viewer.
+
+For apps, review the full path and choose **Open App** only if you trust that build. Conductor asks macOS to launch a different build of itself separately and leaves the current app running. A project already open in one instance stays locked to that instance.
+
+Use `[Build](dist/Conductor.app)` for a build in the sender’s checkout. Enclose paths with spaces in angle brackets, as in `[Build](</Users/me/My Project/dist/Conductor.app>)`, or use a file URL like `[Report](file:///Users/me/My%20Project/report.pdf)`. Opening a document outside the current checkout requires confirmation. Executables, scripts, installers and unrecognized formats are shown in Finder.
+
 ## What appears
 
 Only project conversations contribute to this list. Side chats accept text only. Their messages and context stay out of the artifact index.
@@ -20,4 +28,4 @@ Chat previews raster images up to 64 MiB and 80 megapixels. It preserves pasted 
 
 Pins live in `artifact-pins.json` beside the project's SQLite journal, outside the repository. The index reads journal entries in batches of 32 on a separate read-only connection. It loads about 40 new paths at a time and merges incoming shares by journal sequence. It keeps a bounded live list until you request more history. It considers up to 64 items per message and parses Markdown in messages up to 128 KiB. Attachments are handled separately from Markdown.
 
-A chat link must stay inside the project or one of its managed worktrees, outside hidden files and folders. Only explicit local user selections and provider image outputs have separate access rules. Conductor rejects remote URLs, traversal, symbolic links, hard-linked files and special files for previews. Image thumbnails read a bounded amount from a checked descriptor. Media playback restricts external references. Previewing HTML uses the existing offline demo viewer. Apps and other files can be revealed in Finder.
+Automatic indexing of chat links stays inside the project or one of its managed worktrees, outside hidden files and folders. Explicit local user selections and provider image outputs have separate access rules. An absolute link elsewhere can be followed manually without adding it to the index. Conductor rejects remote URLs, traversal, symbolic links, hard-linked files and special files for previews. Image thumbnails read a bounded amount from a checked descriptor. Media playback restricts external references. HTML files outside project checkouts are available through Finder only.

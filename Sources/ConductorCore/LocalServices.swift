@@ -7,23 +7,29 @@ extension ProjectEngine {
     func messageUser(_ text: String, from sender: Agent, turn: String) throws {
         guard sender.canMessageUser, sender.run?.turnID == turn, !text.trimmed.isEmpty,
               text.utf8.count <= 128 * 1024 else {
-            throw ConductorError("Send a non-empty user message of up to 128 KiB from an active coordinator or conductor subagent.")
+            throw ConductorError("Send a non-empty user message of up to 128 KiB from an authorized active turn.")
         }
         var row = TranscriptItem(agentID: Agent.mainID, turnID: turn, kind: .report, text: text, detail: sender.path)
+        row.audience = .user
         row.linkedAgent = sender.id
         row.author = MessageAuthor(sender)
         row.producingModel = sender.actualModel ?? sender.model.model
+        let original = state.conductor
         state.agents[Agent.mainID]?.hasUnread = true
         state.agents[Agent.mainID]?.lastActivity = row.timestamp
         do {
             let saved = try journal.transaction {
+                let saved = try journal.put(row)
+                if sender.id != Agent.mainID { state.agents[Agent.mainID]?.latestReport = saved.sequence }
                 try journal.save(state)
-                return try journal.put(row)
+                return saved
             }
             lastReports[sender.id] = text.trimmed
             output.yield(.items([saved]))
             publish()
+            pump()
         } catch {
+            state.agents[Agent.mainID] = original
             failStorage(error)
             throw error
         }

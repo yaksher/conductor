@@ -15,6 +15,7 @@ public struct ProjectArtifact: Identifiable, Hashable, Codable, Sendable {
     public let senderName: String?
     public let messageID: String?
     public let sequence: Int64
+    public let sourceIsForUser: Bool?
 
     public var kind: Kind {
         if url.pathExtension.lowercased() == "app" { return .app }
@@ -42,6 +43,7 @@ public struct ProjectArtifact: Identifiable, Hashable, Codable, Sendable {
         self.senderName = senderName
         self.messageID = row?.id
         self.sequence = row?.sequence ?? 0
+        sourceIsForUser = row?.isForUser
     }
 
     /// Recheck on use, including after a pin is restored or a build replaced.
@@ -51,6 +53,27 @@ public struct ProjectArtifact: Identifiable, Hashable, Codable, Sendable {
         // Return a fresh URL so Foundation doesn't reuse cached size or
         // resource metadata for the file that used to occupy this path.
         withFile(flags: O_EVTONLY) { file, _, _ in file }
+    }
+
+    /// Restrict Launch Services to known document formats. Other attachments,
+    /// including executable files and installers, can still be shown in Finder.
+    public var isDocument: Bool {
+        switch kind {
+        case .app, .folder: return false
+        case .file:
+            let ext = url.pathExtension.lowercased()
+            return Self.documents.contains(ext) && !["html", "htm", "dmg", "pkg"].contains(ext)
+        default: return true
+        }
+    }
+
+    public var documentURL: URL? {
+        guard isDocument else { return nil }
+        return withFile(flags: O_EVTONLY) { file, _, info in
+            guard info.st_mode & 0o111 == 0,
+                  (try? file.resourceValues(forKeys: [.isAliasFileKey]).isAliasFile) == false else { return nil }
+            return file
+        }
     }
 
     /// Automatic thumbnails must read from the descriptor we checked. A
@@ -114,16 +137,53 @@ public struct ProjectArtifact: Identifiable, Hashable, Codable, Sendable {
         }
     }
 
-    private static func destination(_ link: URL, relativeTo root: URL?) -> URL? {
+    public static func linkPath(_ link: URL) -> String? {
         guard let parts = URLComponents(url: link, resolvingAgainstBaseURL: false),
-              parts.scheme == nil || link.isFileURL, parts.host?.isEmpty != false,
-              parts.user == nil, parts.password == nil, parts.port == nil, parts.query == nil,
-              parts.fragment?.range(of: "^L[0-9]", options: .regularExpression) == nil,
-              !parts.path.isEmpty, !parts.path.hasPrefix("//"), !parts.path.hasPrefix("~"),
-              !parts.path.split(separator: "/").contains("..") else { return nil }
-        if parts.path.hasPrefix("/") { return local(URL(fileURLWithPath: parts.path, isDirectory: false)) }
-        guard let root, parts.scheme == nil else { return nil }
-        return local(root.appendingPathComponent(parts.path, isDirectory: false))
+              (parts.scheme == nil && parts.host == nil) || (link.isFileURL && parts.path.hasPrefix("/")),
+              parts.host?.isEmpty != false || (link.isFileURL && parts.host?.lowercased() == "localhost"),
+              parts.user == nil, parts.password == nil, parts.port == nil,
+              validLinkPath(parts.path) else { return nil }
+        return parts.path
+    }
+
+    private static func validLinkPath(_ path: String) -> Bool {
+        !path.isEmpty && !path.hasPrefix("//") && !path.hasPrefix("~") &&
+        !path.contains("\\") && !path.contains(":") && path.rangeOfCharacter(from: .controlCharacters) == nil
+    }
+
+    /// The renderer already decoded the Markdown URL. Never decode a second
+    /// time or use the process working directory as a missing sender's root.
+    public init?(linkPath path: String, relativeTo root: URL?) {
+        // Reject traversal here so the click can report an unsafe path instead
+        // of leaving the user with a silently inert link.
+        guard Self.validLinkPath(path), !path.split(separator: "/").contains("..") else { return nil }
+        let target: URL
+        if path.hasPrefix("/") {
+            target = URL(fileURLWithPath: path, isDirectory: path.hasSuffix("/"))
+        } else {
+            guard let root else { return nil }
+            target = root.appendingPathComponent(path, isDirectory: path.hasSuffix("/"))
+        }
+        guard let file = Self.local(target) else { return nil }
+        if root.map({ Self.inside(file, root: $0) }) != true {
+            guard path.hasPrefix("/"), !file.pathComponents.contains(where: { $0.hasPrefix(".") }) else { return nil }
+        }
+        self.init(url: file, row: nil, senderID: nil, senderName: nil)
+    }
+
+    public func isInside(_ root: URL) -> Bool { Self.inside(url, root: root) }
+
+    public static func checkout(for row: TranscriptItem, state: ProjectState, location: ProjectLocation) -> URL? {
+        if let workspace = row.author?.workspace {
+            return workspace == "root" ? location.root : state.workspaces.first { $0.id == workspace }?.git.path
+        }
+        let source = state.agents[row.linkedAgent ?? row.author?.id ?? row.agentID]
+        if let workspace = source?.workspaceID {
+            return state.workspaces.first { $0.id == workspace }?.git.path
+        }
+        // Removing a workspace clears its agents' workspace IDs.
+        if source?.retired == true && source?.role == .worker { return nil }
+        return location.root
     }
 
     public static func extract(from row: TranscriptItem, state: ProjectState, location: ProjectLocation) -> [Self] {
@@ -139,17 +199,7 @@ public struct ProjectArtifact: Identifiable, Hashable, Codable, Sendable {
         let senderID = user ? "user" : row.author?.id ?? source?.id ?? row.agentID
         let senderName = user ? "You" : row.author?.name ?? source?.name
         let workspaces = state.workspaces.map(\.git.path)
-        let root: URL?
-        if let workspace = row.author?.workspace {
-            root = workspace == "root" ? location.root : state.workspaces.first { $0.id == workspace }?.git.path
-        } else if let source, let workspace = source.workspaceID {
-            root = state.workspaces.first { $0.id == workspace }?.git.path
-        } else if source?.retired == true && source?.role == .worker {
-            // Removing a workspace clears its agents' workspace IDs.
-            root = nil
-        } else {
-            root = location.root
-        }
+        let root = checkout(for: row, state: state, location: location)
 
         var seen = Set<String>()
         var artifacts = [Self]()
@@ -175,7 +225,9 @@ public struct ProjectArtifact: Identifiable, Hashable, Codable, Sendable {
         if parseMarkdown, let parsed = try? AttributedString(markdown: row.text) {
             for run in parsed.runs {
                 for link in [run.imageURL, run.link].compactMap({ $0 }) {
-                    if let file = destination(link, relativeTo: root) { add(file, attachment: false) }
+                    guard link.query == nil, link.fragment?.range(of: "^L[0-9]", options: .regularExpression) == nil,
+                          let path = linkPath(link), let file = Self(linkPath: path, relativeTo: root) else { continue }
+                    add(file.url, attachment: false)
                 }
                 if artifacts.count >= 64 { break }
             }
@@ -191,7 +243,7 @@ public struct ArtifactPage: Sendable {
     /// Use a separate read-only connection. Full-history scans for projects
     /// with few shares must not occupy the dispatcher or the UI actor.
     public static func read(location: ProjectLocation, state: ProjectState, before: Int64 = .max,
-                            excluding seenIDs: Set<String> = []) throws -> ArtifactPage {
+                            excluding seenIDs: Set<String> = [], forUserOnly: Bool = false) throws -> ArtifactPage {
         let journal = try ProjectJournal(storage: location.storage, readOnly: true)
         var cursor = before
         var items: [ProjectArtifact] = []
@@ -201,6 +253,7 @@ public struct ArtifactPage: Sendable {
             let page = try journal.projectHistory(before: cursor, limit: 32)
             for row in page {
                 cursor = row.sequence
+                if forUserOnly && row.agentID == Agent.mainID && !row.isForUser { continue }
                 for file in ProjectArtifact.extract(from: row, state: state, location: location)
                 where seen.insert(file.id).inserted {
                     items.append(file)

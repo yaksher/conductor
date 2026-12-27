@@ -23,6 +23,14 @@ struct Composer: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             if !project.connected { ConnectionBanner(project: project) }
+            if let reply = draft.reply, reply.canDisplay(in: agent.id) {
+                HStack(alignment: .top) {
+                    ReplyPreview(project: project, reply: reply, composing: true)
+                    Spacer(minLength: 4)
+                    IconButton("xmark", "Cancel reply", size: 12) { draft.setReply(nil) }
+                }
+                .padding(8).background(Color.tintPanel, in: RoundedRectangle(cornerRadius: 9))
+            }
             if pendingPastes > 0 {
                 ProgressView("Attaching image…").controlSize(.small)
             }
@@ -283,7 +291,7 @@ private struct PermissionPopover: View {
         VStack(alignment: .leading, spacing: 9) {
             Text("Sandbox and approvals").font(.headline)
             if project.agent.isConductorHelper {
-                Text("Conductor’s subagents use a read-only shell and report directly in the main chat.")
+                Text("Conductor’s subagents use a read-only shell. Their results appear in Full Stream.")
                     .fixedSize(horizontal: false, vertical: true)
                     .foregroundStyle(Color.mutedInk)
             } else if project.agent.role.isCoordinator {

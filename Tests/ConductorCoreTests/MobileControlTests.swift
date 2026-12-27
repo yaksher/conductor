@@ -154,8 +154,10 @@ final class MobileControlTests: XCTestCase {
         let session = MobileControlSession(engine: engine)
         let worker = try await engine.delegate(Assignment(name: "Visible worker", prompt: "Work on this"))
         await engine.record(TranscriptItem(agentID: "main", kind: .user, text: "visible"))
-        for _ in 0..<26 {
-            await engine.record(TranscriptItem(agentID: "main", kind: .result, text: "internal result"))
+        for _ in 0..<128 {
+            var hidden = TranscriptItem(agentID: "main", kind: .assistant, text: "internal result")
+            hidden.audience = .coordination
+            await engine.record(hidden)
         }
         let scoped = try await session.call("history", agent: "main")
         XCTAssertEqual(scoped.history?.map(\.text), ["visible"])

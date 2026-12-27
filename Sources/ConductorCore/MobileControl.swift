@@ -226,10 +226,9 @@ private extension ProjectEngine {
             var before: Int64? = cursor
             for _ in 0..<4 {
                 guard let end = before else { break }
-                let rows = try history(id, before: end, limit: pageSize + 1)
+                let rows = try history(id, before: end, limit: pageSize + 1, forUserOnly: forUserOnly)
                 let page = rows.suffix(pageSize)
-                let visible = page.filter { !forUserOnly || [.user, .assistant, .report].contains($0.kind) }
-                messages.insert(contentsOf: visible.compactMap(MobileMessage.init), at: 0)
+                messages.insert(contentsOf: page.compactMap(MobileMessage.init), at: 0)
                 before = rows.count > pageSize ? page.first?.sequence : nil
                 if messages.count >= pageSize {
                     if messages.count > pageSize {

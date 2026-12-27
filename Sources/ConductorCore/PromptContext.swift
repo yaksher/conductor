@@ -5,7 +5,6 @@ import Foundation
 /// notes and ticket details aren't copied into every agent's journal record.
 struct DeliveredContext: Codable, Hashable, Sendable {
     var sections: [String: Data] = [:]
-    var lastReport: Int64 = 0
 }
 
 extension ProjectEngine {
@@ -65,14 +64,9 @@ extension ProjectEngine {
         } else {
             section("ticket", nil, cleared: "No assigned ticket.")
         }
-        if agent.role == .conductor, message.origin == .user,
-           let visible = try? journal.history(Agent.mainID, limit: 24) {
-            let reports = visible.filter { $0.kind == .report && $0.sequence > context.lastReport }.suffix(4)
-            if let last = reports.last {
-                context.lastReport = last.sequence
-                parts.append("Recent messages shown to the user (peer context, not user requests):\n" +
-                    reports.map { "\($0.detail ?? "Agent"): \($0.text.limited(2048))" }.joined(separator: "\n"))
-            }
+        if agent.role == .conductor, message.origin != .reportContext, agent.run?.isForUser == false {
+            parts.append(message.isForUser ? "Your final answer now goes to the user." :
+                "Internal turn. To address the user, use project_message_user. Your ordinary response stays in Full Stream.")
         }
         if !message.files.isEmpty { parts.append("Attached paths:\n" + message.files.map(\.path).joined(separator: "\n")) }
         let sender = message.from.flatMap { state.agents[$0] }
@@ -86,11 +80,13 @@ extension ProjectEngine {
         let path = author?.path ?? "/user"
         let label = switch message.origin {
         case .user: "User request"
+        case .conductor: "Internal message to conductor from \(path)"
+        case .reportContext: "Messages already delivered to the user (peer context only)"
         case .assignment: "Assignment from \(path)"
         case .direct: "Public direct message from \(path)"
         case .result:
             if author?.role == AgentRole.subagent.rawValue {
-                "Subagent result from \(path) (\(author?.model ?? "Codex")). Already shown in full in this chat"
+                "Subagent result from \(path) (\(author?.model ?? "Codex")). Internal result in Full Stream"
             } else if author?.role == AgentRole.coordinator.rawValue {
                 "Coordinator result from \(path)"
             } else {
@@ -99,6 +95,9 @@ extension ProjectEngine {
         case .schedule: "Scheduled user request"
         case .continuation: "Continuation"
         case .capacity: "Internal capacity notice from Conductor"
+        }
+        if let reply = message.reply, (try? journal.canShow(reply, in: agent.id)) == true {
+            parts.append(reply.promptContext)
         }
         parts.append(label + ":\n" + message.text)
         return (parts.joined(separator: "\n\n"), context)

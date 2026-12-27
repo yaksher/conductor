@@ -9,7 +9,8 @@ Each thread receives the tools its role can use. The dispatcher checks the activ
 | `project_dispatch` | The conductor can launch workers, coordinators and one-shot helpers. Coordinators can launch workers and other coordinators. Workers can launch helpers. Pass `name` and `prompt`, with optional `model` and `effort`. An existing worker can receive another ticket using `target`. |
 | `project_control` | Supervisors can `pause`, `resume`, `stop`, `configure` or inspect `changes` on a different subordinate thread. |
 | `project_board` | `read` with an optional search query, `post` with tags, or `dm` with a target. All of these messages are public to the project. |
-| `project_message_user` | A coordinator or a conductor-owned helper can show a Markdown message in the main chat. This creates a visible entry with the sender and model. It neither posts publicly nor starts a model turn. Use normal Codex approval requests for privileged actions. |
+| `project_message_conductor` | Any agent except the main conductor can send an internal message to the conductor. The message steers an active turn or queues a new one. It appears in Full Stream and stays off the board. |
+| `project_message_user` | The conductor, coordinators, workers and conductor-owned helpers can send a Markdown message to the user in both views. The conductor gets peer context during its active turn or at its next turn. This tool never posts to the board or starts a turn. Use Codex approval requests for privileged actions. |
 | `project_settings` | Every role can read local worker and subagent limits and active counts, configured model defaults, sandbox for the caller, approval mode and enabled model IDs and efforts. Active side chat replies use subagent slots. Pass `{}` for the first 25 models and `{"offset":25}` for the next page. |
 | `project_multiplayer` | The host conductor and coordinators can use `status` to see client worker capacity, workers and imported Git refs, or `sync` to exchange commits with connected clients. Private invites stay out of tool results. |
 | `project_memory` | `read` shared instructions, paths and notes. Long-lived agents can `append` notes. Only the user can edit the prompt library and standing instructions. |
@@ -20,6 +21,10 @@ Each thread receives the tools its role can use. The dispatcher checks the activ
 Each Codex session gets the applicable project context on first use. Later messages include only changed sections, including a notice if shared paths or notes were cleared. Use `project_settings` to check current settings, `project_memory` with `read` for shared context and `project_tasks` with `show` for full ticket details. These reads work in a batch. Settings queries omit account data, shell credentials, prompt text and shared notes.
 
 Codex fixes each session’s tools at creation. Resuming a thread keeps its original tools. If an older session lacks `project_settings` or a host supervisor lacks `project_multiplayer`, wait until the thread is idle and choose **New Codex Session…**. The previous chat stays in local history. The next message starts a fresh context with the current tools for that role.
+
+Joined multiplayer clients cannot use either message tool. Their worker results return to the host as internal messages. The dispatcher rejects direct message tool calls on a client without posting them to the board or waking its local conductor.
+
+Both message tools take a single `text` argument up to 128 KiB. Use the internal route to request a decision from the conductor. Use the user route for a finding or question the person should see immediately. The dispatcher adds the sender’s identity and model. A normal worker result goes to its assigning agent automatically. If the conductor needs to address the user when responding to an agent, it uses `project_message_user`.
 
 ## Batching
 

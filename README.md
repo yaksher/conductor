@@ -20,6 +20,8 @@ A native Mac workspace for running a team of local Codex threads. Talk to the co
 
 **Ticket edits make local Git commits automatically** under `.conductor/tasks/` on the primary checkout’s current branch. Each ticket has its own JSON file. Keep secrets out of tickets, assignments, shared notes, board messages and prompts. Model calls use your ChatGPT account allowance. Local execution still sends model inputs and tool results to Codex.
 
+The main chat stays in Conductor. It uses an ephemeral Codex thread and restores [recent chat excerpts](docs/architecture.md#main-chat-continuity) after a restart or reconnect. Earlier Codex chats remain untouched. Workers and coordinators keep their resumable Codex threads.
+
 ## Models
 
 In **Project Settings → Project → Available models**, choose which models appear in that project’s composer, dispatch, and default-model pickers. The list shows every model returned by your Codex account. Automatic settings enable all Astra models, the newest version in each other recognized family, and models from unrecognized families. You can enable an older model or turn off any model as long as one stays enabled.
@@ -39,7 +41,7 @@ Click the gauge beside Settings to see Codex limits and local reset times. The g
 | Conductor | Your main chat, with a read-only shell and tools to plan, delegate, review and steer work. |
 | Coordinator | Supervises a group of tasks across worktrees from a read-only shell. Can send a message directly to you in the main chat. |
 | Worker | A reusable coding thread. Starts on an isolated branch by default. Choose **Share** in the worktree picker to collaborate in an existing checkout. |
-| Subagent | A one-shot helper. A worker’s helper shares the worker’s checkout and permissions. A conductor’s helper reads the main checkout or a selected worktree and replies in the main chat with its name and model. |
+| Subagent | A one-shot helper. A worker’s helper shares the worker’s checkout and permissions. A conductor’s helper reads the main checkout or a selected worktree. Its result appears under its name and model in Full Stream. |
 
 **Overview** shows running turns against each limit. The Workers count includes coordinators. Set each limit from 1 to 64. Lowering a limit lets running turns finish, and a full pool leaves the other pool free to start work. Existing projects keep their worker limit and start with four subagent slots.
 
@@ -47,15 +49,19 @@ When **To do** and **In progress** tickets outnumber running workers and a local
 
 Choose **Spawn Subagent…** in a conductor or worker thread to run a focused check. Pick an enabled model and reasoning effort for that task, or leave the project default selected. Conductor uses the subagent default, then the worker default, then a quick model when available. Open the subagent’s name in the chat or inspector to see its transcript. Subagents cannot delegate further.
 
-Every message between agents carries the sender’s identity, role and path. Addressed messages are **public on the project board**. They steer the active turn or queue a turn for an idle recipient. A coordinator or direct conductor helper can use `project_message_user` for an immediate main-chat update without posting to the board or waking the conductor.
+The main chat opens in **For You** with your requests, answers, messages addressed to you and errors. Choose **Full Stream** to follow internal discussions, agent results, progress updates and tool activity. Your choice is saved per project. Approval requests remain available in both views.
+
+Agents use `project_message_conductor` for internal updates and `project_message_user` to address you and inform the conductor. Both routes keep the sender’s identity and stay off the board. **Board DMs are public** and steer the recipient or queue the message for an idle thread.
 
 Agents have [direct project tools and a shell interface](docs/tools.md). They are instructed to batch work, run independent jobs in the background and use a script when a batch is a poor fit. `project_batch` supports ordered and parallel calls.
+
+Choose **Reply in This Chat** from a completed message’s context menu or click the reply arrow. The composer shows the author and an excerpt. Click the excerpt to jump to the original or click × to remove the quote. Replies stay in the current chat, even when you quote another agent’s report. In the main chat you can reply only to messages visible in **For You**. Attach any files you want to send again.
 
 Open the inspector (⌥⌘I) to [browse files shared in chat](docs/artifacts.md), jump to a source message, or pin a local file, folder or app. A pinned build follows the same path across rebuilds.
 
 ### Side chats
 
-Choose **Project → New Side Chat** (⌥⌘J) for a blank conversation. To ask about a specific message, click the two bubbles beside its Copy button or right-click and choose **Start Side Chat from Message**. Expand **Message context** to review the text before sending. Conductor includes up to 32 KiB of the selected text and marks any truncation. The side chat stays attached to the original conversation when you switch tabs.
+Choose **Project → New Side Chat** (⌥⌘J) for a blank conversation. To ask about a specific message, click the two bubbles beside its Copy button or right-click and choose **Start Side Chat from Message**. Expand **Message context** to review the text before sending. Conductor includes up to 32 KiB of the selected text and marks any truncation. The side chat stays attached to the original conversation when you switch tabs. A side chat started from **For You** can read only that view of the main chat. A side chat started from **Full Stream** can also read internal messages. Switching views keeps the original scope.
 
 Each question sends the displayed context and side chat messages to Codex using your ChatGPT account. Codex can also request the attached conversation’s messages and read text files in its checkout, including uncommitted edits on disk. A worker’s side chat sees that worker’s worktree. Keep secrets out of accessible files and messages. Side chats cannot run commands, write files, post to the board or steer another thread.
 
@@ -83,6 +89,10 @@ Conductor supplies the concatenated role text at Codex’s developer-instruction
 | ⌘N / ⌘T | Create a worker / ticket |
 | ⇧⌘P | Pause or resume the project |
 | ⌥⌘I / ⌃⌘S | Toggle inspector / sidebar |
+
+In **Tickets** (⌘3), open **All statuses** to check any combination of statuses. **Clear All** leaves the list empty until you check a status or choose **Select All**. Search narrows the selected statuses. The count includes matches inside collapsed branches. Parents appear for context even when they don't match. Changing statuses keeps your search and collapsed branches. Editing the search expands the tree.
+
+The **Worktrees** heading and the inspector’s **Delegated threads** heading show how many workers are running across the project. Starting workers count, as do workers with an active turn and queued follow-ups. Paused, stopping, idle and queued-only workers are excluded. Coordinators can occupy worker slots but are excluded from this count, as are the conductor and subagents. Filtering tickets leaves the inspector’s ticket and artifact lists unchanged.
 
 Pause stops new dispatches and requests interruption of active turns. Review any partial work before resuming. Closing the window keeps open projects running. Quitting stops the local servers. Interrupted threads require explicit review and resume after restart. Schedules run while the project is open and the Mac is awake, with missed runs coalesced.
 

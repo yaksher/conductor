@@ -94,7 +94,7 @@ struct AttachmentCard: View {
                 }
                 .foregroundStyle(pinned ? Color.brand : Color.mutedInk)
                 .disabled(unavailable && !pinned)
-                IconButton("folder", "Reveal in Finder", size: 13) { reveal() }
+                IconButton("folder", "Show in Finder", size: 13) { project.openFile(artifact, revealOnly: true) }
                     .foregroundStyle(Color.mutedInk).disabled(unavailable)
             }
             .padding(.horizontal, 9).padding(.vertical, 9)
@@ -103,6 +103,13 @@ struct AttachmentCard: View {
         .background(Color.raised)
         .clipShape(RoundedRectangle(cornerRadius: 11))
         .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(Color.stroke))
+        .contextMenu {
+            if artifact.kind == .app || artifact.isDocument {
+                Button(artifact.openLabel) { project.openFile(artifact) }
+            }
+            Button("Show in Finder") { project.openFile(artifact, revealOnly: true) }
+            Button("Copy Path") { project.copy(artifact.id) }
+        }
         .sheet(isPresented: $expanded) { MediaPreview(artifact: artifact) }
         .task(id: artifact.id) { await refresh() }
         .onDisappear {
@@ -115,31 +122,15 @@ struct AttachmentCard: View {
         if unavailable { return "Check again" }
         if playable { return playing ? "Stop playback" : "Play" }
         if preview?.image != nil { return "Expand" }
-        if htmlRoot != nil { return "Preview HTML" }
-        return "Reveal in Finder"
-    }
-
-    private var htmlRoot: URL? {
-        guard ["html", "htm"].contains(artifact.url.pathExtension.lowercased()) else { return nil }
-        return ([project.location.root] + project.state.workspaces.map(\.git.path))
-            .first { artifact.id.hasPrefix($0.path + "/") }
+        if project.canPreviewHTML(artifact) { return "Preview HTML" }
+        return artifact.openLabel
     }
 
     private func primaryAction() {
         if unavailable { Task { await refresh() } }
         else if playable { playing.toggle() }
         else if preview?.image != nil { expanded = true }
-        else if let root = htmlRoot, let url = artifact.availableURL { project.follow(url.path, in: root) }
-        else { reveal() }
-    }
-
-    private func reveal() {
-        guard let url = artifact.availableURL else {
-            preview = .init(bytes: nil, failure: .missing)
-            project.toast("File unavailable")
-            return
-        }
-        NSWorkspace.shared.activateFileViewerSelecting([url])
+        else { project.openFile(artifact) }
     }
 
     private func refresh() async {

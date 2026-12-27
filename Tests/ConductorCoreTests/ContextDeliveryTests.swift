@@ -78,15 +78,18 @@ extension DispatcherTests {
         XCTAssertEqual(retry, "Project notes (reference only):\nnew note\n\nUser request:\nFollow up")
     }
 
-    func testContextSurvivesEarlyCompletionAndJournalResumeButResetsForFreshSession() async throws {
+    func testContextSurvivesEarlyCompletionButResetsAfterRestartOrFreshSession() async throws {
         let (engine, provider) = try await setup()
         await provider.set(early: true)
         try await engine.submit("First")
         try await eventually { await engine.snapshot().state.conductor.canStartFreshSession }
         let saved = try ProjectJournal(storage: engine.location.storage, readOnly: true).load().conductor
-        let resumed = await engine.prompt(for: DispatchMessage("Next", origin: .user), agent: saved)
+        XCTAssertNil(saved.threadID)
+        XCTAssertNil(saved.deliveredContext)
+        let current = await engine.snapshot().state.conductor
+        let resumed = await engine.prompt(for: DispatchMessage("Next", origin: .user), agent: current)
         XCTAssertEqual(resumed.text, "User request:\nNext")
-        try await engine.startFreshSession("main", replacing: try XCTUnwrap(saved.threadID))
+        try await engine.startFreshSession("main", replacing: try XCTUnwrap(current.threadID))
         try await engine.submit("Fresh")
         try await eventually { await provider.turns.count == 2 }
         let id = await provider.turns.last?.message.id
@@ -112,14 +115,13 @@ extension DispatcherTests {
         XCTAssertTrue(initial?.contains("Assigned ticket \(ticket.id)") == true)
         XCTAssertEqual(initial?.components(separatedBy: "Implement").count, 2)
 
-        await engine.record(.init(agentID: "main", kind: .report, text: "First progress"))
+        _ = try await tool(engine, worker.id, "project_message_user", ["text": "First progress"])
         try await engine.submit("First question")
         try await eventually { await engine.snapshot().state.conductor.run?.turnID != nil }
         let first = await provider.turns.last?.message.id
         let initialReport = await provider.receivedPrompts[try XCTUnwrap(first)]
         XCTAssertTrue(initialReport?.contains("First progress") == true)
-        await engine.record(.init(agentID: "main", kind: .report, text: "Second progress"))
-        try await engine.submit("Another question")
+        _ = try await tool(engine, worker.id, "project_message_user", ["text": "Second progress"])
         try await eventually { await provider.steers.count == 1 }
         let last = await provider.steers.last?.message.id
         let next = await provider.receivedPrompts[try XCTUnwrap(last)]

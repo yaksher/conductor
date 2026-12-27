@@ -15,7 +15,16 @@ struct ProjectBar: View {
     }
     private var branch: String { project.workspace?.git.branch ?? project.branch }
     var body: some View {
-        HStack(spacing: 8) {
+        GeometryReader { proxy in
+            let available = proxy.size.width - (studio.showingSidebar ? 21 : 83)
+            controls(compact: available < 680, narrow: available < 465 && project.selectedID == Agent.mainID)
+        }
+        .frame(height: 49)
+        .background(TitlebarBackground())
+    }
+
+    private func controls(compact: Bool, narrow: Bool) -> some View {
+        HStack(spacing: compact ? 3 : 8) {
             if !studio.showingSidebar {
                 IconButton("sidebar.left", "Show sidebar (⌃⌘S)") { studio.toggleSidebar() }
             }
@@ -23,17 +32,22 @@ struct ProjectBar: View {
                project.visibleAgents.contains(where: { $0.id == parent }) {
                 IconButton("chevron.left", "Go to parent") { project.show(parent) }
             }
-            Text(title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
-                .truncationMode(.middle).frame(minWidth: 45, alignment: .leading)
+            if !narrow {
+                Text(title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                    .truncationMode(.middle).frame(minWidth: 45, alignment: .leading)
+            }
             if project.selectedID != nil {
                 Menu {
                     AgentMenu(project: project, agent: project.agent)
                     Divider()
+                    if narrow {
+                        Button("Review changes") { project.sheet = .diff(workspace: project.agent.workspaceID) }
+                    }
                     Button("Preview HTML…") { project.chooseDemo() }
                     Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([project.directory]) }
-                } label: { Symbol("chevron.down", size: 10) }
+                } label: { Symbol(narrow ? "ellipsis" : "chevron.down", size: narrow ? 13 : 10) }
                     .discreetMenu().foregroundStyle(Color.mutedInk).accessibilityLabel("Thread actions")
-                if !branch.isEmpty {
+                if !compact, !branch.isEmpty {
                     Line(vertical: true).frame(height: 15).padding(.horizontal, 3)
                     Button { project.sheet = .diff(workspace: project.agent.workspaceID) } label: {
                         HStack(spacing: 5) {
@@ -44,10 +58,22 @@ struct ProjectBar: View {
                 }
             }
             Spacer(minLength: 3)
+            if project.selectedID == Agent.mainID {
+                Picker("Conductor messages", selection: Binding(get: { project.streamMode }, set: project.setStreamMode)) {
+                    Text("For You").tag(StreamMode.forYou)
+                    Text("Full Stream").tag(StreamMode.fullStream)
+                }
+                .labelsHidden().pickerStyle(.segmented).controlSize(.small).fixedSize()
+                .help("For You shows your requests, replies and reports. Full Stream also shows internal messages and tools.")
+            }
             Button { project.sheet = .multiplayer } label: {
                 let multiplayer = project.snapshot.multiplayer
-                Label(multiplayer.isRemote ? "Remote" : multiplayer.mode == .hosting ? "Hosting" : "Multiplayer",
-                      systemImage: "network")
+                let title = multiplayer.isRemote ? "Remote" : multiplayer.mode == .hosting ? "Hosting" : "Multiplayer"
+                HStack(spacing: 4) {
+                    Image(systemName: "network")
+                    if !compact { Text(title) }
+                }
+                    .accessibilityLabel(title).fixedSize()
                     .font(.system(size: 12, weight: multiplayer.isRemote ? .semibold : .regular))
                     .foregroundStyle(multiplayer.isRemote ? Color.brand : Color.mutedInk)
                     .padding(.horizontal, 6).padding(.vertical, 4)
@@ -57,7 +83,7 @@ struct ProjectBar: View {
                 Button { project.sheet = .mobile } label: {
                     HStack(spacing: 4) {
                         Symbol("iphone", size: 13)
-                        Text("\(project.mobile.devices.count)").monospacedDigit()
+                        if !narrow { Text("\(project.mobile.devices.count)").monospacedDigit() }
                     }.padding(5)
                 }
                 .buttonStyle(HoverStyle())
@@ -69,11 +95,14 @@ struct ProjectBar: View {
                 Button { project.select(.overview) } label: {
                     HStack(spacing: 6) {
                         Circle().fill(Color.success).frame(width: 6, height: 6)
-                        Text("\(project.snapshot.activeCount) active").monospacedDigit().font(.system(size: 12))
-                    }.padding(5)
+                        if !narrow {
+                            Text(compact ? "\(project.snapshot.activeCount)" : "\(project.snapshot.activeCount) active")
+                                .monospacedDigit().font(.system(size: 12)).fixedSize()
+                        }
+                    }.padding(5).accessibilityLabel("\(project.snapshot.activeCount) active")
                 }.buttonStyle(HoverStyle()).foregroundStyle(Color.mutedInk)
             }
-            HStack(spacing: 6) {
+            HStack(spacing: compact ? 3 : 6) {
                 IconButton("bubble.left.and.bubble.right", "Side chats", size: 15) {
                     project.toggleSideChats()
                 }
@@ -87,8 +116,10 @@ struct ProjectBar: View {
                     project.togglePause()
                 }
                 if project.selectedID != nil {
-                    IconButton("doc.text.magnifyingglass", "Review changes", size: 14) {
-                        project.sheet = .diff(workspace: project.agent.workspaceID)
+                    if !narrow {
+                        IconButton("doc.text.magnifyingglass", "Review changes", size: 14) {
+                            project.sheet = .diff(workspace: project.agent.workspaceID)
+                        }
                     }
                     IconButton("sidebar.right", "Toggle inspector (⌥⌘I)", size: 15) {
                         project.inspectorVisible.toggle()
@@ -105,6 +136,5 @@ struct ProjectBar: View {
         .padding(.leading, studio.showingSidebar ? 21 : 83)
         .padding(.trailing, 16)
         .frame(height: 49)
-        .background(TitlebarBackground())
     }
 }

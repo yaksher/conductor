@@ -133,12 +133,17 @@ extension ProjectEngine {
         }
     }
 
-    public func submit(_ text: String, to id: String = Agent.mainID, files: [URL] = [], steer: Bool = true) throws {
+    public func submit(_ text: String, to id: String = Agent.mainID, files: [URL] = [], steer: Bool = true,
+                       replyingTo itemID: String? = nil) throws {
         try writable()
         guard let agent = state.agents[id], !agent.retired, mayRun(agent) else { throw ConductorError("This agent is unavailable.") }
         guard !text.trimmed.isEmpty || !files.isEmpty else { throw ConductorError("Enter a message.") }
         guard text.utf8.count <= 512 * 1024 else { throw ConductorError("Attach larger inputs as files.") }
-        let message = DispatchMessage(text.trimmed, origin: .user, files: files, steer: steer && agent.run != nil)
+        var message = DispatchMessage(text.trimmed, origin: .user, files: files, steer: steer && agent.run != nil)
+        if let itemID {
+            let source = try replySource(itemID, in: id)
+            message.reply = ReplyReference(source, in: agent)
+        }
         try enqueue(message, to: id)
     }
 
@@ -157,20 +162,25 @@ extension ProjectEngine {
         if message.origin == .assignment, message.parentAssignmentID == nil { message.parentAssignmentID = sender?.assignment?.id }
         let kind: TranscriptItem.Kind = switch message.origin {
         case .user: .user
-        case .direct: .direct
+        case .direct, .conductor: .direct
+        case .reportContext: throw ConductorError("Report context cannot start a turn.")
         case .result: .result
         case .assignment, .schedule: .assignment
         case .continuation, .capacity: .notice
         }
         var item = TranscriptItem(id: message.id, agentID: id, kind: kind, text: fullResult ?? message.text, detail: sender?.path)
+        item.audience = message.origin == .conductor ? .conductor : (message.isForUser ? .user : .coordination)
         item.files = message.files
+        item.reply = message.reply
         item.linkedAgent = sender?.id
         item.author = message.author
         item.tags = message.tags
         if message.origin == .result { item.producingModel = sender?.actualModel ?? sender?.model.model }
         state.agents[id]?.queue.append(message)
         state.agents[id]?.lastActivity = Date()
-        if message.origin != .user { state.agents[id]?.hasUnread = true }
+        if message.origin != .user, id != Agent.mainID || item.isForUser {
+            state.agents[id]?.hasUnread = true
+        }
         do {
             let (saved, added) = try journal.transaction {
                 try journal.save(state)

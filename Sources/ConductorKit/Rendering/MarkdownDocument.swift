@@ -1,4 +1,5 @@
 import AppKit
+import ConductorCore
 
 /// Published as an immutable snapshot. All parsing, syntax coloring and math
 /// typesetting are serialized on MarkdownRenderer, away from the window thread.
@@ -107,7 +108,7 @@ actor MarkdownRenderer {
 }
 
 /// Make every link opt-in. In particular, a file reference must travel through
-/// the host's project-root checks, never the system's default file opener.
+/// the host's local file checks before it reaches Launch Services.
 enum TranscriptLink: Equatable {
     case external(URL)
     case local(String)
@@ -122,12 +123,7 @@ enum TranscriptLink: Equatable {
             guard !components.path.isEmpty else { return nil }
             self = .external(url)
         case nil, "file":
-            let host = components.host?.lowercased() ?? ""
-            let path = components.path
-            guard host.isEmpty || (url.isFileURL && host == "localhost"),
-                  components.user == nil, components.password == nil, components.port == nil,
-                  !path.isEmpty, !path.hasPrefix("//"), !path.contains("\\"),
-                  path.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+            guard let path = ProjectArtifact.linkPath(url) else { return nil }
             self = .local(path)
         default: return nil
         }

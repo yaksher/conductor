@@ -52,7 +52,7 @@ final class MultiplayerEngineTests: XCTestCase {
         return try await engine.perform(call, agentID: id)
     }
 
-    func testHostingPreservesOlderSessionUntilExplicitReplacement() async throws {
+    func testHostingStartsPrivateMainWithCurrentToolsAndPreservesLiveContext() async throws {
         let fixture = try ProjectFixture()
         let network = TestNetwork()
         let previous = "previous-codex-session"
@@ -68,15 +68,15 @@ final class MultiplayerEngineTests: XCTestCase {
         try await host.submit("Continue on the existing session")
         try await eventually { await host.snapshot().state.conductor.run?.turnID != nil }
         let resumed = await host.snapshot().state.conductor
-        XCTAssertTrue(resumed.hasOlderTools)
-        XCTAssertEqual(resumed.threadID, previous)
+        XCTAssertFalse(resumed.hasOlderTools)
+        XCTAssertNotEqual(resumed.threadID, previous)
         let oldParams = try await host.configuration(for: resumed)
-        XCTAssertEqual(CodexProvider.openParams(oldParams)["dynamicTools"], .null)
+        XCTAssertEqual(CodexProvider.openParams(oldParams)["ephemeral"], true)
         let oldInput = await provider.receivedPrompts.values.first
-        XCTAssertFalse(try XCTUnwrap(oldInput).contains("project_multiplayer"))
+        XCTAssertTrue(try XCTUnwrap(oldInput).contains("project_multiplayer"))
         try await provider.complete(Agent.mainID)
         try await eventually { await host.snapshot().state.conductor.canStartFreshSession }
-        try await host.startFreshSession(Agent.mainID, replacing: previous)
+        try await host.startFreshSession(Agent.mainID, replacing: try XCTUnwrap(resumed.threadID))
         let reset = await host.snapshot().state.conductor
         let newParams = try await host.configuration(for: reset)
         let names = CodexProvider.openParams(newParams)["dynamicTools"].array?.compactMap { $0["name"].string }
@@ -86,11 +86,11 @@ final class MultiplayerEngineTests: XCTestCase {
         try await eventually { await host.snapshot().state.conductor.run?.turnID != nil }
         let fresh = await host.snapshot().state.conductor
         XCTAssertFalse(fresh.hasOlderTools)
-        XCTAssertEqual(fresh.toolsetVersion, 3)
+        XCTAssertEqual(fresh.toolsetVersion, 4)
         XCTAssertNotEqual(fresh.threadID, previous)
         XCTAssertTrue(ProjectTools.definitions(for: fresh).contains { $0.name == "project_multiplayer" })
         let turns = await provider.turns
-        XCTAssertEqual(turns.map(\.thread), [previous, try XCTUnwrap(fresh.threadID)])
+        XCTAssertEqual(turns.map(\.thread), [try XCTUnwrap(resumed.threadID), try XCTUnwrap(fresh.threadID)])
         let prompts = await provider.receivedPrompts
         let first = try XCTUnwrap(prompts[try XCTUnwrap(turns.last?.message.id)])
         XCTAssertTrue(first.contains("project_multiplayer status"))
@@ -320,6 +320,20 @@ final class MultiplayerEngineTests: XCTestCase {
         XCTAssertEqual(ticket.assignee, id)
         XCTAssertEqual(ticket.status, .inProgress)
         XCTAssertEqual(workspace.git.base, job.multiplayer.base)
+        let before = try await host.posts()
+        for name in ["project_message_user", "project_message_conductor"] {
+            XCTAssertFalse(ProjectTools.definitions(for: worker).contains { $0.name == name })
+            do {
+                _ = try await perform(name, ["text": "No public fallback"], on: client, as: id)
+                XCTFail("Joined client used a host-local message route")
+            } catch is ConductorError {}
+        }
+        let after = try await host.posts()
+        let dormant = await client.snapshot().state.conductor
+        let dormantRows = try await client.history("main")
+        XCTAssertEqual(before, after)
+        XCTAssertTrue(dormant.queue.isEmpty)
+        XCTAssertTrue(dormantRows.isEmpty)
         XCTAssertEqual(try TicketStore(root: fork.location.root).load(), [])
         let primary = await host.snapshot()
         XCTAssertNil(primary.state.agents[id])
@@ -366,6 +380,7 @@ final class MultiplayerEngineTests: XCTestCase {
         XCTAssertEqual(localTurns.map(\.agent), [id])
         let reports = try await host.history("main").filter { $0.kind == .result }
         XCTAssertEqual(reports.count, 1)
+        XCTAssertFalse(reports[0].isForUser)
     }
 
     func testTwoClientsAuthenticateDMsAndRejoinWithoutReplay() async throws {

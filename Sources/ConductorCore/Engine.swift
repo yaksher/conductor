@@ -87,6 +87,7 @@ public actor ProjectEngine {
     var blockedWorkspaces = Set<String>()
     var reservedSubagentSlots = Set<UUID>()
     var turnAnswers: [String: String] = [:]
+    var pendingUserAnswers: [String: TranscriptItem] = [:]
     var lastReports: [String: String] = [:]
     var starting = [String: DeliveredContext]()
     var completedTurns = [String: [String]]()
@@ -132,14 +133,14 @@ public actor ProjectEngine {
                 // repeat an interrupted command after the process restarts.
                 agent.paused = true
                 agent.failure = "The previous session stopped mid-turn. Review the worktree before resuming."
-                if let steering = run.steering { agent.queue.insert(steering, at: 0) }
+                if let steering = run.steering, steering.origin != .reportContext { agent.queue.insert(steering, at: 0) }
                 if run.message.origin != .capacity { agent.queue.insert(Self.continuation(run), at: 0) }
                 agent.run = nil
                 recovered.agents[agent.id] = agent
             }
-            if agent.role == .subagent {
-                // An ephemeral provider thread cannot be resumed in a new server.
-                agent.threadID = nil
+            if agent.role.usesEphemeralSession {
+                // Includes projects saved with a durable conductor by older builds.
+                agent.clearEphemeralSession()
                 recovered.agents[agent.id] = agent
             } else if let thread = agent.threadID, !agent.retired, agent.role != .coordinator { threadMap[thread] = agent.id }
         }
@@ -291,6 +292,9 @@ public actor ProjectEngine {
         account = nil
         approvals.removeAll()
         responsesInFlight.removeAll()
+        for agent in state.agents.values where agent.role.usesEphemeralSession {
+            forgetEphemeralSession(agent.id)
+        }
         for id in state.agents.keys where state.agents[id]?.run != nil {
             failRun(id, error: "Codex disconnected. Inspect the thread before resuming.")
         }
@@ -344,9 +348,12 @@ public actor ProjectEngine {
         next.agents[id] = agent
         do {
             let row = try journal.transaction {
+                let row = try journal.put(TranscriptItem(agentID: id, kind: .notice, text: "New Codex context on next message",
+                                                         detail: "Previous Codex thread ID · \(thread)"))
+                next.agents[id]?.contextStartSequence = row.sequence
+                next.agents[id]?.confirmedUserInputs = nil
                 try journal.save(next)
-                return try journal.put(TranscriptItem(agentID: id, kind: .notice, text: "New Codex context on next message",
-                                                       detail: "Previous Codex thread ID · \(thread)"))
+                return row
             }
             state = next
             threadMap.removeValue(forKey: thread)
@@ -360,8 +367,9 @@ public actor ProjectEngine {
         }
     }
 
-    public func history(_ agentID: String, before: Int64 = .max, limit: Int = 60) throws -> [TranscriptItem] {
-        let rows = try journal.history(agentID, before: before, limit: limit)
+    public func history(_ agentID: String, before: Int64 = .max, limit: Int = 60,
+                        forUserOnly: Bool = false) throws -> [TranscriptItem] {
+        let rows = try journal.history(agentID, before: before, limit: limit, forUserOnly: forUserOnly)
         return rows.map { row in
             if let live = streams[streamKey(agentID, row.id)] { return live }
             if row.streaming {
@@ -375,9 +383,9 @@ public actor ProjectEngine {
         }
     }
 
-    public func search(_ text: String, agentID: String? = nil) throws -> [TranscriptItem] {
+    public func search(_ text: String, agentID: String? = nil, forUserOnly: Bool = false) throws -> [TranscriptItem] {
         try Task.checkCancellation()
-        return try journal.search(text, agentID: agentID)
+        return try journal.search(text, agentID: agentID, forUserOnly: forUserOnly)
     }
 
     public func posts(before: Int64 = .max, limit: Int = 100, query: String = "") throws -> [BoardPost] {

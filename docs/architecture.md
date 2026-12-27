@@ -8,7 +8,7 @@ A `Studio` keeps one `ProjectWindow` and one `ProjectEngine` actor per open chec
 | --- | --- |
 | Agent ID and hierarchical path | Persistent project identity, stable across models and provider sessions |
 | Workspace ID | One managed Git worktree that multiple workers can share |
-| Codex thread ID | Provider context, resumed for long-lived agents and released after a one-shot helper finishes |
+| Codex thread ID | Resumable for workers and coordinators, in memory for the main conductor and one-shot helpers |
 | Assignment ID | A delegated goal that can span multiple turns and nested assignments |
 | Run and turn IDs | One local dispatch and the exact provider turn it starts |
 
@@ -24,9 +24,17 @@ Each side chat reply, including a command explanation, calls `ProjectEngine.rese
 
 A result is routed to the coordinator that assigned the work, which may differ from the original creator of a reusable worker. An agent waiting on children yields its slot.
 
-An addressed board post and its recipient’s queued message are saved together. A live delivery uses the exact expected turn ID. If the server rejects a stale turn, the queued message becomes an ordinary next-turn request. A direct user report is a main transcript row with linked agent and model metadata. The latest reports are available as peer context on the next user request. A matching final answer from the same run is shown once.
+An addressed board post and its recipient’s queued message are saved together. A live delivery uses the exact expected turn ID. If the server rejects a stale turn, the queued message becomes an ordinary next-turn request. An internal conductor message uses the same queue without creating a board post.
 
-[PromptContext.swift](../Sources/ConductorCore/PromptContext.swift) compares each section with the last input accepted by the same provider thread. The journal stores fingerprints of project notes, shared paths, ticket text and applicable dispatch settings, plus the sequence of the latest report included in a user request. Starting a new session clears this record. Resuming a saved thread retains it. A start response or matching turn event confirms delivery, including when completion arrives before the response. A steer advances the record only on acceptance. Every delivery still carries its message, attachments and applicable sender and tag metadata.
+## Message audiences
+
+The dispatcher classifies a turn from the originating message. User requests, scheduled requests and board messages from the user produce user-facing answers. An accepted user steer also makes the answer user-facing. A rejected steer leaves that turn’s audience unchanged. Continuations inherit the audience. These decisions require no model call.
+
+An explicit user message is a single attributed transcript entry. For peer messages, [Audience.swift](../Sources/ConductorCore/Audience.swift) reads pending reports in sequence order and delivers them as context. Only an acknowledged start or steer advances the saved position. A stale steer leaves the report pending for the next turn. Messages from the conductor itself never steer it. A fresh session excludes reports from before its start.
+
+The journal filters the main transcript and search results before applying page limits. Its partial indexes also cover rows saved before audience tracking. Older final answers remain visible because their originating turns cannot be reliably recovered. Internal messages remain readable in Full Stream and through authorized transcript inspection. The selector is a display preference.
+
+[PromptContext.swift](../Sources/ConductorCore/PromptContext.swift) compares each section with the last input accepted by the same provider thread. Durable threads save fingerprints of project notes, shared paths, ticket text and applicable dispatch settings. Ephemeral sessions keep those fingerprints in memory. The conductor saves the latest acknowledged peer report sequence independently. Starting a new session clears this record. Resuming a saved thread retains it. A start response or matching turn event confirms delivery, including when completion arrives before the response. A steer advances the record only on acceptance. Every delivery still carries its message, attachments and applicable sender and tag metadata.
 
 ## Codex integration
 
@@ -41,9 +49,17 @@ The project’s default worker policy is workspace write with network access dis
 
 Worktrees isolate ordinary edits. They are not security boundaries between processes running as the same macOS user. The dispatcher’s role checks control access through the project tools. A shell with sufficient filesystem access can read local data, including the project journal. Avoid untrusted projects and do not put credentials in prompts, tickets, messages or generated demos.
 
+## Main chat continuity
+
+The main conductor uses `thread/start` with `ephemeral: true` and its current dynamic tools. Conductor checks the returned `thread.ephemeral` flag before sending any turn. The live thread supports follow-ups, steering and approvals. It receives no Codex chat title. Older saved main thread IDs are discarded locally, leaving existing Codex chats untouched.
+
+After a restart, disconnect or thread closure, the next turn includes a short text reference from the local journal. [PrivateSession.swift](../Sources/ConductorCore/PrivateSession.swift) selects up to 12 recent user-visible excerpts within 16 KiB. It uses confirmed user inputs, assistant replies and delivered reports. Older projects lack input delivery records, so their earlier user requests remain available only in local history. Internal chatter, command output, attachments and provider state are excluded. **New Codex Session…** starts a clean context and keeps the local transcript.
+
+Ephemeral mode keeps new main chats out of durable Codex thread history. Model inputs, including restored excerpts, still go to Codex and use the signed-in account. The project journal remains on disk.
+
 ## Side chats
 
-[SideChat.swift](../Sources/ConductorCore/SideChat.swift) keeps separate conversations in memory for the open project. Each chat captures the parent agent, workspace and canonical checkout path at creation. Its model and effort can override the project subagent default, subject to the enabled catalog. Starting from a message includes up to 32 KiB of selected text. [SideAccess.swift](../Sources/ConductorCore/SideAccess.swift) provides on-demand pages of the attached transcript and directory or text file reads during a reply. Reads recheck the parent and workspace. Hidden paths, symlinks, hard-linked files and parent traversal are excluded. **Ask subagent** on a command approval includes the displayed command, reason and working directory. It opens one chat per pending request. Resolving that request stops the reply and discards the chat, even if a later request reuses the same RPC ID.
+[SideChat.swift](../Sources/ConductorCore/SideChat.swift) keeps separate conversations in memory for the open project. Each chat captures the parent agent, workspace, canonical checkout path and transcript view at creation. A chat opened in For You can read only user-facing conductor messages, including when it requests a specific sequence or the main view later changes to Full Stream. Its model and effort can override the project subagent default, subject to the enabled catalog. Starting from a message includes up to 32 KiB of selected text. [SideAccess.swift](../Sources/ConductorCore/SideAccess.swift) provides on-demand pages of the attached transcript and directory or text file reads during a reply. Reads recheck the parent and workspace. Hidden paths, symlinks, hard-linked files and parent traversal are excluded. **Ask subagent** on a command approval includes the displayed command, reason and working directory. It opens one chat per pending request. Resolving that request stops the reply and discards the chat, even if a later request reuses the same RPC ID.
 
 [SideChatProvider.swift](../Sources/ConductorCore/SideChatProvider.swift) starts a separate local app-server for each reply in an empty temporary directory. It verifies ChatGPT sign-in, ephemeral storage, read-only sandboxing, disabled environment access and disabled built-in tools before sending the question. Only read_chat and read_checkout are registered for the matching thread and turn. Unexpected requests and tool events abort the reply. An incompatible configuration produces an error in the side chat. The approval remains available for a human decision.
 

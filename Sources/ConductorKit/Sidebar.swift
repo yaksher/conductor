@@ -2,6 +2,32 @@ import AppKit
 import ConductorCore
 import SwiftUI
 
+extension ProjectState {
+    /// Slot usage can include coordinators and interrupted runs awaiting shutdown.
+    var runningWorkerCount: Int {
+        guard !paused else { return 0 }
+        return agents.values.count {
+            isCurrentMember($0) && $0.role == .worker && !$0.retired && !$0.paused && $0.run?.interrupting == false
+        }
+    }
+}
+
+struct RunningWorkerCount: View {
+    let count: Int
+
+    var body: some View {
+        let description = count == 1 ? "1 worker running" : "\(count) workers running"
+        ViewThatFits(in: .horizontal) {
+            Text(description)
+            Text("\(count) running")
+        }
+        .font(.caption).monospacedDigit().lineLimit(1)
+        .foregroundStyle(count > 0 ? Color.success : Color.mutedInk)
+        .accessibilityLabel(description)
+        .help("\(description) across this project. Excludes coordinators and subagents.")
+    }
+}
+
 struct Sidebar: View {
     var studio: Studio
     @Bindable var project: ProjectWindow
@@ -50,9 +76,10 @@ struct Sidebar: View {
                             }.padding(.horizontal, 10).frame(height: 31)
                         }.buttonStyle(HoverStyle()).foregroundStyle(Color.mutedInk)
                     }
-                    HStack {
-                        GroupHeading("Worktrees")
-                        Spacer()
+                    HStack(spacing: 4) {
+                        GroupHeading("Worktrees").fixedSize()
+                        Spacer(minLength: 0)
+                        RunningWorkerCount(count: state.runningWorkerCount)
                         if !project.remoteMode {
                             IconButton("plus", "New worktree and worker", size: 13) { project.addWorker() }
                         }
@@ -145,6 +172,7 @@ struct Sidebar: View {
     }
 
     private func agentRow(_ agent: Agent, indent: CGFloat = 0) -> some View {
+        let visible = agent.id == Agent.mainID ? project.visibleConductor : agent
         let active = project.selectedID == agent.id
         let needsInput = project.snapshot.approvals.contains { $0.agentID == agent.id }
         return Button { project.show(agent.id) } label: {
@@ -158,15 +186,15 @@ struct Sidebar: View {
                 Text(agent.name).font(.system(size: 13, weight: active || agent.role == .conductor ? .medium : .regular))
                     .lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 2)
-                if !active || needsInput || agent.run != nil || agent.paused || !agent.queue.isEmpty {
-                    StateMark(agent: agent, approval: needsInput)
+                if !active || needsInput || visible.run != nil || visible.paused || !visible.queue.isEmpty {
+                    StateMark(agent: visible, approval: needsInput)
                 }
             }
             .padding(.leading, 10 + indent).padding(.trailing, 10)
             .frame(height: agent.role == .conductor ? 34 : 31)
         }
         .buttonStyle(HoverStyle(selected: active))
-        .help("\(agent.path) · \(agent.status)")
+        .help("\(agent.path) · \(visible.status)")
         .contextMenu {
             AgentMenu(project: project, agent: agent)
         }

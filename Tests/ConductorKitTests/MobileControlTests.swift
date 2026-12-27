@@ -1,5 +1,5 @@
 import AppKit
-import ConductorCore
+@testable import ConductorCore
 import SwiftUI
 import XCTest
 @testable import ConductorKit
@@ -24,7 +24,11 @@ final class MobileControlTests: XCTestCase {
             XCTAssertEqual(git.terminationStatus, 0)
         }
         let engine = try await ProjectEngine.open(location)
-        let project = ProjectWindow(engine: engine, initial: await engine.snapshot())
+        var snapshot = await engine.snapshot()
+        let chat = SideChat(title: "Side chat", context: "", approvalID: nil, model: .init())
+        snapshot.sideChats = [chat]
+        snapshot.state.agents["main"]?.run = Run(message: .init("Review", origin: .conductor))
+        let project = ProjectWindow(engine: engine, initial: snapshot)
         let mobile = project.mobile
         defer { mobile.stop() }
         XCTAssertFalse(mobile.running)
@@ -69,6 +73,27 @@ final class MobileControlTests: XCTestCase {
         XCTAssertEqual(mobile.origin, "https://orbit.example.invalid")
         XCTAssertTrue(mobile.devices.isEmpty)
         try await render("mobile-running")
+        // Keep the stream selector, multiplayer and mobile controls reachable
+        // at the minimum window width with a side chat open.
+        let studio = Studio()
+        studio.recent = [location.id]
+        studio.projects[location.id] = project
+        studio.selected = location.id
+        project.showSideChat(chat.id)
+        let host = NSHostingView(rootView: StudioView(studio: studio))
+        window.contentView = host
+        window.setContentSize(NSSize(width: 800, height: 580))
+        try await Task.sleep(for: .milliseconds(150))
+        host.layoutSubtreeIfNeeded()
+        XCTAssertFalse(studio.showingSidebar)
+        XCTAssertLessThanOrEqual(host.bounds.width, 800)
+        if let path = ProcessInfo.processInfo.environment["CONDUCTOR_CAPTURE_DIR"] {
+            let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                .write(to: URL(fileURLWithPath: path).appendingPathComponent("side-chat-mobile.png"))
+        }
+        window.contentView = sheet
         mobile.beginPairing()
         XCTAssertNotNil(mobile.pairing)
         NotificationCenter.default.post(name: NSApplication.willResignActiveNotification, object: NSApp)

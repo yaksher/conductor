@@ -10,6 +10,21 @@ final class ProjectJournal {
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
 
+    // Partial indexes also cover old databases without rewriting any payloads.
+    // Cast JSON BLOBs explicitly for SQLite versions with strict JSON typing.
+    private static let forUser = """
+        COALESCE(json_extract(CAST(payload AS TEXT), '$.audience') = 'user',
+            CASE json_extract(CAST(payload AS TEXT), '$.kind')
+            WHEN 'direct' THEN json_extract(CAST(payload AS TEXT), '$.author.id') = 'user'
+            WHEN 'assignment' THEN json_extract(CAST(payload AS TEXT), '$.linkedAgent') IS NULL
+                               AND json_extract(CAST(payload AS TEXT), '$.author') IS NULL
+            ELSE json_extract(CAST(payload AS TEXT), '$.kind') IN ('user','assistant','report','problem') END)
+        """
+    private static let peerReport = """
+        json_extract(CAST(payload AS TEXT), '$.kind') = 'report'
+        AND json_extract(CAST(payload AS TEXT), '$.linkedAgent') IS NOT 'main'
+        """
+
     init(storage: URL, readOnly: Bool = false) throws {
         var lock: Int32 = -1
         if !readOnly {
@@ -43,6 +58,8 @@ final class ProjectJournal {
                     UNIQUE(agent, item)
                 );
                 CREATE INDEX IF NOT EXISTS agent_seq ON entries(agent, seq);
+                CREATE INDEX IF NOT EXISTS user_entries ON entries(agent, seq) WHERE \(Self.forUser);
+                CREATE INDEX IF NOT EXISTS peer_reports ON entries(agent, seq) WHERE \(Self.peerReport);
                 CREATE VIRTUAL TABLE IF NOT EXISTS entry_search USING fts5(body, tokenize='unicode61');
                 CREATE TABLE IF NOT EXISTS session_cache (
                     name TEXT PRIMARY KEY, payload BLOB NOT NULL
@@ -137,7 +154,7 @@ final class ProjectJournal {
     }
 
     func save(_ state: ProjectState) throws {
-        try statement("INSERT OR REPLACE INTO project(id, payload) VALUES(1, ?)", [.data(try encoder.encode(state))])
+        try statement("INSERT OR REPLACE INTO project(id, payload) VALUES(1, ?)", [.data(try encoder.encode(state.forStorage))])
     }
 
     /// Stable row IDs let completion events replace in-flight output in place.
@@ -158,9 +175,23 @@ final class ProjectJournal {
         return saved
     }
 
-    func history(_ agentID: String, before: Int64 = .max, limit: Int = 60) throws -> [TranscriptItem] {
+    func entry(_ itemID: String, in agentID: String) throws -> TranscriptItem? {
+        try entries("SELECT payload, seq FROM entries WHERE agent = ? AND item = ?",
+                    [.text(agentID), .text(itemID)]).first
+    }
+
+    func peerReports(after sequence: Int64) throws -> [TranscriptItem] {
+        try entries("""
+            SELECT payload, seq FROM entries WHERE agent = ? AND seq > ? AND \(Self.peerReport)
+            AND \(Self.forUser) ORDER BY seq LIMIT 8
+            """, [.text(Agent.mainID), .int(sequence)])
+    }
+
+    func history(_ agentID: String, before: Int64 = .max, limit: Int = 60,
+                 forUserOnly: Bool = false) throws -> [TranscriptItem] {
+        let filter = forUserOnly && agentID == Agent.mainID ? "AND " + Self.forUser : ""
         let result = try entries("""
-            SELECT payload, seq FROM entries WHERE agent = ? AND seq < ? ORDER BY seq DESC LIMIT ?
+            SELECT payload, seq FROM entries WHERE agent = ? AND seq < ? \(filter) ORDER BY seq DESC LIMIT ?
             """, [.text(agentID), .int(before), .int(Int64(limit))])
         return result.reversed()
     }
@@ -171,20 +202,32 @@ final class ProjectJournal {
                     [.int(before), .int(Int64(limit))])
     }
 
-    func search(_ text: String, agentID: String? = nil, limit: Int = 35) throws -> [TranscriptItem] {
+    func search(_ text: String, agentID: String? = nil, limit: Int = 35, forUserOnly: Bool = false) throws -> [TranscriptItem] {
         let tokens = text.prefix(400).split { !$0.isLetter && !$0.isNumber }.prefix(12)
         guard !tokens.isEmpty else { return [] }
         let query = tokens.map { "\"\($0)\"*" }.joined(separator: " AND ")
         var params: [Parameter] = [.text(query)]
         if let agentID { params.append(.text(agentID)) }
         params.append(.int(Int64(limit)))
+        let filter = forUserOnly ? "AND (e.agent <> 'main' OR " + Self.forUser + ")" : ""
         // Drive the query from the full-text index in reverse rowid order.
         // Sorting by the joined entries.seq fetches every matching payload
         // before LIMIT, which is costly for common prefixes in large projects.
         return try entries("""
             SELECT e.payload, f.rowid FROM entry_search f CROSS JOIN entries e ON f.rowid = e.seq
-            WHERE entry_search MATCH ? \(agentID == nil ? "" : "AND e.agent = ?") ORDER BY f.rowid DESC LIMIT ?
+            WHERE entry_search MATCH ? \(agentID == nil ? "" : "AND e.agent = ?") \(filter) ORDER BY f.rowid DESC LIMIT ?
             """, params)
+    }
+
+    // Recheck the current source even when loading a persisted quote. Never
+    // follow the source's own reply chain, which can be arbitrarily deep.
+    func canShow(_ reply: ReplyReference, in agentID: String) throws -> Bool {
+        guard agentID == Agent.mainID else { return true }
+        guard reply.canDisplay(in: agentID) else { return false }
+        var visible = false
+        try statement("SELECT 1 FROM entries WHERE agent = ? AND item = ? AND \(Self.forUser)",
+                      [.text(agentID), .text(reply.itemID)]) { _ in visible = true }
+        return visible
     }
 
     private func entries(_ sql: String, _ params: [Parameter]) throws -> [TranscriptItem] {
@@ -192,6 +235,7 @@ final class ProjectJournal {
         try statement(sql, params) { stmt in
             var item = try decode(TranscriptItem.self, from: stmt)
             item.sequence = sqlite3_column_int64(stmt, 1)
+            if let reply = item.reply, try !canShow(reply, in: item.agentID) { item.reply = nil }
             items.append(item)
         }
         return items

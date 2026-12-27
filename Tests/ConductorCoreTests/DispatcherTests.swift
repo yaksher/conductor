@@ -29,6 +29,8 @@ actor TestProvider: InferenceProvider {
             for await _ in gate { break }
         }
     }
+    private var racingAnswer: String?
+    func answerDuringNextSteer(_ text: String) { racingAnswer = text }
     var rejectSteering = false
     var rejectStart = false
     var signedIn = true
@@ -89,6 +91,11 @@ actor TestProvider: InferenceProvider {
     func steer(thread: String, turn: String, message: DispatchMessage, prompt: String) async throws {
         receivedPrompts[message.id] = prompt
         steers.append((turn, message))
+        if let racingAnswer {
+            self.racingAnswer = nil
+            pipe.yield(.item(thread: thread, item: .init(agentID: "", turnID: turn, kind: .assistant, text: racingAnswer)))
+            try await Task.sleep(for: .milliseconds(20))
+        }
         if rejectSteering {
             pipe.yield(.ended(thread: thread, turn: turn, outcome: .success))
             try await Task.sleep(for: .milliseconds(20))
@@ -515,11 +522,14 @@ final class DispatcherTests: XCTestCase {
         XCTAssertEqual(report.detail, helper.path)
         let posts = try await engine.posts()
         XCTAssertTrue(posts.isEmpty)
+        try await eventually { await provider.steers.count == 1 }
         let steers = await provider.steers
-        XCTAssertTrue(steers.isEmpty)
+        XCTAssertEqual(steers.first?.message.origin, .reportContext)
+        XCTAssertTrue(steers.first?.message.text.contains(report.text) == true)
+        XCTAssertTrue(steers.first?.message.text.contains(helper.id) == true)
         let final = String(repeating: "Analysis\n", count: 3_600) + "End of full result"
         try await provider.complete(helper.id, final)
-        try await eventually { await provider.steers.count == 1 }
+        try await eventually { await provider.steers.count == 2 }
         let all = try await engine.history("main")
         let summary = try XCTUnwrap(all.first { $0.kind == .result })
         XCTAssertEqual(summary.producingModel, "served-model")
@@ -542,10 +552,12 @@ final class DispatcherTests: XCTestCase {
         XCTAssertNil(status.run)
         XCTAssertTrue(status.queue.isEmpty)
         XCTAssertTrue(status.hasUnread)
-        let context = await engine.prompt(for: DispatchMessage("Thanks!", origin: .user), agent: status).text
-        XCTAssertTrue(context.contains("Review complete."))
         try await provider.complete(lead.id, "Review complete.")
         try await eventually { await provider.turns.count == 2 }
+        let turns = await provider.turns
+        let context = await provider.receivedPrompts[turns[1].message.id]
+        XCTAssertTrue(context?.contains("Already shown to the user") == true)
+        XCTAssertEqual(context?.components(separatedBy: "Review complete.").count, 2)
         let entries = try await engine.history("main")
         XCTAssertEqual(entries.filter { $0.text == "Review complete." }.count, 1)
         XCTAssertEqual(entries.first { $0.kind == .report }?.producingModel, "test")
@@ -648,7 +660,8 @@ final class DispatcherTests: XCTestCase {
         let state = await restored.snapshot().state
         XCTAssertTrue(state.conductor.paused)
         XCTAssertEqual(state.conductor.queue.map(\.origin), [.continuation, .user])
-        XCTAssertEqual(state.conductor.threadID, "session-main")
+        XCTAssertNil(state.conductor.threadID)
+        XCTAssertNil(state.conductor.toolsetVersion)
         XCTAssertNil(state.conductor.run)
         let history = try await restored.history("main")
         XCTAssertEqual(history.map(\.text), ["First", "Follow up"])
@@ -656,7 +669,8 @@ final class DispatcherTests: XCTestCase {
         try await restored.control("main", .resume)
         try await eventually { await resumed.turns.count == 1 }
         let prompt = await resumed.receivedPrompts.values.first
-        XCTAssertTrue(prompt?.hasPrefix("Continuation:") == true)
+        XCTAssertTrue(prompt?.contains("Continuation:\nResume your interrupted task.") == true)
+        XCTAssertFalse(prompt?.contains("Internal turn.") == true)
         await restored.shutdown()
         withExtendedLifetime(fixture) {}
     }

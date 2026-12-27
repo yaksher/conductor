@@ -150,6 +150,33 @@ final class SideChatTests: XCTestCase {
         XCTAssertThrowsError(try SideAccess.read(root: checkout, path: ".", offset: 0))
     }
 
+    func testAttachedMainScopeFiltersPagesAndExactSequenceReads() async throws {
+        let (engine, _, replies) = try await setup()
+        await engine.record(.init(agentID: "main", kind: .user, text: "Visible request"))
+        await engine.record(.init(agentID: "main", kind: .result, text: "Internal result"))
+        let rows = try await engine.history("main")
+        let sequence = try XCTUnwrap(rows.last?.sequence)
+        for (index, filtered) in [true, false].enumerated() {
+            let id = try await engine.openSideChat(title: "Scope", forUserOnly: filtered)
+            try await engine.sendSideChat(id, text: "hold open")
+            try await eventually { await replies.inputs.count == index + 1 }
+            let input = await replies.inputs.last
+            let access = try XCTUnwrap(input?.access)
+            let page = try await access.read("read_chat", [:])
+            XCTAssertTrue(page.contains("Visible request"))
+            XCTAssertEqual(page.contains("Internal result"), !filtered)
+            do {
+                let text = try await access.read("read_chat", ["sequence": .int(Int(sequence))])
+                XCTAssertFalse(filtered)
+                XCTAssertEqual(text, "Internal result")
+            } catch SideChatFailure.isolation {
+                XCTAssertTrue(filtered)
+            }
+            await engine.closeSideChat(id)
+            try await eventually { await engine.snapshot().liveSubagents == 0 }
+        }
+    }
+
     func testSideChatReadsOnlyAttachedWorkerAndItsLiveFiles() async throws {
         let (engine, provider, replies) = try await setup()
         let worker = try await engine.delegate(Assignment(name: "Attached", prompt: "Worker-only question"))
@@ -445,7 +472,7 @@ final class SideChatTests: XCTestCase {
         try await engine.sendSideChat(busy, text: "hold")
         try await eventually { await replies.inputs.count == 1 }
         let choice = ModelSelection(model: "other", effort: "low")
-        let id = try await engine.askAboutCommand(pending, selection: choice)
+        let id = try await engine.askAboutCommand(pending, selection: choice, forUserOnly: false)
         let same = try await engine.askAboutCommand(pending)
         XCTAssertEqual(id, same)
         let blocked = await engine.snapshot().sideChats.last
@@ -459,6 +486,7 @@ final class SideChatTests: XCTestCase {
         try await eventually { await engine.snapshot().sideChats.last?.messages.count == 4 }
         let inputs = await replies.inputs
         XCTAssertEqual(inputs.map(\.model), [settings.defaultSubagent, choice, choice])
+        XCTAssertEqual(inputs.map(\.forUserOnly), [true, false, false])
         XCTAssertFalse(inputs[1].usesProjectDefault)
         let snapshot = await engine.snapshot(), decisions = await provider.decisions
         XCTAssertEqual(snapshot.approvals, [pending])
@@ -480,6 +508,7 @@ final class SideChatTests: XCTestCase {
         XCTAssertEqual(id, same)
         try await eventually { await replies.inputs.count == 1 }
         let chat = await replies.inputs[0]
+        XCTAssertTrue(chat.forUserOnly)
         XCTAssertTrue(chat.usesProjectDefault)
         XCTAssertEqual(chat.model, .init(model: "test", effort: "high"))
         let context = try JSONDecoder().decode(JSONValue.self, from: Data(chat.context.utf8))

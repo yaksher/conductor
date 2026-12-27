@@ -118,7 +118,7 @@ actor CodexProvider: InferenceProvider {
     private var relay: Task<Void, Never>?
     private var loginID: String?
     private var decoder = CodexEventDecoder()
-    private var loaded: [String: ThreadSession] = [:]
+    private var loaded: [String: (agentID: String, session: ThreadSession)] = [:]
     private var installedPrompts: [String: String] = [:]
 
     init(transport: CodexTransport = CodexTransport(), ephemeralSessions: Bool = false) {
@@ -244,11 +244,11 @@ actor CodexProvider: InferenceProvider {
             ]
         ]
         if let model = agent.model.model { params["model"] = .string(model) }
-        if let id = agent.threadID {
+        if let id = agent.threadID, !agent.role.usesEphemeralSession {
             params["threadId"] = .string(id)
             params["excludeTurns"] = true
         } else {
-            params["ephemeral"] = .bool(agent.role == .subagent)
+            params["ephemeral"] = .bool(agent.role.usesEphemeralSession)
             params["dynamicTools"] = .array(config.tools.map {
                 ["type": "function", "name": .string($0.name), "description": .string($0.description),
                  "inputSchema": $0.schema, "deferLoading": false]
@@ -259,26 +259,33 @@ actor CodexProvider: InferenceProvider {
 
     func open(_ config: ThreadConfiguration) async throws -> ThreadSession {
         let agent = config.agent
-        if let id = agent.threadID, let existing = loaded[id] { return existing }
+        if let id = agent.threadID, let existing = loaded[id] {
+            guard existing.agentID == agent.id else { throw ConductorError("Codex thread belongs to another agent.") }
+            return existing.session
+        }
         try await requireChatGPT()
         var params = Self.openParams(config)
-        if ephemeralSessions && agent.threadID == nil { params["ephemeral"] = true }
-        let response = try await transport.call(agent.threadID == nil ? "thread/start" : "thread/resume",
+        let resumeID = params["threadId"].string
+        if ephemeralSessions && resumeID == nil { params["ephemeral"] = true }
+        let response = try await transport.call(resumeID == nil ? "thread/start" : "thread/resume",
                                                 params: params, timeout: 120)
         guard response["modelProvider"] == "openai", let id = response["thread"]["id"].string,
-              agent.threadID == nil || agent.threadID == id else {
+              resumeID == nil || resumeID == id, loaded[id] == nil else {
             throw ConductorError("Codex did not open the expected OpenAI thread. No message was sent.")
+        }
+        if params["ephemeral"] == true, response["thread"]["ephemeral"] != true {
+            _ = try? await transport.call("thread/unsubscribe", params: ["threadId": .string(id)], timeout: 5)
+            throw ConductorError("Codex did not confirm an ephemeral session. No message was sent.")
         }
         guard let cwd = response["cwd"].string,
               URL(fileURLWithPath: cwd).resolvingSymlinksInPath().path == config.directory.resolvingSymlinksInPath().path else {
             throw ConductorError("Codex returned a different working directory. Check the worktree before retrying.")
         }
         let session = ThreadSession(id: id, model: response["model"].string)
-        loaded[id] = session
-        if agent.threadID == nil { installedPrompts[id] = config.systemPrompt }
-        if !ephemeralSessions, agent.threadID == nil, agent.role != .subagent {
-            let title = agent.role == .conductor ? "Conductor · \(config.directory.lastPathComponent)" : agent.name
-            _ = try? await transport.call("thread/name/set", params: ["threadId": .string(id), "name": .string(title)], timeout: 5)
+        loaded[id] = (agent.id, session)
+        if resumeID == nil { installedPrompts[id] = config.systemPrompt }
+        if params["ephemeral"] == false {
+            _ = try? await transport.call("thread/name/set", params: ["threadId": .string(id), "name": .string(agent.name)], timeout: 5)
         }
         return session
     }
