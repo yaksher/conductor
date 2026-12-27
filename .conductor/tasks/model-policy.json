@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-430f7415-b1c",
   "createdAt" : "2026-12-27T01:00:03.288Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "model-filter",
   "status" : "todo",
   "title" : "Filter provider models and enforce enabled choices in core",
-  "updatedAt" : "2026-12-27T01:00:03.289Z"
+  "updatedAt" : "2026-12-27T01:00:03.623Z"
 }
