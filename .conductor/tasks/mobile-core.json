@@ -4,13 +4,13 @@
   "dependencies" : [
 
   ],
-  "details" : "Bounded per-project thread/history/status, send/steer and stop, tickets, board, safe approvals. Respect client role, stale requests and disconnect.",
+  "details" : "Commit 275f27f. Project-scoped JSON snapshots and pages, thread controls, single-use command approvals, role and lifetime checks, stale session and retry handling. 25 focused tests passed, 8 mobile tests passed in scratch multiplayer integration. Candidate must apply /private/tmp/phone-core-mp.patch and /private/tmp/phone-core-audience.patch after combining those features. Preserve Engine.publish refreshMobileAccess(), shutdown invalidation and candidate lifetimeID-aware respond(). Integration instructions sent to main.",
   "id" : "mobile-core",
   "labels" : [
     "P1"
   ],
   "parentID" : "mobile",
-  "status" : "inProgress",
+  "status" : "review",
   "title" : "Implement scoped remote-control commands and state",
-  "updatedAt" : "2026-12-27T01:26:36.907Z"
+  "updatedAt" : "2026-12-27T01:36:48.060Z"
 }
