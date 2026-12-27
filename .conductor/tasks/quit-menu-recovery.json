@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-182663e6-cb1",
   "createdAt" : "2026-12-27T05:52:04.658Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "desktop-responsiveness",
   "status" : "todo",
   "title" : "P0 Bound quit latency and restore enabled menu on relaunch",
-  "updatedAt" : "2026-12-27T05:52:04.659Z"
+  "updatedAt" : "2026-12-27T05:52:10.435Z"
 }
