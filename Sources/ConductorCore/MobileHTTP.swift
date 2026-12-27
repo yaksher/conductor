@@ -42,6 +42,7 @@ struct MobileOrigin {
 /// One HTTP/1.1 request per connection. No pipelining, compression, chunking,
 /// duplicate fields or forwarding-based URL reconstruction.
 struct MobileHTTPRequest {
+    static let imagePath = "/api/images"
     let method: String
     let path: String
     let headers: [String: String]
@@ -54,7 +55,9 @@ struct MobileHTTPRequest {
         private static let headerLimit = 8192
         private static let bodyLimit = 16384
 
-        mutating func append(_ chunk: Data) throws -> MobileHTTPRequest? {
+        mutating func append(_ chunk: Data, authorizeImages: (MobileHTTPRequest) throws -> Void = { _ in
+            throw MobileHTTPError.unauthorized
+        }) throws -> MobileHTTPRequest? {
             let start = max(0, bytes.count - 3)
             bytes.append(chunk)
             if head == nil {
@@ -86,7 +89,11 @@ struct MobileHTTPRequest {
                       headers["expect"] == nil, headers["upgrade"] == nil,
                       size.allSatisfy(\.isNumber), let length = Int(size),
                       request[0] == "POST" ? length > 0 : length == 0 else { throw MobileHTTPError.invalid }
-                guard length <= Self.bodyLimit else { throw MobileHTTPError.tooLarge }
+                if request[0] == "POST", request[1] == MobileHTTPRequest.imagePath {
+                    guard length <= MobileImageDecoder.bodyLimit else { throw MobileHTTPError.tooLarge }
+                    // Authenticate before buffering a large body, then check again on receipt.
+                    try authorizeImages(MobileHTTPRequest(method: request[0], path: request[1], headers: headers, body: Data()))
+                } else if length > Self.bodyLimit { throw MobileHTTPError.tooLarge }
                 head = (request[0], request[1], headers, length)
                 bytes = Data(bytes[boundary.upperBound...])
             }
@@ -172,7 +179,7 @@ struct MobileHTTPResponse {
             "Content-Type: \(contentType)", "Content-Length: \(body.count)", "Connection: close",
             "Cache-Control: private, no-store", "X-Content-Type-Options: nosniff",
             "Referrer-Policy: no-referrer", "Cross-Origin-Resource-Policy: same-origin",
-            "Content-Security-Policy: default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+            "Content-Security-Policy: default-src 'self'; img-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
         ]
         if let setCookie { lines.append("Set-Cookie: \(setCookie)") }
         return Data((lines.joined(separator: "\r\n") + "\r\n\r\n").utf8) + body

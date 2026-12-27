@@ -53,7 +53,12 @@ public final class MobileServer {
                       self.connections.count < 24,
                       !proxy || connection.endpoint.isIPv4Loopback else { connection.cancel(); return }
                 let id = ObjectIdentifier(connection)
-                let client = MobileConnection(connection: connection) { [weak self] in
+                let client = MobileConnection(connection: connection, authorizeImages: { [weak self, weak server] request in
+                    guard let self, let server, self.listener === server,
+                          let sessions = self.sessions else { throw MobileHTTPError.unavailable }
+                    try request.validate(origin: endpoint, proxy: proxy)
+                    try sessions.authorizeImages(request)
+                }) { [weak self] in
                     self?.connections.removeValue(forKey: id)
                 }
                 self.connections[id] = client
@@ -141,6 +146,7 @@ private extension NWEndpoint {
 @MainActor
 private final class MobileConnection {
     let connection: NWConnection
+    private let authorizeImages: (MobileHTTPRequest) throws -> Void
     private let finished: () -> Void
     private var reader = MobileHTTPRequest.Reader()
     private var timeout: Task<Void, Never>?
@@ -148,8 +154,10 @@ private final class MobileConnection {
     private var closed = false
     typealias Handler = @MainActor (MobileHTTPRequest) async throws -> MobileHTTPResponse
 
-    init(connection: NWConnection, finished: @escaping () -> Void) {
+    init(connection: NWConnection, authorizeImages: @escaping (MobileHTTPRequest) throws -> Void,
+         finished: @escaping () -> Void) {
         self.connection = connection
+        self.authorizeImages = authorizeImages
         self.finished = finished
     }
 
@@ -177,7 +185,7 @@ private final class MobileConnection {
                 guard let self, !self.closed else { return }
                 guard let data, !data.isEmpty, error == nil else { self.close(); return }
                 do {
-                    if let request = try self.reader.append(data) {
+                    if let request = try self.reader.append(data, authorizeImages: self.authorizeImages) {
                         self.work = Task { [weak self] in
                             guard !Task.isCancelled else { return }
                             do {

@@ -70,7 +70,10 @@
     </section>
     <nav aria-label="Project"></nav>
     <form id="composer" hidden autocomplete="off">
+      <div id="previews" role="group" aria-label="Attached images"></div>
       <div class="compose">
+        <input type="file" id="picker" multiple accept="image/png,image/jpeg,image/webp,image/heic,image/heif" hidden>
+        <button type="button" id="attach" class="icon" aria-label="Attach images"></button>
         <textarea id="message" aria-label="Message" rows="2" maxlength="8192" autocomplete="off"></textarea>
         <button class="primary" id="send"></button>
       </div>

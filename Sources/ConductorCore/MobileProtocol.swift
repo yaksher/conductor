@@ -12,6 +12,7 @@ public struct MobileRequest: Codable, Sendable {
     public var agentID: String?
     public var revision: String?
     public var text: String?
+    public var images: [String]?
     public var approvalID: String?
     public var before: String?
     public var audience: Audience?

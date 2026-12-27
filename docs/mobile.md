@@ -51,6 +51,14 @@ Choose **Direct TLS**, enter a URL such as `https://control.example.org:8443`, c
 3. Check the project name on the phone and the newly paired device on the Mac. **Done** keeps access on. The phone icon in that project's title bar shows the number of paired sessions, including idle phones. Click it to check last activity, expiry or revoke a device. Device names are supplied by the phone.
 4. Optionally use **Add to Home Screen** in Safari's Share menu or Chrome's menu. Pair again if the installed web app opens with a separate cookie store.
 
+## Attach images to a chat
+
+Open a chat and tap **Attach images** beside the message box, or paste an image into it. Tap the × on a thumbnail to remove it. You can send just the images or add a message. **Steer** adds them to the current turn. Use **Chat controls → Queue as a new turn** to send a follow-up instead.
+
+- Choose up to three images per message. JPEG, PNG and WebP work in current phone browsers. HEIC and HEIF require browser support. Choose files up to 20 MiB and 32 megapixels each. The phone prepares still JPEG or PNG copies up to 2,048 pixels on each side, with a combined limit of 4 MiB. For a reverse proxy, allow JSON POST bodies up to 6 MiB at `/api/images`.
+- Previews stay in the phone tab until you send. Unsent drafts belong to that chat and are cleared when the page closes, reloads or the pairing ends. A rejected send keeps the draft while paired. If a connection drops during a send, check the conversation before retrying.
+- Sent images go to the agent through the Mac’s Codex session. Conductor retains the copies in `MobileImages` under the project’s local application support folder for queued turns and history. The phone cannot browse that folder. At 1,024 images or 256 MiB per project, new uploads stop. To free space, remove only copies you no longer need on the Mac. Removing a copy also makes it unavailable to past messages and retries.
+
 ## Limits and disconnecting
 
 - Each project accepts up to eight sessions. A session lasts up to 12 hours and permits up to 131,072 authenticated requests and 4,096 distinct actions that change state. Use separate hostnames and listener ports for concurrent projects. A change in project access or Codex connection status can end a session. Check the Mac and restart mobile control if needed.

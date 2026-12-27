@@ -63,13 +63,13 @@ public final class MobileControlSession: @unchecked Sendable {
         lock.withLock { !revoked && scope != nil && scope == engine.mobileAccess.current }
     }
 
-    public func handle(_ data: Data) async -> Data {
-        guard data.count <= 16 * 1024,
-              let fields = try? JSONDecoder().decode([String: String].self, from: data),
-              let request = try? JSONDecoder().decode(MobileRequest.self, from: data),
-              request.valid(fields.keys) else {
+    public func handle(_ data: Data, imageSubmission: Bool = false) async -> Data {
+        guard data.count <= (imageSubmission ? MobileImageDecoder.bodyLimit : 16 * 1024),
+              let body = try? JSONDecoder().decode(MobileRequestBody.self, from: data),
+              body.request.valid(body.keys), imageSubmission == (body.request.images != nil) else {
             return MobileResponse.failure("", "Invalid request.").encoded
         }
+        let request = body.request
         let closed = MobileResponse.failure(request.id, "Session closed. Pair again.")
         guard valid, !Task.isCancelled else { return closed.encoded }
         let mutation = ![.snapshot, .history, .board].contains(request.action)
@@ -89,7 +89,18 @@ public final class MobileControlSession: @unchecked Sendable {
         }
         let response: MobileResponse
         do {
-            response = try await engine.mobile(request, session: self)
+            let images: [MobileImage]
+            if let urls = request.images {
+                guard let id = request.agentID, lock.withLock({ revisions[id]?.token == request.revision }) else {
+                    throw MobileImageError.invalid
+                }
+                images = try await MobileImageDecoder.shared.decode(urls)
+            } else { images = [] }
+            response = try await engine.mobile(request, session: self, images: images)
+        } catch MobileImageError.invalid {
+            response = .failure(request.id, "Check the images and current chat, then try again.")
+        } catch MobileImageError.full {
+            response = .failure(request.id, "Phone image storage is full or unavailable. Check the Mac.")
         } catch {
             // Provider and storage errors may include local paths or credentials.
             response = .failure(request.id, "Could not complete the request. Check the Mac.")
@@ -140,8 +151,37 @@ private struct MobileRevision {
     func matches(_ current: State) -> Bool { expires > .now && state == current }
 }
 
+/// Codable normally ignores unrecognized keys and treats null as absent.
+private struct MobileRequestBody: Decodable {
+    private struct Key: CodingKey {
+        let stringValue: String
+        var intValue: Int? { nil }
+        init?(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { return nil }
+    }
+
+    let request: MobileRequest
+    let keys: Set<String>
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: Key.self)
+        let fields = container.allKeys
+        guard fields.count <= 6, try !fields.contains(where: { try container.decodeNil(forKey: $0) }) else {
+            throw MobileHTTPError.invalid
+        }
+        if let key = fields.first(where: { $0.stringValue == "images" }) {
+            let array = try container.nestedUnkeyedContainer(forKey: key)
+            guard let count = array.count, (1...MobileImageDecoder.countLimit).contains(count) else {
+                throw MobileHTTPError.invalid
+            }
+        }
+        keys = Set(fields.map(\.stringValue))
+        request = try MobileRequest(from: decoder)
+    }
+}
+
 private extension MobileRequest {
-    func valid(_ keys: Dictionary<String, String>.Keys) -> Bool {
+    func valid(_ keys: Set<String>) -> Bool {
         guard (1...64).contains(id.utf8.count),
               id.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) ||
                   (97...122).contains($0) || $0 == 45 || $0 == 95 }),
@@ -161,12 +201,19 @@ private extension MobileRequest {
             }
             expected = fields
         case .send, .steer:
-            guard let text, text.utf8.count <= 8192, !text.trimmed.isEmpty, !text.utf8.contains(0) else { return false }
-            expected = ["agentID", "revision", "text"]
+            guard let text, text.utf8.count <= 8192, !text.utf8.contains(0),
+                  let revision, revision.utf8.count == 36, agentID != nil else { return false }
+            if let images {
+                guard (1...MobileImageDecoder.countLimit).contains(images.count) else { return false }
+                expected = ["agentID", "revision", "text", "images"]
+            } else {
+                guard !text.trimmed.isEmpty else { return false }
+                expected = ["agentID", "revision", "text"]
+            }
         case .pause, .resume, .stop: expected = ["agentID", "revision"]
         case .approve, .decline: expected = ["agentID", "revision", "approvalID"]
         }
-        return Set(keys) == expected.union(["id", "action"])
+        return keys == expected.union(["id", "action"])
     }
 }
 
@@ -180,7 +227,7 @@ private extension MobileResponse {
 }
 
 private extension ProjectEngine {
-    func mobile(_ request: MobileRequest, session: MobileControlSession) async throws -> MobileResponse {
+    func mobile(_ request: MobileRequest, session: MobileControlSession, images: [MobileImage]) async throws -> MobileResponse {
         refreshMobileAccess()
         guard !closing, session.valid, !Task.isCancelled else { return .failure(request.id, "Session closed.") }
         let cursor = request.before.flatMap(Int64.init) ?? .max
@@ -229,7 +276,9 @@ private extension ProjectEngine {
         switch request.action {
         case .send, .steer:
             guard let text = request.text else { return .failure(request.id, "Missing message.") }
-            try submit(text, to: id, steer: request.action == .steer)
+            try MobileImage.submit(images, in: location.storage) { files in
+                try submit(text, to: id, files: files, steer: request.action == .steer)
+            }
         case .pause: try control(id, .pause)
         case .resume: try control(id, .resume)
         case .stop: try control(id, .stop)
@@ -353,7 +402,8 @@ private extension MobileMessage {
         case .user, .assistant, .update, .plan, .direct, .assignment, .result, .report: break
         default: return nil
         }
-        self.init(id: String(item.sequence), kind: item.kind.rawValue, text: item.text.limited(4096),
+        let text = item.kind == .user && item.text.isEmpty && !item.files.isEmpty ? "Attachment sent" : item.text
+        self.init(id: String(item.sequence), kind: item.kind.rawValue, text: text.limited(4096),
                   timestamp: item.timestamp.timeIntervalSince1970, streaming: item.streaming,
                   truncated: item.text.utf8.count > 4096)
     }

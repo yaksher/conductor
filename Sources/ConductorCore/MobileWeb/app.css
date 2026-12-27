@@ -185,6 +185,13 @@ nav [aria-current] { color: var(--accent); }
   left: calc(50% + 7px);
   top: 2px;
 }
+#attach { color: var(--accent); background: var(--tint); }
+#previews { display: flex; gap: 8px; overflow-x: auto; }
+#previews:not(:empty) { padding: 4px 0 8px; }
+.thumbnail { position: relative; flex: none; }
+.thumbnail img { display: block; width: 76px; height: 68px; object-fit: contain; border-radius: 12px; background: var(--page); }
+.thumbnail button { position: absolute; right: 0; top: 0; align-items: flex-start; justify-content: flex-end; }
+.thumbnail svg { color: white; background: #141628ce; padding: 4px; border-radius: 50%; box-sizing: content-box; }
 .compose { align-items: flex-end; gap: 8px; }
 textarea { resize: none; padding: 9px 11px; line-height: 1.4; max-height: 25dvh; }
 #send { padding: 10px 16px; white-space: nowrap; flex: none; }

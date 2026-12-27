@@ -19,6 +19,7 @@ const paths = {
   Tickets: "M4 4h16v5a3 3 0 0 0 0 6v5H4v-5a3 3 0 0 0 0-6ZM14 5v2m0 4v2m0 4v2",
   Board: "M3 4h18v7H3zM3 15h8v5H3zm12 0h6v5h-6z",
   Review: "M12 2 3 6v5q0 7 9 11 9-4 9-11V6ZM8 12l3 3 5-6",
+  attach: "M3 5q0-2 2-2h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2ZM3 17l6-6 6 6m-2-2 3-3 5 5M16 8h.1",
   back: "m15 5-7 7 7 7", close: "m6 6 12 12M6 18 18 6", next: "m9 6 6 6-6 6",
   search: "M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0ZM16 16l5 5",
   connection: "M2 4h20v13H2zM12 17v3m-5 0h10", controls: "M4 6h4m4 0h8M4 18h8m4 0h4M4 12h10m4 0h2M9 4v4m6 2v4m-2 2v4",
@@ -44,7 +45,7 @@ const encoder = new TextEncoder();
 const bytes = text => encoder.encode(text).length;
 const title = text => text === "todo" ? "To do" : text.charAt(0).toUpperCase() + text.slice(1).replace(/([a-z])([A-Z])/g, "$1 $2");
 const dateTime = time => new Date(time * 1000).toLocaleString([], {dateStyle:"short", timeStyle:"short"});
-let snapshot, expiresAt, selected, reviewed, pollTimer, expiryTimer, latestPage;
+let deviceID, snapshot, expiresAt, selected, reviewed, pollTimer, expiryTimer, latestPage;
 let tab = "Chats", audience = "forYou", entries = [], before, connected = false, busy = false;
 let generation = 0, failures = 0;
 
@@ -73,17 +74,19 @@ function notice(message) {
 class Rejected extends Error {}
 async function post(path, data = {}) {
   const body = JSON.stringify(data);
-  if (bytes(body) > 16384) throw new Rejected("Shorten this message before sending.");
+  if (bytes(body) > (path === "/api/images" ? 6 * 1024 * 1024 : 16384)) throw new Rejected("Shorten this message before sending.");
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15000);
   try {
     const response = await fetch(path, {
       method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error",
-      headers: { "Content-Type": "application/json", "X-Request-ID": crypto.randomUUID() },
+      headers: { "Content-Type": "application/json", "X-Request-ID": crypto.randomUUID(),
+        ...(deviceID ? {"X-Mobile-Device": deviceID} : {}) },
       body, signal: controller.signal
     });
     if (!response.ok) {
       const error = new Rejected(response.status === 429 ? "Request limit reached. Pair again with a new code from your Mac."
+        : response.status === 413 ? "Upload too large. Choose smaller images or check your proxy’s upload limit."
         : response.status === 401 ? "This pairing has ended. Get a new code on your Mac."
         : "Your Mac refused the request. Check Mobile Control and try again.");
       error.status = response.status;
@@ -96,7 +99,7 @@ async function post(path, data = {}) {
 }
 async function api(action, fields) {
   const id = crypto.randomUUID();
-  const result = await post("/api", {id, action, ...fields});
+  const result = await post(fields?.images ? "/api/images" : "/api", {id, action, ...fields});
   if (result.id !== id) throw new Error("Unexpected response");
   if (!result.ok) throw new Rejected(result.error || "The request was declined.");
   return result;
@@ -108,7 +111,11 @@ function reset() {
   dismiss();
   notice("");
   drafts.clear();
-  snapshot = selected = before = expiresAt = latestPage = null;
+  preparing = pickerChat = null;
+  for (const id of imageDrafts.keys()) discardImages(id);
+  $("picker").value = "";
+  $("previews").replaceChildren();
+  deviceID = snapshot = selected = before = expiresAt = latestPage = null;
   entries = [];
   connected = busy = false;
   failures = 0;
@@ -148,6 +155,7 @@ async function connect(pairing = false) {
   try {
     const response = await (pairing ? post("/pair", {name, code}) : post("/session"));
     if (generation !== current) return;
+    deviceID = response.deviceID;
     expiresAt = response.expiresAt;
     // Clear a disconnected screen at the end of its pairing, even if no
     // subsequent poll reaches the Mac. The server enforces its own deadline.
@@ -266,6 +274,8 @@ function navigate(section, id) {
   dismiss();
   tab = section;
   selected = id;
+  preparing = pickerChat = null;
+  renderImages();
   $("search").value = "";
   $("message").value = drafts.get(id) || "";
   entries = [];
@@ -326,7 +336,7 @@ function renderList() {
       const main = agent.role === "conductor";
       const avatar = main ? $("mark").cloneNode() : el("span", "avatar", icon("agent"));
       avatar.removeAttribute("id");
-      const info = [main ? "Project lead" : title(agent.role), agent.queued ? agent.queued + " queued" : "", drafts.get(agent.id) ? "Draft" : ""];
+      const info = [main ? "Project lead" : title(agent.role), agent.queued ? agent.queued + " queued" : "", drafts.get(agent.id) || imageDrafts.has(agent.id) ? "Draft" : ""];
       const status = el("span", "status" + (agent.paused ? " waiting" : agent.running ? " active" : ""), agent.status);
       add(main ? "Main chat" : "Agents", row(agent.name, info.filter(Boolean).join(" · "),
         () => navigate("Chats", agent.id), avatar, status));
@@ -434,6 +444,10 @@ async function perform(action, agent, fields = {}) {
   try {
     await api(action, {agentID: agent.id, revision: agent.revision, ...fields});
     if (current !== generation) return;
+    if (fields.images) {
+      discardImages(agent.id);
+      renderImages();
+    }
     if (fields.text && drafts.get(agent.id) === fields.text) {
       drafts.delete(agent.id);
       if (selected === agent.id) $("message").value = "";
@@ -450,6 +464,108 @@ async function perform(action, agent, fields = {}) {
     }
   }
 }
+// Keep prepared images local to this page and chat until an explicit send.
+// Each navigation or session reset cancels pending picker and decode callbacks.
+const imageDrafts = new Map();
+let preparing, pickerChat;
+const imageBytes = images => images.reduce((total, image) => total + image.size, 0);
+function discardImages(id) {
+  for (const image of imageDrafts.get(id) || []) URL.revokeObjectURL(image.preview);
+  imageDrafts.delete(id);
+}
+function renderImages() {
+  const tray = $("previews");
+  tray.replaceChildren();
+  for (const [index, image] of (imageDrafts.get(selected) || []).entries()) {
+    const preview = el("img", "");
+    preview.alt = "Attached image " + (index + 1);
+    preview.src = image.preview;
+    const remove = button(icon("close", 16), () => {
+      if (busy || preparing) return;
+      const images = imageDrafts.get(selected);
+      images.splice(index, 1);
+      URL.revokeObjectURL(image.preview);
+      if (!images.length) imageDrafts.delete(selected);
+      renderImages();
+      updateComposer();
+    }, "icon");
+    remove.setAttribute("aria-label", "Remove image " + (index + 1));
+    tray.append(el("div", "thumbnail", preview, remove));
+  }
+}
+async function prepareImage(file) {
+  if (!/^image\/(png|jpeg|webp|heic|heif)$/.test(file.type)) {
+    throw new Rejected("Choose a JPEG, PNG, WebP or supported HEIC image.");
+  }
+  if (!file.size || file.size > 20 * 1024 * 1024) throw new Rejected("Choose an image up to 20 MiB.");
+  const image = new Image();
+  const canvas = document.createElement("canvas");
+  image.src = URL.createObjectURL(file);
+  try {
+    await image.decode();
+    const w = image.naturalWidth, h = image.naturalHeight;
+    if (!w || !h || w * h > 32000000) throw new Rejected("Choose an image up to 32 megapixels.");
+    const scale = Math.min(1, 2048 / Math.max(w, h));
+    canvas.width = Math.max(1, Math.round(w * scale));
+    canvas.height = Math.max(1, Math.round(h * scale));
+    const context = canvas.getContext("2d");
+    const type = file.type === "image/png" ? "image/png" : "image/jpeg";
+    if (type === "image/jpeg") {
+      context.fillStyle = "white";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+    }
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, type, .88));
+    if (!blob) throw new Error();
+    if (blob.size > 4 * 1024 * 1024) throw new Rejected("Choose a smaller image or a JPEG.");
+    const data = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    });
+    return {data, blob, size: blob.size};
+  } finally {
+    URL.revokeObjectURL(image.src);
+    canvas.width = canvas.height = 0;
+  }
+}
+async function addImages(files) {
+  if (preparing || busy || !thread() || $("message").readOnly || !files.length) return;
+  const prior = imageDrafts.get(selected) || [];
+  if (prior.length + files.length > 3) return notice("Attach up to three images per message.");
+  const pending = preparing = {};
+  updateComposer();
+  try {
+    const added = [];
+    for (const file of files) {
+      added.push(await prepareImage(file));
+      if (pending !== preparing) return;
+      if (imageBytes(prior) + imageBytes(added) > 4 * 1024 * 1024) {
+        throw new Rejected("Prepared images exceed 4 MiB. Choose smaller or fewer images.");
+      }
+    }
+    if (imageBytes([...imageDrafts.values()].flat()) + imageBytes(added) > 12 * 1024 * 1024) {
+      throw new Rejected("Send or remove images from other chat drafts first.");
+    }
+    imageDrafts.set(selected, prior.concat(added.map(({data, blob, size}) =>
+      ({data, size, preview: URL.createObjectURL(blob)}))));
+    renderImages();
+  } catch (error) {
+    if (pending === preparing) notice(error instanceof Rejected ? error.message : "Couldn’t read this image. Try a JPEG or PNG.");
+  } finally {
+    if (pending === preparing) {
+      preparing = null;
+      updateComposer();
+    }
+  }
+}
+function sendDraft(action, agent) {
+  if (preparing || agent.id !== selected || $("send").disabled) return;
+  const images = imageDrafts.get(selected)?.map(image => image.data);
+  perform(action, agent, {text: $("message").value, images});
+}
+
 function updateComposer() {
   const agent = thread();
   if (!agent) return;
@@ -459,11 +575,14 @@ function updateComposer() {
   const allowed = steering || can("send");
   const tooLong = bytes(input.value) > 8192;
   $("send").textContent = steering ? "Steer" : agent.running ? "Queue" : "Send";
-  $("send").disabled = busy || !connected || !allowed || !input.value.trim() || tooLong;
-  $("controls").disabled = busy || !connected;
+  const count = imageDrafts.get(selected)?.length || 0;
+  $("send").disabled = busy || !!preparing || !connected || !allowed || (!input.value.trim() && !count) || tooLong;
+  $("attach").disabled = busy || !!preparing || !allowed || count >= 3;
+  for (const remove of $("previews").querySelectorAll("button")) remove.disabled = busy || !!preparing;
+  $("controls").disabled = busy || !!preparing || !connected;
   input.placeholder = allowed ? "Message " + agent.name : "Read-only chat";
   input.readOnly = !allowed;
-  $("hint").textContent = tooLong ? "Shorten your message to 8,192 bytes or less."
+  $("hint").textContent = preparing ? "Preparing images…" : tooLong ? "Shorten your message to 8,192 bytes or less."
     : !allowed ? can("resume") ? "Use chat controls to resume this agent." : "Chat unavailable. Check the project on your Mac."
     : steering ? "Steer the current turn or queue a follow-up in chat controls."
     : agent.running ? "Queued messages start after this turn." : "";
@@ -473,9 +592,8 @@ function controls() {
   reviewed = {agent};
   const nodes = [el("strong", "", agent.name), el("p", "", agent.status + " · " + agent.queued + " queued")];
   const can = action => agent.actions.includes(action);
-  const draft = drafts.get(agent.id);
-  if (can("send") && can("steer") && draft?.trim() && bytes(draft) <= 8192) {
-    nodes.push(button("Queue as a new turn", () => perform("send", agent, {text: draft})));
+  if (can("send") && can("steer") && !$("send").disabled) {
+    nodes.push(button("Queue as a new turn", () => sendDraft("send", agent)));
   }
   if (can("resume")) nodes.push(button("Resume agent", () => perform("resume", agent)));
   if (can("pause")) nodes.push(button("Pause agent", () => perform("pause", agent)));
@@ -517,7 +635,7 @@ for (const section of ["Chats", "Tickets", "Board", "Review"]) {
   }
   document.querySelector("nav").append(item);
 }
-for (const id of ["back", "controls", "connection", "close"]) $(id).append(icon(id));
+for (const id of ["back", "controls", "connection", "close", "attach"]) $(id).append(icon(id));
 $("search").parentElement.prepend(icon("search", 18));
 $("search").oninput = renderList;
 for (const option of $("audience").children) {
@@ -532,6 +650,30 @@ $("connection").onclick = connectionInfo;
 $("controls").onclick = controls;
 $("close").onclick = dismiss;
 sheet.oncancel = dismiss;
+$("attach").onclick = () => {
+  pickerChat = selected;
+  $("picker").click();
+};
+$("picker").onchange = event => {
+  const files = Array.from(event.target.files);
+  event.target.value = "";
+  if (pickerChat === selected) addImages(files);
+  pickerChat = null;
+};
+$("message").onpaste = event => {
+  const data = event.clipboardData;
+  if (!data) return;
+  const files = Array.from(data.files);
+  if (!files.length) {
+    for (const item of data.items || []) {
+      if (item.kind === "file") files.push(item.getAsFile());
+    }
+  }
+  if (!files.length) return;
+  event.preventDefault();
+  if (files.includes(null)) return notice("Couldn’t read this image. Use Attach images instead.");
+  addImages(files);
+};
 $("message").oninput = () => {
   drafts.set(selected, $("message").value);
   updateComposer();
@@ -540,7 +682,7 @@ $("composer").onsubmit = event => {
   event.preventDefault();
   if (!$("send").disabled) {
     const agent = thread();
-    perform(agent.actions.includes("steer") ? "steer" : "send", agent, {text: $("message").value});
+    sendDraft(agent.actions.includes("steer") ? "steer" : "send", agent);
   }
 };
 $("pair").onsubmit = event => { event.preventDefault(); connect(true); };

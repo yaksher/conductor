@@ -119,8 +119,14 @@ final class MobileServerTests: XCTestCase {
         XCTAssertTrue(controls.isEmpty)
 
         let first = try await pair()
+        let firstDevice = try XCTUnwrap(sessions.devices.first?.id)
         let second = try await pair()
         XCTAssertEqual(sessions.devices.count, 2)
+        let swapped = raw("/api/images", cookie: second).replacingOccurrences(of: "Cookie:", with: "X-Mobile-Device: \(firstDevice)\r\nCookie:")
+        var reader = MobileHTTPRequest.Reader()
+        XCTAssertThrowsError(try reader.append(Data(swapped.utf8), authorizeImages: sessions.authorizeImages)) {
+            XCTAssertEqual($0 as? MobileHTTPError, .unauthorized)
+        }
         try await check(raw(cookie: first + "; " + second), .unauthorized)
         try await check(raw("/logout", body: "[]", cookie: first), .invalid)
         let logout = try parse(raw("/logout", cookie: first))
@@ -130,7 +136,17 @@ final class MobileServerTests: XCTestCase {
         XCTAssertTrue(controls[1].valid)
         try await check(raw(cookie: first), .unauthorized)
         let session = try XCTUnwrap(sessions.devices.first)
+        let header = raw("/api/images", cookie: second)
+        var upload = MobileHTTPRequest.Reader()
+        XCTAssertNil(try upload.append(Data(header.dropLast().utf8), authorizeImages: sessions.authorizeImages))
         now = session.expiresAt
+        let expiredRequest = try XCTUnwrap(upload.append(Data(header.suffix(1).utf8)))
+        do {
+            _ = try await sessions.respond(expiredRequest)
+            XCTFail("Accepted upload after session expiry")
+        } catch {
+            XCTAssertEqual(error as? MobileHTTPError, .unauthorized)
+        }
         try await check(raw(cookie: second), .unauthorized)
         XCTAssertFalse(controls[1].valid)
         let third = try await pair()
@@ -147,7 +163,9 @@ final class MobileServerTests: XCTestCase {
     @MainActor
     func testLoopbackPairControlReplayRevokeAndStop() async throws {
         let fixture = try ProjectFixture()
-        let engine = try ProjectEngine(location: fixture.location, provider: { TestProvider() })
+        let provider = TestProvider()
+        let engine = try ProjectEngine(location: fixture.location, provider: { provider })
+        await engine.connect()
         let server = MobileServer()
         XCTAssertThrowsError(try server.issuePairing())
         let port = UInt16.random(in: 49152...65535)
@@ -176,8 +194,49 @@ final class MobileServerTests: XCTestCase {
         let snapshot = try await send(api, 200)
         XCTAssertTrue(snapshot.contains("\"snapshot\""))
         _ = try await send(api, 409)
+
+        func decode(_ response: String) throws -> MobileResponse {
+            let body = try XCTUnwrap(response.components(separatedBy: "\r\n\r\n").last)
+            return try JSONDecoder().decode(MobileResponse.self, from: Data(body.utf8))
+        }
+        let thread = try XCTUnwrap(decode(snapshot).snapshot?.threads.first)
+        let image = try XCTUnwrap(MobileWeb.data(path: "/icon-180.png"))
+        let url = "data:image/png;base64," + image.base64EncodedString()
+        let message: [String: Any] = ["action": "send", "id": "phone-image", "agentID": thread.id,
+                                      "revision": thread.revision, "text": "", "images": [url]]
+        let body = String(decoding: try JSONSerialization.data(withJSONObject: message), as: UTF8.self)
+        XCTAssertGreaterThan(body.utf8.count, 16384)
+        let path = "/api/images"
+        _ = try await send(raw(path), 401)
+        _ = try await send(raw(path, cookie: cookie).replacingOccurrences(of: "Origin: https://mac.example", with: "Origin: null"), 403)
+        _ = try await send(raw(path, cookie: cookie).replacingOccurrences(of: "Length: 2", with: "Length: 6291457"), 413)
+        let nonce = UUID()
+        let result = try await send(raw(path, body: body, cookie: cookie, id: nonce), 200)
+        XCTAssertTrue(try decode(result).ok)
+        _ = try await send(raw(path, cookie: cookie, id: nonce), 409)
+        let retry = try await send(raw(path, body: body, cookie: cookie), 200)
+        XCTAssertTrue(try decode(retry).ok)
+        let mismatch = try await send(raw(path, body: body.replacingOccurrences(of: "phone-image", with: "stale"), cookie: cookie), 200)
+        XCTAssertFalse(try decode(mismatch).ok)
+        try await eventually { await provider.turns.count == 1 }
+        let turns = await provider.turns
+        let turn = try XCTUnwrap(turns.first)
+        XCTAssertEqual(turn.message.text, "")
+        let file = try XCTUnwrap(turn.message.files.first)
+        XCTAssertEqual(file.deletingLastPathComponent().standardizedFileURL.path,
+                       fixture.location.storage.appending(path: "MobileImages").standardizedFileURL.path)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: file.deletingLastPathComponent().path), [file.lastPathComponent])
+        XCTAssertTrue(try Data(contentsOf: file).starts(with: image.prefix(8)))
+        let config = ThreadConfiguration(agent: .main, directory: fixture.location.root, instructions: "Test",
+                                         permissions: .init(), tools: [], environment: [:])
+        let params = CodexProvider.turnParams(thread: turn.thread, message: turn.message, prompt: "", config: config)
+        XCTAssertEqual(params["input"].array?.last, ["type": "localImage", "path": .string(file.path)])
+        let history = try await send(raw(body: #"{"id":"history","action":"history","agentID":"main"}"#, cookie: cookie), 200)
+        XCTAssertTrue(history.contains("Attachment sent"))
+        XCTAssertFalse(history.contains(file.lastPathComponent))
         server.revoke(try XCTUnwrap(server.devices.first?.id))
         _ = try await send(raw("/session", cookie: cookie), 401)
+        _ = try await send(raw("/api/images", cookie: cookie), 401)
         _ = try await send(raw("/pair", body: pairBody(try server.issuePairing().code)), 200)
         _ = try server.issuePairing()
         server.stop()
