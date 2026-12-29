@@ -1,43 +1,150 @@
 import AppKit
 import ConductorCore
 
-/// The bottom visible row is the scroll anchor. Wheel deltas cross only the
-/// intervening rows. No measurement pass over the full history is required.
+/// Discover adjacent fragments lazily from either end of a message. Remember
+/// boundaries while it is onscreen so reversing direction doesn't reflow it.
+private final class MessageBody {
+    private(set) var text: String
+    private var ends = [String.Index:String.Index]()
+    private var starts = [String.Index:String.Index]()
+
+    init(_ item: TranscriptItem) {
+        text = item.text.isEmpty ? (item.detail ?? "…") : item.text
+        if text.isEmpty { text = "…" }
+        for file in item.files { text += "\n↳ " + file.lastPathComponent }
+        text.makeContiguousUTF8()
+    }
+
+    /// Only the incomplete final fragment needs reshaping on a stream delta.
+    /// Check the actual bytes (an update can also be an edit or replacement).
+    func extend(_ item: TranscriptItem) -> Bool {
+        guard item.files.isEmpty, !item.text.isEmpty else { return false }
+        var update = item.text
+        let matches = text.withUTF8 { old in
+            update.withUTF8 { new in
+                new.count >= old.count && memcmp(old.baseAddress!,new.baseAddress!,old.count) == 0
+            }
+        }
+        guard matches else { return false }
+        if update.utf8.count == text.utf8.count { return true }
+        let tail = starts.removeValue(forKey: text.endIndex)
+        text = update
+        if let tail {
+            // Grow forward from the old boundary. Splitting backwards on each
+            // token would leave a tiny new fragment behind every frame.
+            ends[tail] = nil
+            _ = range(from:tail,backward:false)
+        }
+        return true
+    }
+
+    // A single row can stream indefinitely. Keep the visible breakpoints,
+    // discarding distant ones in batches to bound the auxiliary dictionaries.
+    func trim(keeping visible: Range<String.Index>) {
+        guard ends.count > 512 else { return }
+        ends = ends.filter { visible.contains($0.key) }
+        starts = starts.filter { visible.contains($0.value) }
+    }
+
+    func range(from edge: String.Index, backward: Bool) -> Range<String.Index> {
+        if backward, let start = starts[edge] { return start..<edge }
+        if !backward, let end = ends[edge] { return edge..<end }
+        var cursor = edge
+        var lines = 0
+        for count in 1...640 {
+            let i = backward ? text.index(before: cursor) : cursor
+            let c = text[i]
+            // Put a line break at the end of the older fragment in either
+            // direction. This also handles CRLF and Unicode line separators.
+            if c.isNewline { lines += 1 }
+            let cut = lines >= 24 || (count > 510 && c.isWhitespace)
+            if backward && cut { break }
+            cursor = backward ? i : text.index(after: i)
+            if cut || cursor == text.startIndex || cursor == text.endIndex ||
+                (backward ? starts[cursor] != nil : ends[cursor] != nil) { break }
+        }
+        let start = backward ? cursor : edge
+        let end = backward ? edge : cursor
+        starts[end] = start
+        ends[start] = end
+        return start..<end
+    }
+}
+
+/// Anchor the bottom visible fragment. Wheel movement measures only fragments
+/// crossed by the viewport, even when the entire conversation is one large row.
 @MainActor final class Transcript {
+    struct Fragment {
+        let text: String
+        let first, last: Bool
+    }
+
+    private struct Position: Hashable {
+        var row: Int
+        var range: Range<String.Index>
+    }
+
     private(set) var items: [TranscriptItem] = []
     private var index: [String:Int] = [:]
-    private var anchor: Int?
+    private var bodies = [String:MessageBody]()
+    private var anchor: Position?
+    private var anchorHeight: CGFloat = 0
     private var offset: CGFloat = 0
-    private var chunks = [String:[String]]()
-    var following: Bool { anchor == nil && offset == 0 }
+    private var delta: CGFloat = 0
+    private(set) var fragment: Fragment?
+    var following: Bool { anchor == nil && delta == 0 }
     var firstSequence: Int64 { items.first?.sequence ?? .max }
     var needsEarlier = false
     var hasEarlier = false
     private(set) var visited = 0
 
     func reset(_ page: [TranscriptItem], earlier: Bool = false) {
-        items = page
-        index = Dictionary(uniqueKeysWithValues: page.enumerated().map { ($1.id,$0) })
-        chunks.removeAll()
+        index.removeAll()
+        items.removeAll()
+        for item in page where index[item.id] == nil {
+            index[item.id] = items.count
+            items.append(item)
+        }
+        bodies.removeAll()
         hasEarlier = earlier
         latest()
     }
 
     func prepend(_ page: [TranscriptItem]) {
-        let unique = page.filter { index[$0.id] == nil }
-        if let anchor { self.anchor = anchor + unique.count }
+        var seen = Set<String>()
+        let unique = page.filter { index[$0.id] == nil && seen.insert($0.id).inserted }
+        anchor?.row += unique.count
         items.insert(contentsOf: unique, at: 0)
-        index = Dictionary(uniqueKeysWithValues: items.enumerated().map { ($1.id,$0) })
+        for i in items.indices { index[items[i].id] = i }
         hasEarlier = page.count == 100
     }
 
     func receive(_ row: TranscriptItem, visible: Bool) {
-        chunks[row.id] = nil
         if let i = index[row.id] {
-            if visible { items[i] = row }
-            else {
+            if visible {
+                items[i] = row
+                if let body = bodies[row.id] {
+                    let oldEnd = body.text.endIndex
+                    if body.extend(row) {
+                        if let position = anchor, position.row == i, position.range.upperBound == oldEnd {
+                            anchor?.range = body.range(from: position.range.lowerBound, backward: false)
+                        }
+                    } else {
+                        bodies[row.id] = nil
+                        if anchor?.row == i { anchor = last(i); anchorHeight = 0 }
+                    }
+                }
+            } else {
+                bodies[row.id] = nil
                 items.remove(at: i)
-                if let anchor, anchor >= i { self.anchor = max(0,anchor-1) }
+                if let position = anchor {
+                    if position.row > i { anchor?.row -= 1 }
+                    else if position.row == i {
+                        anchor = items.isEmpty ? nil : last(max(0,i-1))
+                        anchorHeight = 0
+                        offset = 0
+                    }
+                }
                 index[row.id] = nil
                 for n in i..<items.count { index[items[n].id] = n }
             }
@@ -45,7 +152,7 @@ import ConductorCore
             if let last = items.last, row.sequence < last.sequence {
                 guard row.sequence >= firstSequence else { return }
                 let pos = items.firstIndex { $0.sequence > row.sequence } ?? items.count
-                if let anchor, pos <= anchor { self.anchor = anchor + 1 }
+                if let anchor, pos <= anchor.row { self.anchor?.row += 1 }
                 items.insert(row, at: pos)
                 for n in pos..<items.count { index[items[n].id] = n }
             } else {
@@ -55,74 +162,125 @@ import ConductorCore
         }
     }
 
-    func latest() { offset = 0; anchor = nil; needsEarlier = false }
-    func scroll(_ delta: CGFloat) {
-        guard !items.isEmpty else { return }
-        if anchor == nil { anchor = items.count - 1 }
-        offset += delta
+    func latest() { offset = 0; delta = 0; anchor = nil; anchorHeight = 0; needsEarlier = false }
+    func scroll(_ amount: CGFloat) {
+        guard !items.isEmpty, amount.isFinite, amount != 0 else { return }
+        if anchor == nil { anchor = last(items.count-1) }
+        delta += amount
+    }
+
+    private func body(_ i: Int) -> MessageBody {
+        let item = items[i]
+        if let cached = bodies[item.id] { return cached }
+        let body = MessageBody(item)
+        bodies[item.id] = body
+        return body
+    }
+
+    private func last(_ i: Int) -> Position {
+        let b = body(i)
+        return Position(row:i,range:b.range(from:b.text.endIndex,backward:true))
+    }
+
+    private func older(_ p: Position) -> Position? {
+        let b = body(p.row)
+        if p.range.lowerBound == b.text.startIndex { return p.row == 0 ? nil : last(p.row-1) }
+        return Position(row:p.row,range:b.range(from:p.range.lowerBound,backward:true))
+    }
+
+    private func newer(_ p: Position) -> Position? {
+        let same = p.range.upperBound != body(p.row).text.endIndex
+        let row = same ? p.row : p.row+1
+        guard row < items.count else { return nil }
+        let b = body(row)
+        return Position(row:row,range:b.range(from:same ? p.range.upperBound : b.text.startIndex,backward:false))
     }
 
     func parts(_ item: TranscriptItem) -> [String] {
-        if let cached = chunks[item.id] { return cached }
-        let files = item.files.map { "↳ " + $0.lastPathComponent }
-        let text = ([item.text.isEmpty ? (item.detail ?? "…") : item.text] + files).joined(separator: "\n")
-        // Split tall content into bounded textures, including newline-heavy logs.
-        var result: [String] = []
-        var start = text.startIndex
-        var n = 0, lines = 0
-        for i in text.indices {
-            if text[i] == "\n" { lines += 1 }
-            n += 1
-            if lines >= 28 || n >= 640 || (n > 510 && text[i].isWhitespace) {
-                let end = text.index(after: i)
-                result.append(String(text[start..<end]))
-                start = end; n = 0; lines = 0
-            }
+        let body = MessageBody(item)
+        var result = [String]()
+        var start = body.text.startIndex
+        while start < body.text.endIndex {
+            let part = body.range(from:start,backward:false)
+            result.append(String(body.text[part]))
+            start = part.upperBound
         }
-        if start < text.endIndex { result.append(String(text[start...])) }
-        chunks[item.id] = result
         return result
     }
 
     func layout(in rect: Rect, height: (TranscriptItem) -> CGFloat, draw: (TranscriptItem,CGFloat,CGFloat) -> Void) {
         visited = 0
         guard !items.isEmpty else { latest(); return }
-        var i = min(anchor ?? items.count-1, items.count-1)
-        while offset < 0 && i < items.count-1 {
-            i += 1
-            offset += height(items[i])
+        guard rect.height > 0 else { return }
+        var measured = [Position:(Fragment,CGFloat)]()
+        func measure(_ p: Position) -> CGFloat {
+            if let cached = measured[p] { return cached.1 }
+            let text = body(p.row).text
+            let first = p.range.lowerBound == text.startIndex, last = p.range.upperBound == text.endIndex
+            let part = Fragment(text:first && last ? text : String(text[p.range]), first:first, last:last)
+            fragment = part
+            let h = max(1,height(items[p.row]))
+            measured[p] = (part,h)
+            return h
+        }
+
+        var bottom = anchor ?? last(items.count-1)
+        if anchorHeight > 0 {
+            // Hold the fragment's top in place when its tail grows or rewraps.
+            offset = max(0,offset + measure(bottom) - anchorHeight)
+        }
+        let limit = max(1,rect.height)*4
+        offset += min(limit,max(-limit,delta))
+        delta = 0
+        while offset < 0, let next = newer(bottom) {
+            bottom = next
+            offset += measure(bottom)
         }
         offset = max(0,offset)
-        while i > 0 && offset > 0 {
-            let h = height(items[i])
-            if offset < h { break }
-            i -= 1; offset -= h
-        }
-        var visible = [(Int,CGFloat,CGFloat)]()
-        var y = rect.maxY + offset
-        var j = i
-        while j >= 0 && y > rect.minY {
-            let h = max(1,height(items[j]))
-            y -= h
-            visible.append((j,y,h))
-            j -= 1
-        }
-        // Clamp at the oldest message. A short conversation starts at the top.
-        var shift: CGFloat = 0
-        if j < 0 && y > rect.minY {
-            shift = rect.minY - y
-            offset += shift
-            while offset < 0 && i < items.count-1 {
-                i += 1
-                let h = height(items[i])
-                visible.append((i,rect.maxY+offset-shift,h))
-                offset += h
+        while offset >= measure(bottom) {
+            offset -= measure(bottom)
+            guard let previous = older(bottom) else {
+                offset = max(0,measure(bottom)-rect.height)
+                break
             }
-            offset = max(0,offset)
+            bottom = previous
         }
-        anchor = i == items.count-1 && offset <= 0 ? nil : i
-        needsEarlier = hasEarlier && j < 5
-        visited = visible.count
-        for (n,top,h) in visible { draw(items[n], top+shift,h) }
+
+        var visible = [(Position,CGFloat)]()
+        var y = rect.maxY + offset
+        var top = bottom
+        while true {
+            y -= measure(top)
+            visible.append((top,y))
+            guard y > rect.minY, let previous = older(top) else { break }
+            top = previous
+        }
+        // Fill beneath the oldest message, aligning short conversations to the top.
+        let shift = min(0,rect.minY-y)
+        offset += shift
+        while offset < 0, let next = newer(bottom) {
+            bottom = next
+            visible.append((bottom,rect.maxY+offset-shift))
+            offset += measure(bottom)
+        }
+        offset = max(0,offset)
+        let tail = bottom.row == items.count-1 && bottom.range.upperBound == body(bottom.row).text.endIndex
+        anchor = tail && offset == 0 ? nil : bottom
+        anchorHeight = anchor == nil ? 0 : measure(bottom)
+        needsEarlier = hasEarlier && top.row <= 5 && top.range.lowerBound == body(top.row).text.startIndex
+        visited = measured.count
+        for (position,y) in visible {
+            guard let (part,h) = measured[position] else { continue }
+            fragment = part
+            draw(items[position.row],y+shift,h)
+        }
+        fragment = nil
+        bodies = bodies.filter { id,body in
+            guard let i = index[id], (top.row...bottom.row).contains(i) else { return false }
+            let start = i == top.row ? top.range.lowerBound : body.text.startIndex
+            let end = i == bottom.row ? bottom.range.upperBound : body.text.endIndex
+            body.trim(keeping:start..<end)
+            return true
+        }
     }
 }

@@ -40,11 +40,16 @@ private struct LabelKey: Hashable {
     var scale: CGFloat
 }
 
+private struct TileKey: Hashable {
+    let label: LabelKey
+    let strip: Int
+}
+
 private final class Tile {
     let texture: MTLTexture
     let size: CGSize
     var used: Int
-    var bytes: Int { texture.width * texture.height * 4 }
+    var bytes: Int { max(texture.allocatedSize, texture.width * texture.height * 4) }
     init(_ texture: MTLTexture, scale: CGFloat, frame: Int) {
         self.texture = texture
         size = CGSize(width: CGFloat(texture.width)/scale, height: CGFloat(texture.height)/scale)
@@ -60,8 +65,9 @@ private final class Tile {
     private let pipeline: MTLRenderPipelineState
     private let white: MTLTexture
     private var encoder: MTLRenderCommandEncoder!
-    private var cache = [LabelKey: Tile]()
-    private var cost = 0
+    private var metrics = [LabelKey: CGSize]()
+    private var cache = [TileKey: Tile]()
+    private(set) var cost = 0
     private(set) var frame = 0
     private(set) var misses = 0
     private(set) var size = CGSize.zero
@@ -141,44 +147,78 @@ private final class Tile {
                icon: Bool = false, measure: Bool = false) -> CGSize {
         guard width > 0, !text.isEmpty else { return .zero }
         let key = LabelKey(text: text, width: floor(width), size: pt, bold: bold, wrap: wrap, icon: icon, scale: scale)
-        let tile: Tile
-        if let existing = cache[key] { tile = existing }
-        else {
-            guard let next = makeTile(key) else { return .zero }
-            cache[key] = next
-            cost += next.bytes
-            misses += 1
-            tile = next
+        let size: CGSize
+        if let cached = metrics[key] {
+            size = cached
+        } else {
+            size = measureLabel(key)
+            if metrics.count >= 2400 { metrics.removeAll(keepingCapacity: true) }
+            metrics[key] = size
         }
-        tile.used = frame
-        if !measure {
-            let origin = CGPoint(x: (x*scale).rounded()/scale, y: (y*scale).rounded()/scale)
-            box(Rect(origin: origin, size: tile.size), color, image: tile.texture)
+        guard !measure else { return size }
+        let origin = CGPoint(x: (x*scale).rounded()/scale, y: (y*scale).rounded()/scale)
+        let visible = Rect(origin: origin, size: size).intersection(clip)
+        guard !visible.isEmpty else { return size }
+
+        // Shape at full height, but only rasterize strips intersecting the viewport.
+        // A very narrow panel can wrap even a short fragment onto hundreds of lines.
+        let stripHeight = 1024
+        let first = max(0, Int(floor((visible.minY - origin.y)*scale)) / stripHeight)
+        let last = max(first, (Int(ceil((visible.maxY - origin.y)*scale))-1) / stripHeight)
+        for strip in first...last {
+            let tileKey = TileKey(label: key, strip: strip)
+            let pixelY = strip * stripHeight
+            let tile: Tile
+            if let existing = cache[tileKey] { tile = existing }
+            else {
+                guard let next = makeTile(key, size: size, pixelY: pixelY, limit: stripHeight) else { continue }
+                cache[tileKey] = next
+                cost += next.bytes
+                misses += 1
+                tile = next
+            }
+            tile.used = frame
+            let point = CGPoint(x: origin.x, y: origin.y + CGFloat(pixelY)/scale)
+            box(Rect(origin: point, size: tile.size), color, image: tile.texture)
         }
-        return tile.size
+        return size
     }
 
-    private func makeTile(_ key: LabelKey) -> Tile? {
+    private func attributedString(_ key: LabelKey) -> NSAttributedString {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = key.wrap ? .byWordWrapping : .byTruncatingTail
         paragraph.lineSpacing = key.wrap ? 3 : 0
         let font = NSFont.systemFont(ofSize: key.size, weight: key.bold ? .semibold : .regular)
-        let string = NSAttributedString(string: key.text, attributes: [.font: font, .foregroundColor: NSColor.white,
+        return NSAttributedString(string: key.text, attributes: [.font: font, .foregroundColor: NSColor.white,
                                                                         .paragraphStyle: paragraph])
-        let options: NSString.DrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading, .truncatesLastVisibleLine]
-        let maxSize = CGSize(width: max(1,key.width), height: key.wrap ? 2048 : ceil(key.size*1.45))
-        let bounds = string.boundingRect(with: maxSize, options: options)
-        let w = Int(ceil((key.icon ? key.size : min(maxSize.width, ceil(bounds.width)+2))*scale))
-        let h = Int(ceil((key.icon ? key.size : min(maxSize.height, ceil(bounds.height)+2))*scale))
+    }
+
+    private func drawingOptions(_ key: LabelKey) -> NSString.DrawingOptions {
+        key.wrap ? [.usesLineFragmentOrigin, .usesFontLeading] :
+                   [.usesLineFragmentOrigin, .usesFontLeading, .truncatesLastVisibleLine]
+    }
+
+    private func measureLabel(_ key: LabelKey) -> CGSize {
+        if key.icon { return CGSize(width: key.size, height: key.size) }
+        let limit = CGSize(width: max(1,key.width), height: key.wrap ? CGFloat.greatestFiniteMagnitude : ceil(key.size*1.45))
+        let bounds = attributedString(key).boundingRect(with: limit, options: drawingOptions(key))
+        let width = min(limit.width, ceil(bounds.width)+2)
+        let height = min(limit.height, ceil(bounds.height)+2)
+        return CGSize(width: ceil(width*scale)/scale, height: ceil(height*scale)/scale)
+    }
+
+    private func makeTile(_ key: LabelKey, size: CGSize, pixelY: Int, limit: Int) -> Tile? {
+        let w = Int((size.width*scale).rounded())
+        let h = min(limit, Int((size.height*scale).rounded()) - pixelY)
         guard w > 0, h > 0, let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
                   bytesPerRow: w*4, space: CGColorSpaceCreateDeviceRGB(),
                   bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue),
               let data = context.data else { return nil }
-        context.translateBy(x: 0, y: CGFloat(h))
+        context.translateBy(x: 0, y: CGFloat(h + pixelY))
         context.scaleBy(x: scale, y: -scale)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
-        let rect = Rect(x:0,y:0,width:CGFloat(w)/scale,height:CGFloat(h)/scale)
+        let rect = Rect(origin: .zero, size: size)
         if key.icon, let icon = NSImage(systemSymbolName: key.text, accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(paletteColors: [.white])) {
             let ratio = min(rect.width/icon.size.width, rect.height/icon.size.height)
@@ -186,7 +226,7 @@ private final class Tile {
             icon.draw(in: Rect(x:(rect.width-iw)/2,y:(rect.height-ih)/2,width:iw,height:ih),
                       from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         } else {
-            string.draw(with: rect, options: options)
+            attributedString(key).draw(with: rect, options: drawingOptions(key))
         }
         NSGraphicsContext.restoreGraphicsState()
         let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: w, height: h, mipmapped: false)
