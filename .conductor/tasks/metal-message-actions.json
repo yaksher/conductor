@@ -4,13 +4,13 @@
   "dependencies" : [
 
   ],
-  "details" : "P1. Make pencil and trash discoverable without right-click or hover, ensure hit testing, existing permissions and confirmation. Add focused tests.",
+  "details" : "Commit 77092a5 on desktop integration 4e938c7. Visible pencil and trash use clipped Metal button hit targets and tooltips. Menu and strip share guarded deletion with cautious confirmation, preserving the displayed queue flag and rechecking thread, engine, editability, and remote state after confirmation. Added four tests for rendered pixels and real clicks at 152/172/650pt, eligibility, hosted edit/revision/deletion sheets and local queued mutations. Isolated GPU run passed 21 Metal and 3 Core tests without skips. Log /private/tmp/message-controls-39b.33TOBG/recheck.log. No install or live project changes.",
   "id" : "metal-message-actions",
   "labels" : [
 
   ],
   "parentID" : "metal-message-controls",
-  "status" : "inProgress",
+  "status" : "review",
   "title" : "Expose Edit and Delete on the Metal message action strip",
-  "updatedAt" : "2026-12-29T21:55:10.403Z"
+  "updatedAt" : "2026-12-29T22:01:24.466Z"
 }
