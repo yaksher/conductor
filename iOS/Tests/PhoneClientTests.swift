@@ -7,7 +7,9 @@ final class PhoneClientTests: XCTestCase {
         private let lock = NSLock()
         private var data: Data?
         private var date = Date(timeIntervalSince1970: 12345)
-        func read() -> Data? { lock.withLock { data } }
+        private var reads = 0
+        var readCount: Int { lock.withLock { reads } }
+        func read() -> Data? { lock.withLock { reads += 1; return data } }
         private var locked = false
         func setLocked(_ value: Bool) { lock.withLock { locked = value } }
         func write(_ data: Data) throws {
@@ -86,8 +88,18 @@ final class PhoneClientTests: XCTestCase {
 
     private let vault = Fixture()
     private let server = Server()
+    private let markerDirectory = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+
+    override func tearDownWithError() throws {
+        if FileManager.default.fileExists(atPath: markerDirectory.path) {
+            try FileManager.default.removeItem(at: markerDirectory)
+        }
+        try super.tearDownWithError()
+    }
+
     private func makeClient() -> PhoneClient {
-        PhoneClient(vault: vault, transport: server, now: { [vault] in vault.now() },
+        PhoneClient(vault: vault, transport: server, removalMarker: PhoneRemovalMarker(directory: markerDirectory),
+                    now: { [vault] in vault.now() },
                     cooldown: { [vault] in vault.advance(1) })
     }
 
@@ -204,6 +216,71 @@ final class PhoneClientTests: XCTestCase {
         XCTAssertNil(vault.read())
         let count = await server.requests.count
         XCTAssertEqual(count, 1)
+    }
+
+    func testPendingRemovalSurvivesRelaunchUntilRestoreCanDelete() async throws {
+        let client = try await paired()
+        vault.setLocked(true)
+        do { try await client.disconnect(); XCTFail() }
+        catch { XCTAssertEqual(error as? PhoneClientError, .storage) }
+        let marker = PhoneRemovalMarker(directory: markerDirectory)
+        XCTAssertTrue(try marker.isPending())
+        for _ in 0..<2 {
+            let restarted = makeClient()
+            do { _ = try await restarted.restore(); XCTFail() }
+            catch { XCTAssertEqual(error as? PhoneClientError, .storage) }
+            let info = await restarted.info()
+            XCTAssertNil(info)
+            XCTAssertTrue(try marker.isPending())
+        }
+        XCTAssertEqual(vault.readCount, 0)
+        XCTAssertNotNil(vault.read())
+        vault.setLocked(false)
+        let restored = try await makeClient().restore()
+        XCTAssertNil(restored)
+        XCTAssertFalse(try marker.isPending())
+        XCTAssertNil(vault.read())
+        let nextLaunch = try await makeClient().restore()
+        XCTAssertNil(nextLaunch)
+        let paths = await server.requests.map { $0.url?.path }
+        XCTAssertEqual(paths, ["/pair"])
+    }
+
+    func testRelaunchCannotPairBeforePendingRemovalSucceeds() async throws {
+        let client = try await paired()
+        vault.setLocked(true)
+        do { try await client.disconnect(); XCTFail() }
+        catch { XCTAssertEqual(error as? PhoneClientError, .storage) }
+        let marker = PhoneRemovalMarker(directory: markerDirectory)
+        do { _ = try await paired(); XCTFail() }
+        catch { XCTAssertEqual(error as? PhoneClientError, .storage) }
+        XCTAssertTrue(try marker.isPending())
+        let blockedPaths = await server.requests.map { $0.url?.path }
+        XCTAssertEqual(blockedPaths, ["/pair"])
+        vault.setLocked(false)
+        try await makeClient().pair(origin: "https://replacement.invalid", code: "fixture", name: "Replacement")
+        XCTAssertFalse(try marker.isPending())
+        let restored = try await makeClient().restore()
+        XCTAssertEqual(restored, "https://replacement.invalid")
+        let paths = await server.requests.map { $0.url?.path }
+        XCTAssertEqual(paths, ["/pair", "/pair"])
+    }
+
+    func testMarkerWriteFailureStillDeletesWritableCredential() async throws {
+        let client = try await paired()
+        // Make creation of the marker directory impossible without changing
+        // permissions or exhausting the simulator's actual storage.
+        let obstruction = URL(fileURLWithPath: markerDirectory.path, isDirectory: false)
+        try Data().write(to: obstruction)
+        XCTAssertThrowsError(try PhoneRemovalMarker(directory: markerDirectory).begin())
+        do { try await client.disconnect() }
+        catch { XCTAssertEqual(error as? PhoneClientError, .storage) }
+        XCTAssertNil(vault.read())
+        let info = await client.info()
+        XCTAssertNil(info)
+        try FileManager.default.removeItem(at: obstruction)
+        let restored = try await makeClient().restore()
+        XCTAssertNil(restored)
     }
 
     func testDisconnectDuringRenewal() async throws {
