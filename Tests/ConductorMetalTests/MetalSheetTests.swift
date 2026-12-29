@@ -77,7 +77,7 @@ final class MetalSheetTests: XCTestCase {
         let y = Int(primary.frame.midY * scale)
         let bytes = try XCTUnwrap(bitmap.bitmapData)
         let pixel = bytes.advanced(by: y * bitmap.bytesPerRow + x * 4)
-        let rgb = Int(pixel[2]) << 16 | Int(pixel[1]) << 8 | Int(pixel[0])
+        let rgb = Int(pixel[0]) << 16 | Int(pixel[1]) << 8 | Int(pixel[2])
         let night = root.effectiveAppearance.isDark
         XCTAssertTrue([accent, MetalColor.hover].contains { $0.rgb(dark: night) == rgb },
                       "Missing primary button in GPU readback (RGB \(String(rgb, radix: 16)))")
