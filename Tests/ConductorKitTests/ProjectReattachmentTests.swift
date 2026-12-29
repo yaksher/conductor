@@ -40,6 +40,74 @@ final class ProjectReattachmentTests: XCTestCase {
         }
     }
 
+    func testUnreadAfterRelaunchOpensAtLastReadMessage() async throws {
+        let engine = try await fixture()
+        let prefs = try preferences()
+        let initial = await engine.snapshot()
+        let first = ProjectWindow(engine: engine, initial: initial, preferences: prefs)
+        first.show(Agent.mainID)
+        try await waitFor { first.conversation.loaded }
+        let previous = try XCTUnwrap(first.conversation.rows.last)
+        await engine.record(.init(agentID: Agent.mainID, kind: .assistant, text: "New answer"))
+        let reopened = ProjectWindow(engine: engine, initial: initial, preferences: prefs)
+        reopened.show(Agent.mainID)
+        try await waitFor { reopened.conversation.loaded }
+        XCTAssertEqual(reopened.conversation.position?.message.id, previous.id)
+        XCTAssertEqual(reopened.conversation.rows.last?.text, "New answer")
+        XCTAssertFalse(reopened.conversation.following)
+        first.detach()
+        reopened.detach()
+    }
+
+    func testReadingPositionRestoresUntilJumpToLatest() async throws {
+        let engine = try await fixture()
+        let prefs = try preferences()
+        let snapshot = await engine.snapshot()
+        let row = try await engine.history(Agent.mainID).first
+        let anchor = ConversationTarget(try XCTUnwrap(row))
+        let first = ProjectWindow(engine: engine, initial: snapshot, preferences: prefs)
+        first.show(Agent.mainID)
+        first.conversation.track(.init(message: anchor, offset: -9), following: false)
+        let reopened = ProjectWindow(engine: engine, initial: snapshot, preferences: prefs)
+        reopened.show(Agent.mainID)
+        XCTAssertEqual(reopened.conversation.position?.message.id, anchor.id)
+        XCTAssertEqual(reopened.conversation.position?.offset, -9)
+        XCTAssertFalse(reopened.conversation.following)
+        reopened.showLatest(Agent.mainID)
+        reopened.show(Agent.mainID)
+        XCTAssertTrue(reopened.conversation.following)
+        first.detach()
+        reopened.detach()
+    }
+
+    func testRemoveFromProjectsPersistsUntilExplicitReopen() async throws {
+        let engine = try await fixture()
+        let prefs = try preferences()
+        let path = engine.location.id
+        prefs.set([path, "/missing"], forKey: "recentProjects")
+        func makeStudio() -> Studio {
+            Studio(preferences: prefs, openProjects: { [path] }, makeWindow: { _ in
+                ProjectWindow(engine: engine, initial: await engine.snapshot(), preferences: prefs)
+            })
+        }
+        let studio = makeStudio()
+        studio.restore(arguments: [])
+        try await waitFor { !studio.restoring }
+        studio.forget("/missing")
+        studio.forget(path)
+        XCTAssertTrue(studio.projectPaths.isEmpty)
+        XCTAssertEqual(studio.selected, path)
+        XCTAssertNotNil(studio.current)
+        let restored = makeStudio()
+        restored.restore(arguments: [])
+        try await waitFor { !restored.restoring }
+        XCTAssertTrue(restored.projectPaths.isEmpty)
+        restored.open(engine.location.root)
+        try await waitFor { restored.opening == nil }
+        XCTAssertEqual(restored.projectPaths, [path])
+        XCTAssertEqual(prefs.stringArray(forKey: "hiddenProjects"), [])
+    }
+
     func testRestoresAllLiveProjectsOnceWithoutReadingHiddenThreads() async throws {
         let first = try await fixture(), second = try await fixture()
         let preferences = try preferences()

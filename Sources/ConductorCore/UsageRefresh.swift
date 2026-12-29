@@ -1,11 +1,14 @@
 import Foundation
 
 extension ProjectEngine {
-    /// Only a visible sidebar schedules these checks. Ignore repeated openings and
+    /// The sidebar and Conductor share these checks. Ignore repeated openings and
     /// combine notifications arriving during a read with the complete response.
     public func refreshUsage(force: Bool = false) async {
+        await refreshUsage(force: force, now: Date())
+    }
+
+    func refreshUsage(force: Bool = false, now: Date) async {
         guard let provider, connection == .ready, let current = account, !current.loadingLimits else { return }
-        let now = Date()
         if !force, let lastLimitRead {
             let reset = current.windows.contains { $0.expired(at: now) && !$0.expired(at: lastLimitRead) }
             guard reset || now.timeIntervalSince(lastLimitRead) >= 300 else { return }
@@ -42,6 +45,7 @@ extension ProjectEngine {
         let pending = pendingLimits
         pendingLimits = []
         await updateLimits(pending)
+        deliverUsageReminders()
     }
 
     func updateLimits(_ changes: [AccountSummary.UsageWindow]) async {
@@ -64,6 +68,7 @@ extension ProjectEngine {
         account?.windows = merged
         account?.limitsUpdated = observed
         account?.limitsFailed = false
+        deliverUsageReminders()
         publish()
     }
 

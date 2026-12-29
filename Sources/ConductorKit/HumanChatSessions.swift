@@ -7,6 +7,7 @@ import Observation
 @MainActor @Observable
 final class HumanChatSessions {
     private let client: ProjectClient
+    private let preferences: UserDefaults?
     private(set) var status: HumanChatStatus?
     private(set) var channels = [HumanChatChannel]()
     private(set) var people = [HumanChatPerson]()
@@ -17,7 +18,10 @@ final class HumanChatSessions {
     private var sessions = [String: HumanConversation]()
     @ObservationIgnored private var request: Task<Void, Never>?
 
-    init(client: ProjectClient) { self.client = client }
+    init(client: ProjectClient, preferences: UserDefaults? = nil) {
+        self.client = client
+        self.preferences = preferences
+    }
     deinit { request?.cancel() }
 
     var unsentDraftCount: Int { sessions.values.filter { $0.draft.canSend }.count }
@@ -51,7 +55,13 @@ final class HumanChatSessions {
                 channels = result.channels
                 people = result.people
                 for channel in channels where sessions[channel.id] == nil {
-                    sessions[channel.id] = HumanConversation(client: client, scope: scope, id: channel.id)
+                    // The final UUID is a transport generation, not part of the channel identity.
+                    let project = scope.lastIndex(of: ":").map { String(scope[..<$0]) } ?? scope
+                    let parts = [client.location.id, project, status?.machineID ?? "", channel.id]
+                    let key = "humanChatRead." + parts.map { "\($0.utf8.count):\($0)" }.joined()
+                    sessions[channel.id] = HumanConversation(client: client, scope: scope, id: channel.id,
+                        readThrough: min(channel.lastSequence, Int64(preferences?.integer(forKey: key) ?? 0)),
+                        persist: { [preferences] sequence in preferences?.set(Int(sequence), forKey: key) })
                 }
                 refresh &+= 1
             } catch {
@@ -82,14 +92,22 @@ final class HumanConversation {
     private var retry: (text: String, id: UUID)?
     private var generation = 0
 
-    init(client: ProjectClient, scope: String, id: String) {
+    private let persist: (Int64) -> Void
+    init(client: ProjectClient, scope: String, id: String, readThrough: Int64 = 0,
+         persist: @escaping (Int64) -> Void = { _ in }) {
+        self.persist = persist
+        self.readThrough = readThrough
         self.client = client
         self.scope = scope
         self.id = id
     }
 
     var hasEarlier: Bool { (messages.first?.sequence ?? 0) > 1 }
-    func markRead(_ sequence: Int64) { readThrough = max(sequence, readThrough) }
+    func markRead(_ sequence: Int64) {
+        guard sequence > readThrough else { return }
+        readThrough = sequence
+        persist(sequence)
+    }
 
     func load(earlier: Bool = false) async {
         if earlier {

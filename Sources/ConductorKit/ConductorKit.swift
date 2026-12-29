@@ -42,7 +42,10 @@ final class Studio {
     }
     var recent: [String]
     // The host can have more open projects than fit in the persisted recents.
-    var projectPaths: [String] { recent + projects.keys.filter { !recent.contains($0) }.sorted() }
+    private var hiddenProjects: Set<String>
+    var projectPaths: [String] {
+        recent + projects.keys.filter { !recent.contains($0) && !hiddenProjects.contains($0) }.sorted()
+    }
     var opening: URL?
     private(set) var restoring = false
     private(set) var restoreIncomplete = false
@@ -78,6 +81,7 @@ final class Studio {
              return ProjectWindow(client: client)
          }) {
         self.preferences = preferences
+        hiddenProjects = Set(preferences.stringArray(forKey: "hiddenProjects") ?? [])
         recent = preferences.stringArray(forKey: "recentProjects") ?? []
         self.openProjects = openProjects
         self.makeWindow = makeWindow
@@ -206,6 +210,9 @@ final class Studio {
                 }
                 // A modal editor may have opened while the project loaded.
                 if current?.sheet == nil { selected = location.id }
+                if hiddenProjects.remove(location.id) != nil {
+                    preferences.set(hiddenProjects.sorted(), forKey: "hiddenProjects")
+                }
                 recent = [location.id] + recent.filter { $0 != location.id }.prefix(11)
                 preferences.set(recent, forKey: "recentProjects")
             } catch {
@@ -215,6 +222,11 @@ final class Studio {
     }
 
     func forget(_ path: String) {
+        // Keep live windows attached for ongoing work and unsaved drafts.
+        if projects[path] != nil {
+            hiddenProjects.insert(path)
+            preferences.set(hiddenProjects.sorted(), forKey: "hiddenProjects")
+        }
         recent.removeAll { $0 == path }
         preferences.set(recent, forKey: "recentProjects")
     }
@@ -232,10 +244,13 @@ enum Sheet: Identifiable {
     case search
     case schedule(ProjectSchedule?)
     case preview(URL, root: URL)
+    case widget(ProjectWidget, URL?, review: Bool)
     case localCommand(LocalCommand)
     case diff(workspace: String?)
     case message(to: String?)
     case multiplayer
+    case deleteMessage(TranscriptItem, queued: Bool)
+    case editMessage(TranscriptItem, queued: Bool)
     case freshSession(Agent)
     case remove(Workspace)
     var id: String {
@@ -247,10 +262,13 @@ enum Sheet: Identifiable {
         case .search: "search"
         case .schedule: "schedule"
         case .preview(let file, _): file.path
+        case .widget(let item, _, _): "widget-" + item.id
         case .localCommand(let command): command.id.uuidString
         case .diff: "changes"
         case .message: "message"
         case .multiplayer: "multiplayer"
+        case .deleteMessage(let row, _): "delete-\(row.id)"
+        case .editMessage(let row, _): "edit-\(row.id)"
         case .freshSession(let agent): "session-\(agent.id)"
         case .remove: "remove"
         }

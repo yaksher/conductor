@@ -248,6 +248,12 @@ extension ProjectEngine {
 
     public func setProjectPaused(_ paused: Bool) {
         guard storageFailure == nil else { return }
+        if state.paused && !paused {
+            for agent in state.agents.values where agent.pausedByButton == true && !agent.retired && mayRun(agent) {
+                state.agents[agent.id]?.pausedByButton = nil
+                if agent.failure == nil { state.agents[agent.id]?.paused = false }
+            }
+        }
         state.paused = paused
         guard checkpoint() else { return }
         if paused {
@@ -258,9 +264,10 @@ extension ProjectEngine {
         }
     }
 
-    public func control(_ id: String, _ command: AgentControl) throws {
+    public func control(_ id: String, _ command: AgentControl, fromButton: Bool = true) throws {
         try writable()
         guard let agent = state.agents[id], !agent.retired, mayRun(agent) else { throw ConductorError("The agent is no longer active.") }
+        state.agents[id]?.pausedByButton = command == .pause && fromButton && (!agent.paused || agent.pausedByButton == true) ? true : nil
         switch command {
         case .resume:
             state.agents[id]?.paused = false

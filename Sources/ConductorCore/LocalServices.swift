@@ -9,6 +9,11 @@ extension ProjectEngine {
               text.utf8.count <= 128 * 1024 else {
             throw ConductorError("Send a non-empty user message of up to 128 KiB from an authorized active turn.")
         }
+        try postUserReport(text, from: sender, turn: turn)
+    }
+
+    func postUserReport(_ text: String, from sender: Agent, turn: String) throws {
+        guard !text.trimmed.isEmpty, text.utf8.count <= 128 * 1024 else { throw ConductorError("Invalid message.") }
         var row = TranscriptItem(agentID: Agent.mainID, turnID: turn, kind: .report, text: text, detail: sender.path)
         row.audience = .user
         row.linkedAgent = sender.id
@@ -24,7 +29,7 @@ extension ProjectEngine {
                 try journal.save(state)
                 return saved
             }
-            lastReports[sender.id] = text.trimmed
+            if sender.run?.turnID == turn { lastReports[sender.id] = text.trimmed }
             emit(.items([saved]))
             publish()
             pump()
@@ -77,6 +82,10 @@ extension ProjectEngine {
         guard !closing else { return }
         consumeShell()
         guard !isClient, !state.paused, connection == .ready, storageFailure == nil else { return }
+        if state.usageReminders?.isEmpty == false, account?.loadingLimits == false,
+           lastLimitRead.map({ now.timeIntervalSince($0) >= 300 }) ?? true {
+            Task { [weak self] in await self?.refreshUsage(now: now) }
+        }
         for var schedule in state.schedules where schedule.enabled && schedule.nextRun <= now {
             guard let index = state.schedules.firstIndex(where: { $0.id == schedule.id }) else { continue }
             if let interval = schedule.intervalMinutes, interval > 0 {

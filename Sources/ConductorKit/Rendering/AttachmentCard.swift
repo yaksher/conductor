@@ -86,6 +86,7 @@ struct AttachmentCard: View {
                 fileCard
             }
         }
+        .draggable(artifact.url)
         .contextMenu {
             if artifact.kind == .app || artifact.isDocument {
                 Button(artifact.openLabel) { project.openFile(artifact) }

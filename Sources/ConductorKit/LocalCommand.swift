@@ -41,15 +41,23 @@ struct LocalCommand: Identifiable, Sendable {
 
     // Poll on a background task so neither a silent command nor a descendant
     // holding a pipe open can prevent cancellation or keep the sheet alive.
-    func execute(progress: @Sendable (Output) async -> Void) async throws -> Int32 {
+    func execute(bridge: WidgetBridge? = nil, progress: @Sendable (Output) async -> Void) async throws -> Int32 {
         let child = process()
         let pipe = Pipe()
         child.standardOutput = pipe
         child.standardError = pipe
+        try bridge?.configure(child, command: self)
         let reader = pipe.fileHandleForReading
         defer { try? reader.close() }
         try Task.checkCancellation()
         try child.run()
+        defer {
+            if child.isRunning {
+                let pid = child.processIdentifier
+                if pid > 1 && pid != getpgrp() && getpgid(pid) == pid { kill(-pid, SIGKILL) }
+                else if pid > 1 && child.isRunning { kill(pid, SIGKILL) }
+            }
+        }
         var output = Output()
         var lastUpdate = ContinuousClock.now
         var buffer = [UInt8](repeating: 0, count: 16_384)
@@ -57,19 +65,8 @@ struct LocalCommand: Identifiable, Sendable {
         var eof = false
         var drainBudget = Output.limit + 1
         while true {
-            if Task.isCancelled {
-                if child.isRunning {
-                    let pid = child.processIdentifier
-                    // Foundation normally gives the child its own process group.
-                    // Do not signal a group shared with the app.
-                    if pid > 1 && pid != getpgrp() && getpgid(pid) == pid {
-                        kill(-pid, SIGKILL)
-                    } else if pid > 1 && child.isRunning {
-                        kill(pid, SIGKILL)
-                    }
-                }
-                throw CancellationError()
-            }
+            try Task.checkCancellation()
+            if child.isRunning { try await bridge?.service() }
             let running = child.isRunning
             if eof {
                 if !running { break }

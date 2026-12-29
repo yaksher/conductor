@@ -160,6 +160,15 @@ struct ThreadView: View {
                             }
                             Text(message.text).lineLimit(3).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
                             if let id = message.ticketID { Text(id).font(.caption.monospaced()).foregroundStyle(Color.mutedInk) }
+                            if message.origin == .user {
+                                IconButton("pencil", "Edit queued message", size: 11) {
+                                    let id = agent.id
+                                    project.run {
+                                        let row = try await project.client.replySource(message.id, in: id)
+                                        project.sheet = .editMessage(row, queued: true)
+                                    }
+                                }
+                            }
                             IconButton("xmark", "Remove from queue", size: 11) {
                                 project.run { try await project.client.removeQueued(message.id, from: agent.id) }
                             }
@@ -182,12 +191,16 @@ struct TranscriptView: View {
     var body: some View {
         TranscriptScrollView(project: project, conversation: conversation, revision: conversation.revision)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onChange(of: conversation.rows.last?.sequence) { _, _ in
+                project.rememberLatest(in: conversation)
+            }
             .task(id: readingLatest) {
+                project.rememberLatest(in: conversation)
                 if readingLatest && !Task.isCancelled { try? await project.client.markRead(project.agent.id) }
             }
             .overlay(alignment: .bottom) {
                 if !conversation.following || conversation.hasLater {
-                    Button { project.show(project.agent.id) } label: {
+                    Button { project.showLatest(project.agent.id) } label: {
                         HStack(spacing: 5) {
                             Symbol("arrow.down", size: 12)
                             Text("Latest").font(.callout)

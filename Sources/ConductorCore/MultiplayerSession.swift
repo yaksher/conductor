@@ -147,6 +147,7 @@ extension ProjectEngine {
                 // In-progress work needs local review. Do not silently rerun an
                 // uncertain turn on reconnect or wake the local conductor.
                 for agent in state.agents.values where agent.multiplayerSession == session.key && agent.run != nil {
+                    state.agents[agent.id]?.pausedByButton = nil
                     state.agents[agent.id]?.paused = true
                     requestInterrupt(agent.id)
                 }

@@ -73,6 +73,30 @@ private actor ChatFixture {
         XCTAssertNil(session.actionError)
     }
 
+    func testReadCursorSurvivesNewConnectionButNotAnotherProject() async throws {
+        let suite = UUID().uuidString
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let fixture = ChatFixture()
+        func open(_ project: String) async throws -> HumanConversation {
+            let sessions = HumanChatSessions(client: client(fixture), preferences: prefs)
+            var snapshot = ProjectSnapshot()
+            snapshot.humanChat = .init(scope: project + ":" + UUID().uuidString, revision: 0,
+                                       machineID: "host", isHost: true, canSend: true)
+            sessions.update(snapshot)
+            let deadline = ContinuousClock.now + .seconds(2)
+            while sessions.loading && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+            return try XCTUnwrap(sessions.conversation("general"))
+        }
+        let first = try await open("project")
+        first.markRead(4)
+        await fixture.advance(to: 6)
+        let reopened = try await open("project")
+        XCTAssertEqual(reopened.readThrough, 4)
+        let other = try await open("other")
+        XCTAssertEqual(other.readThrough, 0)
+    }
+
     func testUnreadResyncPeersAndScopeIsolation() async throws {
         let fixture = ChatFixture()
         let model = HumanChatSessions(client: client(fixture))

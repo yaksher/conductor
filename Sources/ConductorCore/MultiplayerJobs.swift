@@ -86,7 +86,7 @@ extension ProjectEngine {
             case let .control(id, action):
                 guard let agent = state.agents[id], mayRun(agent), Self.remoteRole(agent.role) else { throw invalid }
                 switch action {
-                case "pause": try control(id, .pause)
+                case "pause": try control(id, .pause, fromButton: false)
                 case "stop": try control(id, .stop)
                 default: throw invalid
                 }

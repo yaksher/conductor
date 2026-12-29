@@ -62,6 +62,13 @@ struct MessageRow: View {
         }
         .onHover { hover = $0 }
         .contextMenu {
+            if !project.remoteMode, !row.streaming, [.user, .assistant, .update].contains(row.kind) {
+                Button("Delete Message…", role: .destructive) {
+                    project.sheet = .deleteMessage(row, queued: project.agent.queue.contains { $0.id == row.id })
+                }
+                Divider()
+            }
+            if canEdit { Button("Edit Message…", action: edit) }
             if canReply { Button("Reply in This Chat") { project.reply(to: row) } }
             if !row.streaming && !row.text.isEmpty {
                 Button("Start Side Chat from Message") { project.newSideChat(from: row) }
@@ -72,6 +79,13 @@ struct MessageRow: View {
             if let linked = row.linkedAgent { Button("Go to Thread") { project.show(linked) } }
             if let path = row.author?.path { Button("Copy Sender Path") { project.copy(path) } }
         }
+    }
+
+    private var canEdit: Bool { row.kind == .user && canReply }
+
+    private func edit() {
+        let queued = project.agent.queue.contains { $0.id == row.id }
+        project.sheet = .editMessage(row, queued: queued)
     }
 
     private var canReply: Bool { project.canReply(to: row) }
@@ -178,6 +192,7 @@ struct MessageRow: View {
     private var copyStrip: some View {
         HStack(spacing: 6) {
             if row.kind == .user { Text(row.timestamp, style: .time) }
+            if canEdit { IconButton("pencil", "Edit message", size: 12) { edit() } }
             if canReply { replyButton }
             IconButton("doc.on.doc", "Copy", size: 12) { project.copy(row.text) }
             if !row.text.isEmpty {

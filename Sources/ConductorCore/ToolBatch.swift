@@ -3,7 +3,7 @@ import Foundation
 extension ProjectEngine {
     /// Only project tools can be batched. Codex continues to own all shell,
     /// network, permission and approval handling for the original thread.
-    func performBatch(_ args: JSONValue, caller: ToolCall, agent: Agent) async throws -> String {
+    func performBatch(_ args: JSONValue, caller: ToolCall, agent: Agent, widgetRun: UUID? = nil) async throws -> String {
         guard let list = args["calls"].array, (1...16).contains(list.count),
               args["parallel"] == .null || args["parallel"].bool != nil else {
             throw ConductorError("Supply 1–16 calls and an optional boolean parallel flag.")
@@ -27,7 +27,7 @@ extension ProjectEngine {
                 var next = 0
                 func submit(_ index: Int) {
                     group.addTask {
-                        (index, await self.batchReply(calls[index], agentID: agent.id))
+                        (index, await self.batchReply(calls[index], agentID: agent.id, widgetRun: widgetRun))
                     }
                 }
                 while next < min(4, calls.count) { submit(next); next += 1 }
@@ -38,17 +38,19 @@ extension ProjectEngine {
             }
         } else {
             for (index, call) in calls.enumerated() {
-                replies[index] = await batchReply(call, agentID: agent.id)
+                replies[index] = await batchReply(call, agentID: agent.id, widgetRun: widgetRun)
                 if replies[index]["ok"] != true { break }
             }
         }
         return JSONValue.array(replies).compact
     }
 
-    private func batchReply(_ call: ToolCall, agentID: String) async -> JSONValue {
+    private func batchReply(_ call: ToolCall, agentID: String, widgetRun: UUID?) async -> JSONValue {
         do {
             try Task.checkCancellation()
-            let text = try await perform(call, agentID: agentID)
+            let text: String
+            if let widgetRun { text = try await widgetCall(widgetRun, name: call.name, args: call.arguments) }
+            else { text = try await perform(call, agentID: agentID) }
             var reply: JSONValue = ["tool": .string(call.name), "ok": true]
             // A single wide read must not crowd out the outcome of later
             // writes. Keep JSON structured and make truncation explicit.

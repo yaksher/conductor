@@ -36,7 +36,7 @@ struct Composer: View {
             if !draft.files.isEmpty { attachments }
             MentionList(picker: draft.mentions)
             ComposerEditor(draft: draft, placeholder: placeholder, pasteAttachment: paste, height: $height,
-                           resources: (project, agent.id)) { steer in
+                           resources: (project, agent.id), editLast: { project.editLastMessage() }) { steer in
                 if canSend { project.submit(steer: steer) }
             }.frame(height: height).padding(.horizontal, 3)
             HStack(spacing: 5) {

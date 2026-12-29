@@ -426,6 +426,69 @@ extension ProjectEngine {
         checkpoint()
     }
 
+    public func lastUserMessage(in id: String) throws -> TranscriptItem? {
+        guard let agent = state.agents[id], state.isCurrentMember(agent) else { return nil }
+        return try journal.lastUserMessage(in: id)
+    }
+
+    public func deleteMessage(_ item: String, in id: String, sequence: Int64, queued: Bool) throws {
+        try writable()
+        guard var agent = state.agents[id], state.isCurrentMember(agent), !isClient,
+              let row = try journal.entry(item, in: id), row.sequence == sequence,
+              [.user, .assistant, .update].contains(row.kind), streams[streamKey(id, item)] == nil else {
+            throw ConductorError("This message is unavailable or still streaming.")
+        }
+        let index = agent.queue.firstIndex { $0.id == item && $0.origin == .user }
+        guard queued == (index != nil) else {
+            throw ConductorError("The queue changed. Check the message before deleting it again.")
+        }
+        if let index { agent.queue.remove(at: index) }
+        agent.confirmedUserInputs?.removeAll { $0 == item }
+        for i in agent.queue.indices where agent.queue[i].reply?.itemID == item {
+            agent.queue[i].reply = nil
+        }
+        var next = state
+        next.agents[id] = agent
+        do {
+            try journal.transaction {
+                try journal.deleteMessage(row)
+                try journal.save(next)
+            }
+        } catch {
+            failStorage(error)
+            throw error
+        }
+        state = next
+        emit(.resync(snapshot()))
+        pump()
+    }
+
+    public func editQueued(_ messageID: String, in id: String, original: String, text: String) throws {
+        try writable()
+        guard let agent = state.agents[id], !agent.retired, mayRun(agent),
+              let index = agent.queue.firstIndex(where: { $0.id == messageID && $0.origin == .user }),
+              agent.queue[index].text == original,
+              var row = try journal.entry(messageID, in: id), row.kind == .user, row.text == original else {
+            throw ConductorError("This message changed or left the queue. Reopen it to edit again.")
+        }
+        guard !text.trimmed.isEmpty || !row.files.isEmpty else { throw ConductorError("Enter a message.") }
+        guard text.utf8.count <= 512 * 1024 else { throw ConductorError("Attach larger inputs as files.") }
+        row.text = text.trimmed
+        state.agents[id]?.queue[index].text = row.text
+        do {
+            let saved = try journal.transaction {
+                try journal.save(state)
+                return try journal.put(row)
+            }
+            emit(.items([saved]))
+            publish()
+        } catch {
+            state.agents[id] = agent
+            failStorage(error)
+            throw error
+        }
+    }
+
     public func removeQueued(_ messageID: String, from id: String) throws {
         try writable()
         guard let agent = state.agents[id], let message = agent.queue.first(where: { $0.id == messageID }) else { return }

@@ -68,6 +68,22 @@ enum ProjectTools {
                                      "text": text], ["action"]))
         ]
         if !remote && role == .conductor {
+            tools.append(ToolDefinition(name: "project_widgets", description: """
+                Install local buttons beside this project's chat. List first. Install with name, SF Symbol icon and script \
+                (zsh in the project root). Update by id with all fields, or remove by id. No automatic execution. \
+                The user reviews and runs the script with their Mac permissions. Call any project tool synchronously as \
+                conductor project_tasks '{"action":"ready"}' and check its exit status. Use "$WIDGET_FILE" for a dropped \
+                file or app, "$CONDUCTOR_PROJECT" for the project root and "$CONDUCTOR_APP" for the running app. \
+                Keep scripts self-contained, avoid secrets and destructive defaults. Use inspect with id to see a script.
+                """, schema: schema(["action": choices(["list", "inspect", "install", "update", "remove"]),
+                                     "id": text, "name": text, "icon": text, "script": text], ["action"])))
+            tools.append(ToolDefinition(name: "project_usage", description: """
+                Check remaining Codex usage and reset times with status. Set a one-shot internal reminder with set and \
+                remainingPercent (10 means 10% left). Uses the lowest active Codex window. If already reached, \
+                the tool result is your reminder. List pending thresholds with list or cancel one with cancel and \
+                remainingPercent. Use project_message_user if the user requested notification. Avoid polling.
+                """, schema: schema(["action": choices(["status", "set", "list", "cancel"]),
+                                     "remainingPercent": ["type": "integer", "minimum": 0, "maximum": 100]], ["action"])))
             tools.append(ToolDefinition(name: "project_schedules", description: """
                 Manage user-authorized scheduled prompts on this Mac. List first to avoid duplicates. Create with title, prompt, \
                 optional target thread path or ID (default main), and nextRun (ISO 8601 with timezone) or intervalMinutes \
@@ -245,13 +261,18 @@ extension ProjectEngine {
               ProjectTools.definitions(for: agent).contains(where: { $0.name == call.name }) else {
             throw ConductorError("This action is unavailable for the current agent or turn.")
         }
+        return try await executeProjectTool(call, agent: agent)
+    }
+
+    func executeProjectTool(_ call: ToolCall, agent: Agent, widgetRun: UUID? = nil) async throws -> String {
+        let agentID = agent.id
         if isClient && ["project_message_user", "project_message_conductor"].contains(call.name) {
             throw ConductorError("Direct messaging is unavailable on joined clients.")
         }
         let args = call.arguments
         switch call.name {
         case "project_batch":
-            return try await performBatch(args, caller: call, agent: agent)
+            return try await performBatch(args, caller: call, agent: agent, widgetRun: widgetRun)
         case "project_message_conductor":
             let text = try args.required("text")
             guard agent.role != .conductor, text.utf8.count <= 128 * 1024 else {
@@ -262,8 +283,14 @@ extension ProjectEngine {
             return "Queued for the conductor in Full Stream. No board post."
         case "project_message_user":
             guard agent.canMessageUser else { throw ConductorError("This agent cannot address the user directly.") }
-            try messageUser(args.required("text"), from: agent, turn: call.turnID)
+            if let widgetRun {
+                try postUserReport(args.required("text"), from: agent, turn: "widget-" + widgetRun.uuidString)
+            } else {
+                try messageUser(args.required("text"), from: agent, turn: call.turnID)
+            }
             return "Delivered to the user with your name and model. The conductor has access to the message."
+        case "project_widgets": return try widgetTool(args, agent: agent)
+        case "project_usage": return try await usageTool(args, agent: agent)
         case "project_schedules": return try scheduleTool(args, agent: agent)
         case "project_tasks":
             if isClient { return try await request(.tasks(agent: agentID, args: args), from: "host") }
@@ -344,7 +371,7 @@ extension ProjectEngine {
                 throw ConductorError("Select a different project agent.")
             }
             switch try args.required("action") {
-            case "pause": try control(peer.id, .pause)
+            case "pause": try control(peer.id, .pause, fromButton: false)
             case "resume": try control(peer.id, .resume)
             case "stop": try control(peer.id, .stop)
             case "configure":

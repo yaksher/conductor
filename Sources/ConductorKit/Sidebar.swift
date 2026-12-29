@@ -141,8 +141,34 @@ struct Sidebar: View {
             Divider()
             Button("Open Project…") { studio.choose() }
             Button("New Project…") { studio.create() }
+            Menu("Remove from Projects") {
+                ForEach(studio.projectPaths, id: \.self) { path in
+                    Button { studio.forget(path) } label: {
+                        Text(verbatim: (path as NSString).abbreviatingWithTildeInPath)
+                    }
+                }
+            }.disabled(studio.projectPaths.isEmpty)
+                .help("Remove from the list without closing the project or deleting files")
             Divider()
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([project.location.root]) }
+            if !project.remoteMode {
+                Menu("Project Widgets") {
+                    Button("Add Install App Widget") {
+                        project.run { try await project.client.installAppWidget() }
+                    }.disabled(project.state.widgets?.contains { $0.name == "Install App" } == true)
+                    Button("Ask Conductor to Create a Widget…") {
+                        project.show(Agent.mainID)
+                        if project.draft.isEmpty { project.draft.insert("Create a project widget that ") }
+                        else { project.draft.focus() }
+                    }
+                    if let widgets = project.state.widgets, !widgets.isEmpty {
+                        Divider()
+                        ForEach(widgets) { item in
+                            Button(item.name) { project.sheet = .widget(item, nil, review: true) }
+                        }
+                    }
+                }
+            }
             Button("Project Settings…") { project.sheet = .settings(.project) }
             Button("Mobile Control…") { project.sheet = .mobile }
         } label: {

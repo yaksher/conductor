@@ -133,3 +133,40 @@ The board and agent list read the local journal. The tickets command reads Git-b
 ## Scheduled prompts
 
 Only local Conductor can use `project_schedules`. Use `{"action":"list"}` to check existing tasks. For example, `{"action":"create","title":"Review open tickets","prompt":"Summarize new blockers","target":"main","intervalMinutes":5}` first runs five minutes after creation. Supply an ISO 8601 `nextRun` with time zone to choose a different start or omit the interval for a one-time run. Use `update` with the ID and changed fields, including `enabled` to pause or resume. Use `delete` with the ID to prevent future runs. Already queued turns remain in their thread.
+
+## Project widgets
+
+The local Conductor uses `project_widgets` to install buttons in the project's chat window. Widgets live in the local project journal. Cloning a repository or attaching a multiplayer client does not install its scripts. Installing a widget never runs it.
+
+- Use `{"action":"list"}` to see names, icon names and IDs. Use `inspect` with an ID for the source.
+- Use `install` with a unique name, an SF Symbol name and a self-contained zsh script. Unknown symbols fall back to a terminal icon. Each project supports up to 32 widgets with up to 32 KiB of source each.
+- Use `update` with the ID and all three fields. A changed version requires fresh review. Use `remove` with the ID to remove it.
+- The project picker includes an installer template and a shortcut to draft a widget request. If an existing thread shows the older tools banner, start a new Codex session to get the updated tool definitions.
+
+For example, the following installs a button that prints ready tickets.
+
+```json
+{
+  "action": "install",
+  "name": "Ready tickets",
+  "icon": "checklist",
+  "script": "conductor project_tasks '{\"action\":\"ready\"}'"
+}
+```
+
+The desktop runs the reviewed source in `/bin/zsh -f` from the primary project directory. The environment includes `CONDUCTOR_PROJECT`, `CONDUCTOR_APP` (the running app) and `WIDGET_FILE` (an absolute dropped or selected path, empty on ordinary clicks). Quote paths. Input comes from the environment and standard input is closed. Use absolute executable paths for tools outside the desktop app's PATH.
+
+Use the shell function `conductor TOOL JSON_OBJECT` for the local Conductor's project tools. It prints the tool response to stdout, or an error to stderr and returns a nonzero status. Make calls sequentially. For parallel calls use `project_batch`. The bridge reserves descriptors 3 and 4. A command can capture JSON with ordinary shell substitution, for example:
+
+```zsh
+set -e
+usage=$(conductor project_usage '{"action":"status"}')
+print -r -- "$usage"
+conductor project_message_user '{"text":"Usage check finished."}'
+```
+
+Each run receives access for that project and widget revision until exit or a one-hour deadline. The desktop keeps the grant outside the script. Project pauses block new tool calls. Already started operations, including scheduled work and dispatched agents, can outlive the script. Stop ends the local command and cannot undo completed actions. The result panel shows the first 64 KiB of combined output.
+
+Scripts have the user's local file and process permissions. Review dependencies too, since approving a script version does not freeze external files it calls. The optional one-click setting is local to the approved version. Dropping or choosing a file always shows the review sheet. Avoid storing credentials in scripts or printing them in tool output.
+
+The Install App template requires write access to `/Applications`. It verifies code signatures and checks bundle identifiers before replacement. Signature verification alone does not establish who built a bundle. Only install a build you trust. The widget keeps the previous app in a hidden staging directory and prints its path. Quit and reopen the app to use the new build.

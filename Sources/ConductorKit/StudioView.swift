@@ -240,6 +240,11 @@ struct MainPane: View {
                         case .board: BoardPage(project: project)
                         }
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if project.selectedID != nil, !project.remoteMode, let widgets = project.state.widgets, !widgets.isEmpty {
+                        let width = proxy.size.width - (project.splitChannelID != nil ? floor(proxy.size.width * 0.47) :
+                            (project.inspectorVisible && canShowInspector ? 284 : 0))
+                        WidgetRail(project: project, widgets: widgets, available: width)
+                    }
                     if let id = project.splitChannelID {
                         Line(vertical: true)
                         SplitHumanChat(project: project, id: id)

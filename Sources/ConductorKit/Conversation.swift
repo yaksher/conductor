@@ -2,7 +2,7 @@ import ConductorCore
 import Foundation
 import Observation
 
-struct ConversationTarget {
+struct ConversationTarget: Codable {
     let id: String
     let sequence: Int64
     let isForUser: Bool
@@ -20,7 +20,7 @@ struct ConversationTarget {
 
 /// Offset from the top of the clip to the top of the first visible message.
 /// Only this small value changes on ordinary scroll events.
-struct TranscriptPosition {
+struct TranscriptPosition: Codable {
     let message: ConversationTarget
     let offset: CGFloat
 }
@@ -57,8 +57,13 @@ final class Conversation {
         hasLater = !following
     }
 
+    @ObservationIgnored var onReadPosition: ((TranscriptPosition?) -> Void)?
+
     func track(_ position: TranscriptPosition?, following latest: Bool) {
-        self.position = latest ? nil : position
+        let next = latest ? nil : position
+        let changed = latest != following || next?.message.id != self.position?.message.id
+        self.position = next
+        if changed { onReadPosition?(next) }
         guard latest != following else { return }
         following = latest
         if latest { target = nil }

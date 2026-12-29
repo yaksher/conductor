@@ -57,6 +57,7 @@ final class ProjectJournal {
                     seq INTEGER PRIMARY KEY, agent TEXT NOT NULL, item TEXT NOT NULL, payload BLOB NOT NULL,
                     UNIQUE(agent, item)
                 );
+                CREATE TABLE IF NOT EXISTS deleted_entry_cursor (id INTEGER PRIMARY KEY, seq INTEGER NOT NULL);
                 CREATE INDEX IF NOT EXISTS agent_seq ON entries(agent, seq);
                 CREATE INDEX IF NOT EXISTS user_entries ON entries(agent, seq) WHERE \(Self.forUser);
                 CREATE INDEX IF NOT EXISTS peer_reports ON entries(agent, seq) WHERE \(Self.peerReport);
@@ -177,7 +178,9 @@ final class ProjectJournal {
     @discardableResult func put(_ item: TranscriptItem) throws -> TranscriptItem {
         var saved = item
         try statement("""
-            INSERT INTO entries (agent, item, payload) VALUES (?, ?, ?)
+            INSERT INTO entries (seq, agent, item, payload)
+            VALUES (max(coalesce((SELECT max(seq) FROM entries), 0),
+                        coalesce((SELECT seq FROM deleted_entry_cursor WHERE id=1), 0)) + 1, ?, ?, ?)
             ON CONFLICT(agent, item) DO UPDATE SET payload=excluded.payload RETURNING seq
             """, [.text(item.agentID), .text(item.id), .data(try encoder.encode(item))]) {
             saved.sequence = sqlite3_column_int64($0, 0)
@@ -194,6 +197,25 @@ final class ProjectJournal {
     func entry(_ itemID: String, in agentID: String) throws -> TranscriptItem? {
         try entries("SELECT payload, seq FROM entries WHERE agent = ? AND item = ?",
                     [.text(agentID), .text(itemID)]).first
+    }
+
+    func lastUserMessage(in id: String) throws -> TranscriptItem? {
+        try entries("""
+            SELECT payload, seq FROM entries WHERE agent = ?
+            AND json_extract(CAST(payload AS TEXT), '$.kind') = 'user'
+            ORDER BY seq DESC LIMIT 1
+            """, [.text(id)]).first
+    }
+
+    // A deleted tail sequence must never be reused by a later message.
+    func deleteMessage(_ row: TranscriptItem) throws {
+        try statement("""
+            INSERT INTO deleted_entry_cursor(id, seq) VALUES(1, ?)
+            ON CONFLICT(id) DO UPDATE SET seq=max(seq, excluded.seq)
+            """, [.int(row.sequence)])
+        try statement("DELETE FROM entry_search WHERE rowid = ?", [.int(row.sequence)])
+        try statement("DELETE FROM entries WHERE seq = ? AND agent = ? AND item = ?",
+                      [.int(row.sequence), .text(row.agentID), .text(row.id)])
     }
 
     func peerReports(after sequence: Int64) throws -> [TranscriptItem] {
@@ -258,10 +280,10 @@ final class ProjectJournal {
     // Recheck the current source even when loading a persisted quote. Never
     // follow the source's own reply chain, which can be arbitrarily deep.
     func canShow(_ reply: ReplyReference, in agentID: String) throws -> Bool {
-        guard agentID == Agent.mainID else { return true }
+        let filter = agentID == Agent.mainID ? " AND " + Self.forUser : ""
         guard reply.canDisplay(in: agentID) else { return false }
         var visible = false
-        try statement("SELECT 1 FROM entries WHERE agent = ? AND item = ? AND \(Self.forUser)",
+        try statement("SELECT 1 FROM entries WHERE agent = ? AND item = ?\(filter)",
                       [.text(agentID), .text(reply.itemID)]) { _ in visible = true }
         return visible
     }

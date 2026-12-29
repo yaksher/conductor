@@ -11,10 +11,12 @@ struct ComposerEditor: NSViewRepresentable {
     var accessibilityLabel = "Message"
     var maximumHeight: CGFloat = 200
     var resources: (project: ProjectWindow, agentID: String)? = nil
+    var editLast: (() -> Void)? = nil
     let submit: (Bool) -> Void
 
     class Editor: NSTextView {
         var submit: ((Bool) -> Void)?
+        var editLast: (() -> Void)?
         weak var picker: MentionPicker?
         var hint = "" { didSet { if oldValue != hint { needsDisplay = true } } }
         var onResize: (() -> Void)?
@@ -82,8 +84,10 @@ struct ComposerEditor: NSViewRepresentable {
         }
 
         override func keyDown(with event: NSEvent) {
-            if !hasMarkedText(), event.modifierFlags.intersection([.shift, .option, .control, .command]).isEmpty,
-               picker?.handle(event.keyCode) == true { return }
+            if !hasMarkedText(), event.modifierFlags.intersection([.shift, .option, .control, .command]).isEmpty {
+                if picker?.handle(event.keyCode) == true { return }
+                if event.keyCode == 126, !event.isARepeat, string.isEmpty, let editLast { editLast(); return }
+            }
             guard (event.keyCode == 36 || event.keyCode == 76), !hasMarkedText() else {
                 super.keyDown(with: event)
                 return
@@ -225,6 +229,7 @@ struct ComposerEditor: NSViewRepresentable {
         editor.hint = placeholder
         editor.setAccessibilityPlaceholderValue(placeholder)
         editor.pasteAttachment = pasteAttachment
+        editor.editLast = editLast
         editor.submit = submit
         if coordinator.lastDraft != draft.text, !editor.hasMarkedText() {
             draft.mentions.dismiss()

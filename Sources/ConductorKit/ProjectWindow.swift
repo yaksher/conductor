@@ -28,6 +28,7 @@ final class Draft {
     var reply: ReplyReference?
     var focusRequest = 0
     var pendingAttachments = 0
+    var isEmpty: Bool { text.isEmpty && files.isEmpty && reply == nil && pendingAttachments == 0 }
     var canSend: Bool { pendingAttachments == 0 && (hasText || !files.isEmpty) }
     func setReply(_ reference: ReplyReference?) { reply = reference; focus() }
     func focus() { focusRequest &+= 1 }
@@ -118,7 +119,7 @@ final class ProjectWindow {
         self.location = client.location
         self.artifacts = ProjectArtifacts(location: client.location)
         self.snapshot = initial
-        self.humanChat = HumanChatSessions(client: client)
+        self.humanChat = HumanChatSessions(client: client, preferences: preferences)
         self.preferences = preferences
         streamKey = "conductorStream." + client.location.id
         let mode = preferences.string(forKey: streamKey).flatMap(StreamMode.init(rawValue:)) ?? .forYou
@@ -247,6 +248,7 @@ final class ProjectWindow {
             select(remoteMode ? .overview : .conversation(Agent.mainID))
             refreshBranch()
         } else if let id = selectedID, conversation.following, agent.hasUnread {
+            rememberLatest(in: conversation)
             run { try await self.client.markRead(id) }
         }
     }
@@ -306,12 +308,43 @@ final class ProjectWindow {
         artifacts.setAudience(forUserOnly: mode == .forYou)
         if initialized { loadEarlierArtifacts() }
         if selectedID == Agent.mainID {
-            select(.conversation(Agent.mainID), jump: conversation.target)
+            if let target = conversation.target { select(.conversation(Agent.mainID), jump: target) }
+            else { select(.conversation(Agent.mainID)) }
         }
     }
 
     func select(_ destination: Destination, target: TranscriptItem? = nil) {
-        select(destination, jump: target.map(ConversationTarget.init))
+        var restored: TranscriptPosition?
+        if case .conversation(let id) = destination, target == nil,
+           let data = preferences.data(forKey: readingKey(id)) ??
+                (state.agents[id]?.hasUnread == true ? preferences.data(forKey: readingKey(id) + ".latest") : nil),
+           let saved = try? JSONDecoder().decode(TranscriptPosition.self, from: data),
+           !streamMode.filters(id) || saved.message.isForUser {
+            restored = saved
+        }
+        select(destination, jump: target.map(ConversationTarget.init), position: restored)
+    }
+
+    private func readingKey(_ id: String) -> String {
+        "readPosition.\(streamMode.filters(id)).\(id).\(location.id)"
+    }
+
+    func rememberLatest(in viewport: Conversation) {
+        guard isCurrent, let id = selectedID, viewport === conversation, viewport.loaded,
+              viewport.following, !viewport.hasLater else { return }
+        let key = readingKey(id) + ".latest"
+        guard let row = viewport.rows.last else {
+            preferences.removeObject(forKey: key)
+            return
+        }
+        guard !row.streaming, row.sequence > 0 else { return }
+        let position = TranscriptPosition(message: ConversationTarget(row), offset: 0)
+        if let data = try? JSONEncoder().encode(position) { preferences.set(data, forKey: key) }
+    }
+
+    func showLatest(_ id: String) {
+        preferences.removeObject(forKey: readingKey(id))
+        select(.conversation(id), jump: nil)
     }
 
     func select(_ destination: Destination, jump target: ConversationTarget?, position: TranscriptPosition? = nil) {
@@ -338,6 +371,14 @@ final class ProjectWindow {
             let target = target.flatMap { filtered && !$0.isForUser ? nil : $0 }
             // Bind each request to one viewport so rapid switches cannot mix audiences.
             conversation = Conversation(forUserOnly: filtered, target: target, position: position)
+            let key = readingKey(id)
+            conversation.onReadPosition = { [preferences] position in
+                if let position, let data = try? JSONEncoder().encode(position) {
+                    preferences.set(data, forKey: key)
+                } else {
+                    preferences.removeObject(forKey: key)
+                }
+            }
             loadHistory(.initial, in: conversation)
             input.focus()
         case .humanChat: break
@@ -353,7 +394,32 @@ final class ProjectWindow {
         return state.agents[id].map(state.isCurrentMember) ?? !remoteMode
     }
 
-    func show(_ id: String) { select(.conversation(id)) }
+    func show(_ id: String) {
+        if selectedID == id && conversation.loaded { showLatest(id) }
+        else { select(.conversation(id)) }
+    }
+
+    func didDelete(_ row: TranscriptItem) {
+        if let data = preferences.data(forKey: readingKey(row.agentID)),
+           let saved = try? JSONDecoder().decode(TranscriptPosition.self, from: data), saved.message.id == row.id {
+            preferences.removeObject(forKey: readingKey(row.agentID))
+        }
+        if drafts[row.agentID]?.reply?.itemID == row.id { drafts[row.agentID]?.setReply(nil) }
+    }
+
+    func editLastMessage() {
+        guard let id = selectedID, sheet == nil, !agent.retired, canUseAgentControls, draft.isEmpty else { return }
+        let input = draft
+        run {
+            let row = try await self.client.lastUserMessage(in: id)
+            guard self.selectedID == id, self.sheet == nil, self.draft === input, input.isEmpty else { return }
+            guard let row, self.canReply(to: row) else {
+                self.toast("No message to edit")
+                return
+            }
+            self.sheet = .editMessage(row, queued: self.agent.queue.contains { $0.id == row.id })
+        }
+    }
 
     func canReply(to row: TranscriptItem) -> Bool {
         selectedID == row.agentID && canOpenConversation(row.agentID) && canUseAgentControls && !agent.retired && row.canReply
@@ -387,6 +453,7 @@ final class ProjectWindow {
                 guard !Task.isCancelled, let self, self.conversation === viewport else { return }
                 self.historyTask = nil
                 if direction == .initial, self.isCurrent, self.selectedID == id, viewport.following {
+                    self.rememberLatest(in: viewport)
                     try? await client.markRead(id)
                 }
             } catch {
@@ -435,7 +502,7 @@ final class ProjectWindow {
         let input = draft
         guard !reconnecting, input.canSend else { return }
         let text = input.text, files = input.files, reply = input.reply
-        if !conversation.following { show(id) }
+        if !conversation.following { showLatest(id) }
         input.text = ""
         input.files = []
         input.setReply(nil)

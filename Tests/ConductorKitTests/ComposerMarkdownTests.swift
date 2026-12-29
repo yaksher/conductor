@@ -85,6 +85,22 @@ final class ComposerMarkdownTests: XCTestCase {
     }
 
     @MainActor
+    func testEmptyUpArrowOpensEditorOnce() throws {
+        _ = NSApplication.shared
+        let editor = ComposerEditor.Editor(frame: .zero)
+        var calls = 0
+        editor.editLast = { calls += 1 }
+        let up = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.function],
+            timestamp: 0, windowNumber: 0, context: nil, characters: "\u{f700}", charactersIgnoringModifiers: "\u{f700}",
+            isARepeat: false, keyCode: 126))
+        editor.keyDown(with: up)
+        editor.string = "draft"
+        editor.keyDown(with: up)
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(editor.string, "draft")
+    }
+
+    @MainActor
     func testReturnShortcutsKeepTheirActions() throws {
         _ = NSApplication.shared
         let editor = ComposerEditor.Editor(frame: .zero)

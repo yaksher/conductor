@@ -153,6 +153,7 @@ private struct InspectorArtifactRow: View {
                 }.padding(.vertical, 2)
             }
             .buttonStyle(HoverStyle())
+            .draggable(artifact.url)
             .help((canPreview ? "Preview" : artifact.openLabel) + "\n" + artifact.url.path)
             IconButton(pinned ? "pin.fill" : "pin", pinned ? "Unpin \(artifact.name)" : "Pin \(artifact.name)", size: 12) {
                 if pinned { project.unpin(artifact) } else { project.pin(artifact) }

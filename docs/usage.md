@@ -6,6 +6,12 @@ The sidebar gauge shows the lowest remaining percentage among current Codex wind
 - **Daily tokens** shows up to 30 reported days of account-wide token counts. The chart preserves the calendar dates supplied by Codex. Missing dates are left blank. These counts and rate-limit percentages measure different things. There is no conversion between them.
 - Hover or use the left and right arrow keys while the chart has focus to inspect a value. Select **Account settings** for sign-in details.
 
+## Conductor reminders
+
+Ask “How much Codex usage is left?” or “Notify me when we reach 10% remaining.” The local Conductor can use `project_usage` to check current windows, set a one-time threshold, list pending reminders or cancel a threshold. The percentage follows the sidebar gauge. If the threshold has already been reached, the tool reports it immediately.
+
+Pending percentages are saved per project. While the project is running, Conductor checks incoming updates and refreshes about every five minutes with a reminder pending, even with the sidebar hidden. A reading at or below several thresholds produces one internal message. It can steer an active turn or wake an idle Conductor, which uses Codex capacity. Pauses hold delivery until resume. An unavailable or expired reading never counts as zero.
+
 ## Source and refresh behavior
 
 The installed Codex 0.178.0 app-server schema exposes account-wide `account/rateLimits/read` and sparse `account/rateLimits/updated` notifications. Conductor merges updates by bucket and window, retaining omitted values. It reads limits on connection and checks about every five minutes while the sidebar is active, or when a reset passes. It asks for `account/usage/read` daily counts when the panel opens, caching the result in memory for five minutes. Refresh requests both again. Older servers or some accounts may return no windows, no daily history, or an unsupported-method error. Each chart works independently.

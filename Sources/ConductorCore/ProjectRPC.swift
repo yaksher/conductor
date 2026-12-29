@@ -45,6 +45,11 @@ enum ProjectRPC: Codable, Sendable {
     case history(agentID: String, before: Int64, limit: Int, forUserOnly: Bool)
     case historyAfter(agentID: String, after: Int64, limit: Int, forUserOnly: Bool)
     case search(text: String, agentID: String?, forUserOnly: Bool)
+    case installAppWidget
+    case beginWidget(ProjectWidget), endWidget(UUID), removeWidget(ProjectWidget)
+    case widgetCall(UUID, String, JSONValue)
+    case lastUserMessage(String)
+    case deleteMessage(agentID: String, itemID: String, sequence: Int64, queued: Bool)
     case replySource(itemID: String, agentID: String)
     case posts(before: Int64, limit: Int, query: String)
     case inspect(workspaceID: String?, includeUntrackedContents: Bool)
@@ -55,6 +60,7 @@ enum ProjectRPC: Codable, Sendable {
     case submit(text: String, to: String, files: [URL], steer: Bool, replyingTo: String?)
     case delegate(Assignment), delegateRemote(Assignment, machineID: String)
     case assign(ticketID: String, to: String, prompt: String, from: String)
+    case editQueued(String, agent: String, original: String, text: String)
     case removeWorkspace(String), removeQueued(messageID: String, from: String)
     case schedule(ProjectSchedule), removeSchedule(String)
     case post(text: String, tags: [String], recipient: String?)
@@ -87,6 +93,15 @@ enum ProjectRPC: Codable, Sendable {
             return .items(try await engine.history(id, after: after, limit: limit, forUserOnly: filtered))
         case let .search(text, id, filtered):
             return .items(try await engine.search(text, agentID: id, forUserOnly: filtered))
+        case .installAppWidget: try await engine.installAppWidget()
+        case let .beginWidget(widget): return .widgetRun(try await engine.beginWidget(widget))
+        case let .endWidget(run): await engine.endWidget(run)
+        case let .widgetCall(run, name, args):
+            return .widgetOutput(try await engine.widgetCall(run, name: name, args: args))
+        case let .removeWidget(widget): try await engine.removeWidget(widget)
+        case let .lastUserMessage(id): return .items(try await engine.lastUserMessage(in: id).map { [$0] } ?? [])
+        case let .deleteMessage(id, item, sequence, queued):
+            try await engine.deleteMessage(item, in: id, sequence: sequence, queued: queued)
         case let .replySource(item, id): return .item(try await engine.replySource(item, in: id))
         case let .posts(before, limit, query):
             try ProjectJournal.checkPageSize(limit)
@@ -106,6 +121,8 @@ enum ProjectRPC: Codable, Sendable {
         case let .assign(ticket, id, prompt, parent):
             try await engine.assign(ticketID: ticket, to: id, prompt: prompt, from: parent)
         case .removeWorkspace(let id): try await engine.removeWorkspace(id)
+        case let .editQueued(message, id, original, text):
+            try await engine.editQueued(message, in: id, original: original, text: text)
         case let .removeQueued(message, id): try await engine.removeQueued(message, from: id)
         case .schedule(let schedule): try await engine.schedule(schedule)
         case .removeSchedule(let id): await engine.removeSchedule(id)
@@ -145,6 +162,7 @@ enum ProjectRPC: Codable, Sendable {
 
 enum ProjectReply: Codable, Sendable {
     case ok
+    case widgetRun(UUID), widgetOutput(String)
     case humanChat(HumanChatResponse)
     case snapshot(ProjectSnapshot), url(URL)
     case items([TranscriptItem]), item(TranscriptItem), posts([BoardPost]), post(BoardPost)

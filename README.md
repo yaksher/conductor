@@ -18,6 +18,8 @@ A native Mac workspace for running a team of local Codex threads. Talk to the co
 
 **Ticket edits make local Git commits automatically** under `.conductor/tasks/` on the primary checkout’s current branch. Each ticket has its own JSON file. Keep secrets out of tickets, assignments, shared notes, board messages and prompts. Model calls use your ChatGPT account allowance. Local execution still sends model inputs and tool results to Codex.
 
+Use the project picker’s **Remove from Projects** submenu to hide a folder from the list and Open Recent. Running work and the current view stay open. Use **Open Project** to add it back.
+
 Type **@** in a local agent chat or side chat to find files, folders, tickets and threads. Use arrows and Return or Tab to insert a reference, or Escape to dismiss. Paths are relative to that thread’s checkout. Select the lightning button on supported models to request Fast mode for future turns. Fast mode may use more credits.
 
 In Project Settings, choose **Schedules → Add schedule → Repeat → Every few minutes** to enter a whole-minute interval. You can also ask Conductor to create, list, update or delete scheduled prompts. Missed runs are combined when the project resumes.
@@ -30,7 +32,17 @@ In **Project Settings → Project → Available models**, choose which models ap
 
 Choose **Reset to automatic** to clear the project’s overrides, then **Save changes** to apply the result. If a saved worker or subagent default becomes unavailable, it returns to its fallback. You can choose a replacement default on the same settings page before saving.
 
+## Project widgets
+
+Ask Conductor to create a widget, for example “Add a checkmark button called Ready that lists ready tickets.” The project's buttons appear to the right of agent chat. Drag the divider to snap the strip closed, show icons, or show icons and names. The layout menu restores automatic sizing.
+
+For a local app build, open the project picker and choose **Project Widgets → Add Install App Widget**. Drag an app card from the conversation, a file from the inspector, or a Finder item onto the button. Review the source and destination before running it. The widget installs the specific signed bundle you provide into `/Applications`. It does not choose a build by date. The output lists the backup location when an existing copy is replaced.
+
+Widgets run zsh with your Mac permissions and can control this project. Review scripts before trusting them. Right-click a button to review its script, choose an input file, or remove it. See [widget scripting and permissions](docs/tools.md#project-widgets).
+
 ## Account usage
+
+Ask Conductor “How much usage is left?” or “Notify me when we reach 10% remaining.” You can also list or cancel pending [usage reminders](docs/usage.md#conductor-reminders).
 
 Click the gauge beside Settings to see Codex limits and local reset times. The gauge shows the percentage left in the most constrained current Codex window. Select a window to inspect its **Limit used** chart, or choose **Daily tokens** for account-wide counts where available. Hover over the chart or focus it and use the arrow keys to inspect values.
 
@@ -108,7 +120,13 @@ You can ask Conductor to [send a thread’s or worktree’s reports to a coordin
 
 While there are unfinished tickets, Luna checks the project 30 seconds after Conductor goes idle and every five minutes thereafter. Each check uses your signed-in account and requires the enabled `gpt-6-luna` model. Luna can read ticket and agent details and send one internal message to wake Conductor. Pausing the project stops checks.
 
-Pause stops new dispatches and requests interruption of active turns. Review any partial work before resuming. Closing the project window (⌘W) follows the same checks as quitting (⌘Q). Both stop local services by default. Turn on [Run Conductor in the background](docs/daemons.md) in **Global Settings** to keep work and multiplayer hosting active after you quit. The menu bar item lets you reopen Conductor and reconnect. Interrupted threads require explicit review and resume after restart. Schedules run while the project is open and the Mac is awake, with missed runs coalesced.
+Press **↑** in an empty desktop agent composer to edit your latest message. Right-click a prompt or answer and choose **Delete Message** to remove it from local history and search. Deleting a queued prompt cancels delivery. Sent prompts may still be part of the live Codex session. Attached files stay on disk.
+
+The desktop app remembers your reading position per thread and view. **Latest** resumes following new messages. Multiplayer channels remember their read counts on this Mac across connections.
+
+Hover over your message in a desktop agent thread and click the pencil, or right-click and choose **Edit Message**. **Save Changes** updates a queued message in place. **Send Revision** sends a new message with the original attachments and reply context. It preserves chat history and does not undo earlier actions.
+
+Pause stops new dispatches and requests interruption of active turns. **Resume Project** also releases threads you paused with **Pause Thread**. Agent-requested holds, stops and failures still require separate attention. Review any partial work before resuming. Closing the project window (⌘W) follows the same checks as quitting (⌘Q). Both stop local services by default. Turn on [Run Conductor in the background](docs/daemons.md) in **Global Settings** to keep work and multiplayer hosting active after you quit. The menu bar item lets you reopen Conductor and reconnect. Interrupted threads require explicit review and resume after restart. Schedules run while the project is open and the Mac is awake, with missed runs coalesced.
 
 Use the branch name in the title bar to review changes. A worker finishing typically moves its ticket to **Review**. Marking a prerequisite **Done** releases its dependents. Code integration is a separate decision. Inspect and commit the worker’s code before merging or cherry-picking its branch.
 

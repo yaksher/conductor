@@ -284,7 +284,7 @@ public struct Run: Codable, Hashable, Sendable {
 public struct Agent: Identifiable, Hashable, Codable, Sendable {
     public static let mainID = "main"
     // Codex persists the dynamic tools registered at thread creation.
-    static let currentToolset = 5
+    static let currentToolset = 7
     var multiplayerSession: String?
     var multiplayerJob: MultiplayerJob?
     public var id: String
@@ -311,6 +311,7 @@ public struct Agent: Identifiable, Hashable, Codable, Sendable {
     // Unlike an explicit pause, this never blocks newly runnable work.
     public enum CoordinatorPause: String, Codable, Sendable { case idle, waiting, blocked }
     public internal(set) var automaticPause: CoordinatorPause?
+    var pausedByButton: Bool?
     public var paused = false
     public var retired = false
     public var failure: String?
@@ -373,6 +374,8 @@ public struct ProjectState: Codable, Sendable {
     public internal(set) var paused = false
     public internal(set) var schedules: [ProjectSchedule] = []
     // Project-local and independent of user settings edits and multiplayer offers.
+    public internal(set) var widgets: [ProjectWidget]?
+    var usageReminders: [Int]?
     var reportRouting: ReportRouting?
     // Deliberately optional for journals written before multiplayer.
     var hostedProject: String?

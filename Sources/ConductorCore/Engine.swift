@@ -65,6 +65,7 @@ public actor ProjectEngine {
     let mailbox: ShellMailbox
     var state: ProjectState
     var tickets: [Ticket] { didSet { capacity.open = nil } }
+    var widgetRuns = [UUID: WidgetGrant]()
     var capacity = CapacityMonitor()
     var ticketByID: [String: Ticket]
     var connection: Connection = .offline

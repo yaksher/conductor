@@ -60,7 +60,7 @@ public final class ProjectClient: Sendable {
     private func dispatch(_ request: ProjectRPC) async throws -> ProjectReply {
         switch request {
         case .humanChat(_, .directory), .humanChat(_, .messages),
-             .snapshot, .history, .historyAfter, .search, .replySource, .posts, .inspect,
+             .snapshot, .history, .historyAfter, .search, .lastUserMessage, .replySource, .posts, .inspect,
              .markRead, .refreshUsage, .refreshDailyUsage:
             return try await invoke(request)
         default:
@@ -114,6 +114,29 @@ public final class ProjectClient: Sendable {
     private func transcript(_ request: ProjectRPC) async throws -> [TranscriptItem] {
         guard case .items(let items) = try await dispatch(request) else { throw Self.invalidReply }
         return items
+    }
+
+    package func installAppWidget() async throws { try await perform(.installAppWidget) }
+
+    package func beginWidget(_ widget: ProjectWidget) async throws -> UUID {
+        guard case .widgetRun(let run) = try await dispatch(.beginWidget(widget)) else { throw Self.invalidReply }
+        return run
+    }
+
+    package func endWidget(_ run: UUID) async throws { try await perform(.endWidget(run)) }
+    package func removeWidget(_ widget: ProjectWidget) async throws { try await perform(.removeWidget(widget)) }
+
+    package func widgetCall(_ run: UUID, name: String, args: JSONValue) async throws -> String {
+        guard case .widgetOutput(let result) = try await dispatch(.widgetCall(run, name, args)) else { throw Self.invalidReply }
+        return result
+    }
+
+    public func lastUserMessage(in id: String) async throws -> TranscriptItem? {
+        try await transcript(.lastUserMessage(id)).first
+    }
+
+    public func deleteMessage(_ row: TranscriptItem, queued: Bool) async throws {
+        try await perform(.deleteMessage(agentID: row.agentID, itemID: row.id, sequence: row.sequence, queued: queued))
     }
 
     public func replySource(_ itemID: String, in id: String) async throws -> TranscriptItem {
@@ -175,6 +198,10 @@ public final class ProjectClient: Sendable {
     }
 
     public func removeWorkspace(_ id: String) async throws { try await perform(.removeWorkspace(id)) }
+    public func editQueued(_ messageID: String, in id: String, original: String, text: String) async throws {
+        try await perform(.editQueued(messageID, agent: id, original: original, text: text))
+    }
+
     public func removeQueued(_ messageID: String, from id: String) async throws {
         try await perform(.removeQueued(messageID: messageID, from: id))
     }

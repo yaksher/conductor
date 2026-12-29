@@ -17,10 +17,25 @@ struct ProjectSheet: View {
         case .search: SearchSheet(project: project)
         case .schedule(let schedule): ScheduleSheet(project: project, existing: schedule)
         case .preview(let file, let root): HTMLPreview(file: file, root: root)
+        case .widget(let widget, let file, let review):
+            WidgetRunSheet(project: project, widget: widget, file: file, review: review)
         case .localCommand(let command): LocalCommandSheet(project: project, command: command)
         case .diff(let workspace): ChangesSheet(project: project, workspace: workspace)
         case .message(let to): PostSheet(project: project, targetID: to)
         case .multiplayer: MultiplayerSheet(project: project)
+        case .deleteMessage(let row, let queued):
+            SheetForm(title: queued ? "Delete queued message?" : "Delete message?",
+                      submit: "Delete", allowed: true, danger: true, action: {
+                try await project.client.deleteMessage(row, queued: queued)
+                project.didDelete(row)
+            }) {
+                Text(verbatim: row.text).lineLimit(4).foregroundStyle(Color.mutedInk)
+                Text(queued ? "This cancels delivery and removes the message from local chat history." :
+                     "This removes the message from local history and search. It can’t undo actions or remove context already sent to Codex.")
+                if !row.files.isEmpty { Text("Attached files will stay on disk.") }
+            }
+        case .editMessage(let row, let queued):
+            MessageEditSheet(project: project, row: row, queued: queued, text: row.text)
         case .freshSession(let agent):
             SheetForm(title: "Start a new Codex session?", submit: "Start New Session",
                       allowed: agent.canStartFreshSession, action: {
@@ -33,6 +48,35 @@ struct ProjectSheet: View {
                     .foregroundStyle(Color.mutedInk)
             }
         case .remove(let tree): RemoveSheet(project: project, tree: tree)
+        }
+    }
+}
+
+private struct MessageEditSheet: View {
+    let project: ProjectWindow
+    let row: TranscriptItem
+    let queued: Bool
+    @State var text: String
+
+    var body: some View {
+        let revised = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        SheetForm(title: queued ? "Edit queued message" : "Edit message",
+                  submit: queued ? "Save Changes" : "Send Revision",
+                  allowed: revised != row.text && (!revised.isEmpty || !row.files.isEmpty)) {
+            if queued {
+                try await project.client.editQueued(row.id, in: row.agentID, original: row.text, text: revised)
+            } else {
+                try await project.client.submit(revised, to: row.agentID, files: row.files, replyingTo: row.reply?.itemID)
+            }
+        } content: {
+            Text(queued ? "Your message will keep its place in the queue." :
+                 "This sends a new message. Earlier messages and completed actions stay unchanged.")
+                .foregroundStyle(Color.mutedInk)
+            MultilineEditor(text: $text, height: 180)
+            if !row.files.isEmpty {
+                Text("Attachments: " + row.files.map { $0.lastPathComponent }.joined(separator: ", "))
+                    .font(.callout).lineLimit(3)
+            }
         }
     }
 }
