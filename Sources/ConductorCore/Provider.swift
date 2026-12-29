@@ -261,6 +261,11 @@ actor CodexProvider: InferenceProvider {
             ]
         ]
         if embedded {
+            if settings.sandbox(for: agent) == .workspace {
+                params["runtimeWorkspaceRoots"] = [.string(config.directory.resolvingSymlinksInPath().path)]
+                // Legacy workspace-write config can also grant paths independently of runtime roots.
+                params["config"]["sandbox_workspace_write"] = ["writable_roots": []]
+            }
             params["config"]["agents"] = ["enabled": false]
             params["config"]["features"]["multi_agent_v2"] = false
         }
@@ -271,6 +276,24 @@ actor CodexProvider: InferenceProvider {
              "inputSchema": $0.schema, "deferLoading": false]
         })
         return params
+    }
+
+    static func confirmsWorkspace(_ response: JSONValue, expected: String) -> Bool {
+        func matches(_ value: JSONValue) -> Bool {
+            guard let path = value.string, path.hasPrefix("/"), !path.utf8.contains(0),
+                  let resolved = realpath(path, nil) else { return false }
+            defer { free(resolved) }
+            return String(validatingUTF8: resolved)?.utf8.elementsEqual(expected.utf8) == true
+        }
+        guard matches(response["cwd"]), let roots = response["runtimeWorkspaceRoots"].array,
+              roots.count == 1, matches(roots[0]) else { return false }
+        // Implicit temp grants are flags, not additional workspace roots.
+        let policy = response["sandbox"]
+        switch policy["type"] {
+        case "readOnly": return true
+        case "workspaceWrite": return policy["writableRoots"].array?.allSatisfy(matches) == true
+        default: return false
+        }
     }
 
     func open(_ config: ThreadConfiguration) async throws -> ThreadSession {
@@ -297,6 +320,11 @@ actor CodexProvider: InferenceProvider {
             _ = try? await transport.call("thread/unsubscribe", params: ["threadId": .string(id)], timeout: 5)
             throw ConductorError("Codex did not confirm an ephemeral session. No message was sent.")
         }
+        if let expected = params["runtimeWorkspaceRoots"].array?.first?.string,
+           !Self.confirmsWorkspace(response, expected: expected) {
+            _ = try? await transport.call("thread/unsubscribe", params: ["threadId": .string(id)], timeout: 5)
+            throw ConductorError("Codex did not confirm the assigned workspace roots. No message was sent.")
+        }
         guard let cwd = response["cwd"].string,
               URL(fileURLWithPath: cwd).resolvingSymlinksInPath().path == config.directory.resolvingSymlinksInPath().path else {
             throw ConductorError("Codex returned a different working directory. Check the worktree before retrying.")
@@ -317,7 +345,8 @@ actor CodexProvider: InferenceProvider {
         return .array(input)
     }
 
-    static func turnParams(thread: String, message: DispatchMessage, prompt: String, config: ThreadConfiguration) -> JSONValue {
+    static func turnParams(thread: String, message: DispatchMessage, prompt: String, config: ThreadConfiguration,
+                           embedded: Bool = false) -> JSONValue {
         let settings = config.permissions
         let sandbox: JSONValue
         switch settings.sandbox(for: config.agent) {
@@ -333,6 +362,9 @@ actor CodexProvider: InferenceProvider {
             "approvalPolicy": settings.approvalPolicy, "approvalsReviewer": settings.reviewer,
             "sandboxPolicy": sandbox
         ]
+        if embedded, settings.sandbox(for: config.agent) == .workspace {
+            params["runtimeWorkspaceRoots"] = [.string(config.directory.resolvingSymlinksInPath().path)]
+        }
         if let model = config.agent.model.model { params["model"] = .string(model) }
         config.agent.model.applySpeed(to: &params)
         if let effort = config.agent.model.effort { params["effort"] = .string(effort) }
@@ -355,7 +387,8 @@ actor CodexProvider: InferenceProvider {
             _ = try await transport.call("thread/inject_items", params: Self.promptUpdate(thread: thread, prompt: rolePrompt))
             installedPrompts[thread] = rolePrompt
         }
-        let params = Self.turnParams(thread: thread, message: message, prompt: prompt, config: config)
+        let params = Self.turnParams(thread: thread, message: message, prompt: prompt, config: config,
+                                     embedded: transport.isEmbedded)
         let result = try await transport.call("turn/start", params: params)
         guard let id = result["turn"]["id"].string else { throw ConductorError("Missing Codex turn ID.") }
         return id
