@@ -1,0 +1,69 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+mode="${1-release}"
+if [[ $# -gt 1 || ( "$mode" != debug && "$mode" != release ) ]]; then
+    echo "Usage: scripts/build-metal.sh [debug|release]" >&2
+    exit 2
+fi
+
+build=(swift build --build-system swiftbuild --configuration "$mode")
+"${build[@]}" --product ConductorMetal
+"${build[@]}" --product conductorctl
+bin="$("${build[@]}" --show-bin-path)"
+
+mkdir -p dist/metal
+stage="$(mktemp -d dist/metal/.stage.XXXXXX)"
+trap 'rm -rf "$stage"' EXIT
+app="$stage/Conductor Metal.app"
+dest="dist/metal/Conductor Metal.app"
+mac="$app/Contents/MacOS"
+resources="$app/Contents/Resources"
+mkdir -p "$mac" "$resources"
+
+# Reuse version, minimum OS and privacy descriptions on a private copy.
+id=local.conductor.metal
+info="$app/Contents/Info.plist"
+cp Resources/Info.plist "$info"
+plutil -replace CFBundleName -string "Conductor Metal" "$info"
+plutil -replace CFBundleDisplayName -string "Conductor Metal" "$info"
+plutil -replace CFBundleIdentifier -string "$id" "$info"
+plutil -replace CFBundleExecutable -string ConductorMetal "$info"
+plutil -replace LSUIElement -bool false "$info"
+plutil -remove CFBundleDocumentTypes "$info"
+plutil -lint "$info"
+
+cp "$bin/ConductorMetal" "$bin/conductorctl" "$mac/"
+ditto "$bin/Conductor_ConductorCore.bundle" "$resources/Conductor_ConductorCore.bundle"
+swift scripts/AppIcon.swift "$stage/Conductor.iconset"
+iconutil -c icns -o "$resources/Conductor.icns" "$stage/Conductor.iconset"
+
+for executable in "$mac/ConductorMetal" "$mac/conductorctl"; do
+    links="$(otool -L "$executable")"
+    if grep -q '/SwiftUI.framework/' <<< "$links"; then
+        echo "Unexpected SwiftUI dependency in $executable" >&2
+        exit 1
+    fi
+done
+
+identity="${CODE_SIGN_IDENTITY:--}"
+codesign --force --sign "$identity" --identifier "$id.cli" "$mac/conductorctl"
+codesign --force --sign "$identity" "$app"
+codesign --verify --strict "$mac/conductorctl"
+codesign --verify --deep --strict "$app"
+
+if [[ -e "$dest" || -L "$dest" ]]; then
+    if [[ -L "$dest" || "$(plutil -extract CFBundleIdentifier raw "$dest/Contents/Info.plist")" != "$id" ]]; then
+        echo "Refusing to replace unrelated bundle at $dest" >&2
+        exit 1
+    fi
+    mv "$dest" "$stage/previous.app"
+fi
+if ! mv "$app" "$dest"; then
+    if [[ -d "$stage/previous.app" ]]; then
+        mv "$stage/previous.app" "$dest" || trap - EXIT
+    fi
+    exit 1
+fi
+echo "Built $(pwd)/$dest"
