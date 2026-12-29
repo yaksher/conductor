@@ -1,0 +1,14 @@
+{
+  "createdAt" : "2026-12-29T18:58:19.657Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Replace Desktop.projectMenu NSMenu with a style-matched attached expansion of the sidebar project row, independent of cursor. Use Sidebar.swift projectPicker as exact list and order: project names first, current check, folders, paths on hover, distinguish same names, Open Project, New Project, Remove from Projects (non-destructive submenu), Show in Finder, local Project Widgets (add install, ask, existing widget review), Project Settings, Mobile Control. Respect live/history/remote eligibility; no redundant general commands or threads in picker. Preserve live reopen via File and unrelated existing commands via menus. Adaptive Metal theme light/dark, solid geometry, hover, bounded scrolling, keyboard navigation/escape, outside click dismissal, focus restoration, resize and hidden sidebar File invocation. New MetalProjectPicker* + minimal shell hooks. Coordinate Desktop/Scene/Surface seams with phone-metal. Tests and offline screenshots in both modes, real GPU-backed UI, no live project.",
+  "id" : "metal-picker",
+  "labels" : [
+
+  ],
+  "status" : "todo",
+  "title" : "Match Metal sidebar project switcher to SwiftUI actions in an attached expansion",
+  "updatedAt" : "2026-12-29T18:58:19.659Z"
+}
