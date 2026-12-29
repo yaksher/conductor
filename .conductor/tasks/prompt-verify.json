@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-931edce9-c61",
   "createdAt" : "2026-12-29T17:37:42.821Z",
   "dependencies" : [
     "prompt-template",
@@ -13,5 +14,5 @@
   "parentID" : "prompt-refresh",
   "status" : "todo",
   "title" : "Wire model template overrides and verify role prompts",
-  "updatedAt" : "2026-12-29T17:39:49.702Z"
+  "updatedAt" : "2026-12-29T17:43:07.511Z"
 }
