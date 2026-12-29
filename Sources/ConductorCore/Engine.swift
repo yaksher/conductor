@@ -83,6 +83,7 @@ public actor ProjectEngine {
     var sideWorkspaceUsers = [UUID: String]()
     let sideChatReply: @Sendable (SideChat) async throws -> String
     var provider: (any InferenceProvider)?
+    private var retiringProvider: Task<Void, Never>?
     var listener: Task<Void, Never>?
     var clock: Task<Void, Never>?
     var mailboxSource: DispatchSourceFileSystemObject?
@@ -231,6 +232,12 @@ public actor ProjectEngine {
 
 
     public func connect() async {
+        // Failure is visible immediately. Reconnect must still join the old
+        // provider, including failures while loading the initial account.
+        while let retirement = retiringProvider {
+            await retirement.value
+            if retiringProvider == retirement { retiringProvider = nil }
+        }
         guard !closing, connection != .connecting, provider == nil else { return }
         reconcileTicketQueues()
         if mailboxSource == nil { startLocalServices() }
@@ -317,7 +324,11 @@ public actor ProjectEngine {
             failRun(id, error: "Codex disconnected. Inspect the thread before resuming.")
         }
         publish()
-        await client?.stop()
+        if let client {
+            let retirement = Task { await client.stop() }
+            retiringProvider = retirement
+            await retirement.value
+        }
     }
 
     public func shutdown() async {
@@ -348,6 +359,7 @@ public actor ProjectEngine {
             try? await client?.respond(approval.id, result: approval.request.denial)
         }
         await client?.stop()
+        await retiringProvider?.value
         await review?.value
         for task in replies { await task.value }
         output.finish()

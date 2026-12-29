@@ -85,7 +85,7 @@ final class NativeCodexServer: CodexServer, Sendable {
                 return $0.closed
             }
             if cancelled {
-                _ = library.close(handle)
+                retire(handle)
             } else {
                 DispatchQueue.global(qos: .userInitiated).async(group: work) { [self] in read(handle) }
             }
@@ -140,8 +140,17 @@ final class NativeCodexServer: CodexServer, Sendable {
             defer { $0.handle = 0 }
             return $0.handle
         }
-        if handle != 0 { _ = library.close(handle) }
+        if handle != 0 { retire(handle) }
         sink.finish()
+    }
+
+    private func retire(_ handle: UInt64) {
+        _ = library.close(handle)
+        // The reader wakes before upstream has reaped its children. Include
+        // that cleanup in the same group even when close raced open.
+        writer.async(group: work) { [library] in
+            while library.waitForExit(handle, 1_000) == 1 {}
+        }
     }
 
     func waitForExit() async {

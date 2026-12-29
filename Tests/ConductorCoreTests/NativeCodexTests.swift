@@ -263,8 +263,13 @@ final class NativeCodexTests: XCTestCase {
         queues[i] = [NSMutableArray new];
         return i;
     }
+    static atomic_uint waits[32];
+    static atomic_bool retired[32];
     int32_t conductor_codex_wait_for_exit(uint64_t i, uint32_t timeout) {
+        if (!timeout) return atomic_load(&retired[i]) ? 0 : 1;
+        if (!atomic_fetch_add(&waits[i], 1)) return 1;
         [NSThread sleepForTimeInterval:0.1];
+        atomic_store(&retired[i], YES);
         return 0;
     }
     int32_t conductor_codex_close(uint64_t i) {
