@@ -7,6 +7,46 @@ protocol PhoneVault: Sendable {
     func clear() throws
 }
 
+/// Keep deletion intent outside the locked Keychain. The file's existence
+/// is the entire record, with no device identity, server or credentials.
+struct PhoneRemovalMarker: Sendable {
+    private let file: URL
+
+    init(directory: URL = .applicationSupportDirectory) {
+        file = directory.appending(path: "pending-pairing-removal")
+    }
+
+    func isPending() throws -> Bool {
+        do {
+            _ = try Data(contentsOf: file)
+            return true
+        } catch CocoaError.fileReadNoSuchFile {
+            return false
+        } catch {
+            throw PhoneClientError.storage
+        }
+    }
+
+    func begin() throws {
+        guard try !isPending() else { return }
+        do {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data().write(to: file, options: [.atomic, .noFileProtection])
+            var url = file
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try url.setResourceValues(values)
+        } catch {
+            throw PhoneClientError.storage
+        }
+    }
+
+    func finish() throws {
+        do { try FileManager.default.removeItem(at: file) }
+        catch { throw PhoneClientError.storage }
+    }
+}
+
 /// All tokens, deadlines, device and origin move together in one Keychain item.
 struct PhoneKeychain: PhoneVault {
     private var query: [String: Any] {

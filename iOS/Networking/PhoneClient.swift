@@ -105,6 +105,7 @@ actor PhoneClient: PhoneAPI, PhoneTerminalAPI {
     }
 
     private let vault: any PhoneVault
+    private let removalMarker: PhoneRemovalMarker
     private let transport: any PhoneTransport
     private let now: @Sendable () -> Date
     private var grant: Grant?
@@ -126,10 +127,12 @@ actor PhoneClient: PhoneAPI, PhoneTerminalAPI {
     private let cooldown: @Sendable () async -> Void
 
     init(vault: any PhoneVault = PhoneKeychain(), transport: any PhoneTransport = PhoneTLS(),
+         removalMarker: PhoneRemovalMarker = PhoneRemovalMarker(),
          now: @escaping @Sendable () -> Date = { Date() },
          cooldown: @escaping @Sendable () async -> Void = { try? await Task.sleep(for: .seconds(1)) }) {
         self.cooldown = cooldown
         self.vault = vault
+        self.removalMarker = removalMarker
         self.transport = transport
         self.now = now
     }
@@ -137,7 +140,7 @@ actor PhoneClient: PhoneAPI, PhoneTerminalAPI {
     func info() -> PhoneConnection? { grant?.info }
 
     func restore() throws -> String? {
-        if removalPending {
+        if try removalPending || removalMarker.isPending() {
             try disconnect()
             return nil
         }
@@ -162,7 +165,7 @@ actor PhoneClient: PhoneAPI, PhoneTerminalAPI {
 
     func pair(origin: String, code: String, name: String) async throws {
         let host = try PhoneOrigin(origin)
-        if removalPending { try disconnect() }
+        if try removalPending || removalMarker.isPending() { try disconnect() }
         guard grant == nil else { throw PhoneClientError.rejected(409) }
         generation = UUID()
         let epoch = generation
@@ -215,7 +218,9 @@ actor PhoneClient: PhoneAPI, PhoneTerminalAPI {
         timer?.cancel()
         timer = nil
         removalPending = true
+        try removalMarker.begin()
         try vault.clear()
+        try removalMarker.finish()
         removalPending = false
     }
 
