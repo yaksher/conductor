@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-55c2ff1a-d2d",
   "createdAt" : "2026-12-29T17:42:30.849Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "metal-parity",
   "status" : "todo",
   "title" : "Restore working private side chat panel",
-  "updatedAt" : "2026-12-29T17:42:30.850Z"
+  "updatedAt" : "2026-12-29T17:42:40.026Z"
 }
