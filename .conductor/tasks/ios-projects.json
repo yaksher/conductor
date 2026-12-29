@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T18:45:13.994Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Own iOS/Projects/ and respective tests. Usage and capacity, pause/resume, thread links, searchable ticket detail and CRUD/status, board posting/replies, public DMs and tags, pagination and errors. Coordinate app/API/store.",
+  "id" : "ios-projects",
+  "labels" : [
+
+  ],
+  "parentID" : "phone-global",
+  "status" : "todo",
+  "title" : "Native overview tickets and board",
+  "updatedAt" : "2026-12-29T18:45:13.995Z"
+}

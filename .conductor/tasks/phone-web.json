@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T18:45:13.994Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Own MobileWeb/* assets, MobileWebTests and web tests. Support global pairing with explicit scoped project switch, automatic secure cookie rotation, no credentials in URLs except opt-in fragment consumed and erased, no broadening old grants, isolate all drafts/results. Coordinate auth/http.",
+  "id" : "phone-web",
+  "labels" : [
+
+  ],
+  "parentID" : "phone-global",
+  "status" : "todo",
+  "title" : "Preserve secure browser compatibility",
+  "updatedAt" : "2026-12-29T18:45:13.995Z"
+}

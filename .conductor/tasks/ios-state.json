@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T18:45:13.994Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Own iOS/State/ and respective tests. Publish typed store interface immediately. Project/session scoped state, refresh loop, paging, revisions, cancellation, stale response protection, errors, no lost-write replay, commands for all surfaces. Coordinate peers.",
+  "id" : "ios-state",
+  "labels" : [
+
+  ],
+  "parentID" : "phone-global",
+  "status" : "todo",
+  "title" : "Project-scoped observable state",
+  "updatedAt" : "2026-12-29T18:45:13.995Z"
+}

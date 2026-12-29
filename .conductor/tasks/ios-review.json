@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T18:45:13.994Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Own iOS/Review/ and respective tests. Explicit scoped approvals, verbatim command and cwd reason with control chars safe, stale invalidation, decline/allow once only when offered, no implicit grant. Coordinate chat/app/state.",
+  "id" : "ios-review",
+  "labels" : [
+
+  ],
+  "parentID" : "phone-global",
+  "status" : "todo",
+  "title" : "Native approval inbox and review",
+  "updatedAt" : "2026-12-29T18:45:13.995Z"
+}

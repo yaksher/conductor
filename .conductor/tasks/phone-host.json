@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T18:45:13.994Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Own ManagementMobile.swift ManagementMobileSession.swift, host and management integration excluding UI. Global client + listener, HostRegistry all open/background/new projects, opaque random per-device scope-bound project handles, isolated grants, no paths, stale invalidation. Publish APIs. Tests incl cross-project and revocation.",
+  "id" : "phone-host",
+  "labels" : [
+
+  ],
+  "parentID" : "phone-global",
+  "status" : "todo",
+  "title" : "One global listener and scoped project registry",
+  "updatedAt" : "2026-12-29T18:45:13.995Z"
+}

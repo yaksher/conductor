@@ -1,0 +1,16 @@
+{
+  "createdAt" : "2026-12-29T18:45:13.994Z",
+  "dependencies" : [
+    "metal-full",
+    "phone-host"
+  ],
+  "details" : "Match Mac global setup, consent, revocation and hosted lifecycle in Metal after branches combine.",
+  "id" : "phone-metal",
+  "labels" : [
+
+  ],
+  "parentID" : "phone-global",
+  "status" : "todo",
+  "title" : "Global controls in Metal",
+  "updatedAt" : "2026-12-29T18:45:13.995Z"
+}

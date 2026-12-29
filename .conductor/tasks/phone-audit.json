@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T18:45:13.994Z",
+  "dependencies" : [
+    "phone-integrate"
+  ],
+  "details" : "Fresh gpt-6.3-astra ultra thread independent of implementation. Defensive code review of full remote control changes, access controls, credentials, privacy, transport and tests. No offensive tooling or live systems. Resolve findings and reverify before closing.",
+  "id" : "phone-audit",
+  "labels" : [
+
+  ],
+  "parentID" : "phone-global",
+  "status" : "todo",
+  "title" : "Independent GPT-6.3 Astra Ultra defensive review",
+  "updatedAt" : "2026-12-29T18:45:13.995Z"
+}

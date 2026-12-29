@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T18:45:13.994Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Own SwiftUI Kit only and Kit tests. Make global phone controls accessible without a selected project, same listener shared across windows and status, clear current/future hosted project consent, revocation, TLS, QR code opt-in via fragment, separate approval opt-in. Coordinate host API, maintain background quit safety.",
+  "id" : "phone-mac",
+  "labels" : [
+
+  ],
+  "parentID" : "phone-global",
+  "status" : "todo",
+  "title" : "Mac-wide phone setup and consent",
+  "updatedAt" : "2026-12-29T18:45:13.995Z"
+}

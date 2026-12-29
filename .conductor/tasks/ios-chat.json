@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T18:45:13.994Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Own iOS/Chats/ + respective tests. Thread list/search/status, For You/full stream, selectable markdown/code, streaming, anchored history/paging, quote jump, controls, queue editing, configuration and agent creation. Coordinate store and composer.",
+  "id" : "ios-chat",
+  "labels" : [
+
+  ],
+  "parentID" : "phone-global",
+  "status" : "todo",
+  "title" : "Native agent and transcript workflows",
+  "updatedAt" : "2026-12-29T18:45:13.995Z"
+}

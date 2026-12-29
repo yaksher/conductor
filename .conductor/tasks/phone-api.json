@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T18:45:13.994Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Own MobileProtocol.swift MobileControl.swift + new MobileOperation* and focused tests. Extend bounded allowlisted API for project pause/resume, queue edit/remove, ticket create/edit/status/details, board post/DM, usage/capacity, model/effort/fast and dispatch where authorized. Preserve replay, revisions, approvals, roles, privacy. No raw RPC or arbitrary shell. Publish DTOs immediately to UI owners.",
+  "id" : "phone-api",
+  "labels" : [
+
+  ],
+  "parentID" : "phone-global",
+  "status" : "todo",
+  "title" : "Full phone project commands and shared DTOs",
+  "updatedAt" : "2026-12-29T18:45:13.995Z"
+}

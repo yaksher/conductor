@@ -1,0 +1,29 @@
+{
+  "createdAt" : "2026-12-29T18:45:13.994Z",
+  "dependencies" : [
+    "phone-auth",
+    "phone-http",
+    "phone-host",
+    "phone-api",
+    "phone-mac",
+    "phone-web",
+    "ios-app",
+    "ios-net",
+    "ios-state",
+    "ios-pair",
+    "ios-chat",
+    "ios-compose",
+    "ios-projects",
+    "ios-review",
+    "phone-metal"
+  ],
+  "details" : "Verify integrated service, app, TLS, token rotation, rate limiting and isolation offline with isolated fixtures. Build Mac and iOS. Update docs and tests.",
+  "id" : "phone-integrate",
+  "labels" : [
+
+  ],
+  "parentID" : "phone-global",
+  "status" : "todo",
+  "title" : "Combined remote integration and release validation",
+  "updatedAt" : "2026-12-29T18:45:13.995Z"
+}

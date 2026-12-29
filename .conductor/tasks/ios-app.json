@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T18:45:13.994Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Own iOS/project.yml, Xcode project, App/, resources, native navigation and project picker, iOS app integration, build/test/simulator screenshots. SwiftUI iOS 17+, XcodeGen installed. Include shared MobileProtocol.swift directly. Publish contracts promptly. Own Xcode builds. No production mock path.",
+  "id" : "ios-app",
+  "labels" : [
+
+  ],
+  "parentID" : "phone-global",
+  "status" : "todo",
+  "title" : "Native iPhone and iPad app and build",
+  "updatedAt" : "2026-12-29T18:45:13.995Z"
+}
