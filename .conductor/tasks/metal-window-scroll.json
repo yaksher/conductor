@@ -4,12 +4,12 @@
   "dependencies" : [
 
   ],
-  "details" : "P0. Main and side chat histories, human split conversations and thread sidebar. Preserve window controls and interaction. Verify GPU renders and signed Metal build.",
+  "details" : "Main and side chat histories, human split conversations and thread sidebar. Preserve window controls and interaction. User also requests rename Metal edition to Conductor in UI and bundle. Preserve internal identity, verify GPU renders and signed Metal build.",
   "id" : "metal-window-scroll",
   "labels" : [
 
   ],
   "status" : "inProgress",
-  "title" : "Show Metal scroll position and remove visible window title bar",
-  "updatedAt" : "2026-12-29T19:44:55.731Z"
+  "title" : "Remove title bar, add scroll position indicators and name the app Conductor",
+  "updatedAt" : "2026-12-29T19:46:39.750Z"
 }
