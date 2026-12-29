@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-02ea77ae-cda",
   "createdAt" : "2026-12-29T17:19:43.706Z",
   "dependencies" : [
     "rust-engine",
@@ -14,5 +15,5 @@
   "parentID" : "rust-agents",
   "status" : "todo",
   "title" : "Verify embedded agents and package opt-in build",
-  "updatedAt" : "2026-12-29T17:28:41.482Z"
+  "updatedAt" : "2026-12-29T17:31:09.642Z"
 }
