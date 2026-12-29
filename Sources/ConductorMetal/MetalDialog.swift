@@ -33,8 +33,25 @@ import ConductorCore
     }
 
     static func color(_ hex: Int) -> NSColor {
-        NSColor(srgbRed: CGFloat(hex >> 16 & 255)/255, green: CGFloat(hex >> 8 & 255)/255,
-                blue: CGFloat(hex & 255)/255, alpha: 1)
+        // Keep the canvas palette in dark mode. Native sheet controls follow
+        // the app preference, including changes made while Settings is open.
+        let light: Int
+        switch hex {
+        case ink: light = 0x19212d
+        case muted, 0xb6bfce: light = 0x526071
+        case faint: light = 0x617080
+        case accent: light = 0x007253
+        case dark: light = 0xffffff
+        case backplate: light = 0xf4f6f9
+        case line: light = 0xcbd2dc
+        case 0x12161e: light = 0xffffff
+        default: light = hex
+        }
+        return NSColor(name: nil) { appearance in
+            let value = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? hex : light
+            return NSColor(srgbRed: CGFloat(value >> 16 & 255)/255, green: CGFloat(value >> 8 & 255)/255,
+                           blue: CGFloat(value & 255)/255, alpha: 1)
+        }
     }
 
     init(_ title: String, _ detail: String = "", icon: String = "square.stack", width: CGFloat = 490) {
@@ -45,7 +62,6 @@ import ConductorCore
         sheet.title = title
         sheet.isReleasedWhenClosed = false
         sheet.hidesOnDeactivate = false
-        sheet.appearance = NSAppearance(named: .darkAqua)
         sheet.backgroundColor = Self.color(backplate)
         sheet.titleVisibility = .hidden
         sheet.titlebarAppearsTransparent = true
