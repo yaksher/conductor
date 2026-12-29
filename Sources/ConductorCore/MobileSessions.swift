@@ -22,6 +22,8 @@ public struct MobileDevice: Codable, Identifiable, Sendable, Equatable {
     public let duration: MobileSessionDuration
     public fileprivate(set) var expiresAt: Date
     public fileprivate(set) var lastSeen: Date
+    public let isNative: Bool
+    public fileprivate(set) var allowsTerminal = false
 }
 
 /// The listener authenticates before invoking either a local test session or
@@ -33,6 +35,13 @@ protocol MobileAuthority: AnyObject, Sendable {
     func projects() async -> Data
     func handle(_ data: Data, project: UUID, imageSubmission: Bool) async -> Data
 }
+
+protocol MobileTerminalGrant: AnyObject, Sendable {
+    func invalidate()
+    func handle(_ data: Data) async -> Data
+}
+
+extension MobileTerminalSession: MobileTerminalGrant {}
 
 private final class LocalMobileAuthority: MobileAuthority {
     let control: MobileControlSession
@@ -71,7 +80,7 @@ final class MobileSessions {
     private final class Session {
         var device: MobileDevice
         let control: any MobileAuthority
-        let native: Bool
+        var terminal: (any MobileTerminalGrant)?
         var access: SHA256.Digest
         var refresh: SHA256.Digest
         var spent = MobileSpentTokens()
@@ -81,9 +90,8 @@ final class MobileSessions {
         var requests = Set<UUID>()
         var expiry: Task<Void, Never>?
 
-        init(device: MobileDevice, control: any MobileAuthority, native: Bool,
+        init(device: MobileDevice, control: any MobileAuthority,
              grant: MobileTokenGrant, instant: ContinuousClock.Instant) {
-            self.native = native
             access = MobileTokenGrant.digest(grant.access_token)
             refresh = MobileTokenGrant.digest(grant.refresh_token)
             accessExpiry = device.pairedAt.addingTimeInterval(Double(grant.expires_in))
@@ -95,6 +103,7 @@ final class MobileSessions {
 
         func invalidate() {
             expiry?.cancel()
+            terminal?.invalidate()
             control.invalidate()
         }
     }
@@ -152,6 +161,17 @@ final class MobileSessions {
         pending = nil
     }
 
+    /// Called exclusively by the Mac control plane. A new grant starts empty.
+    func setTerminal(_ allowed: Bool, for id: UUID,
+                     makeTerminal: () -> any MobileTerminalGrant = { MobileTerminalSession() }) throws {
+        expire()
+        guard let session = sessions[id], session.device.isNative else { throw MobileHTTPError.forbidden }
+        guard session.device.allowsTerminal != allowed else { return }
+        session.terminal?.invalidate()
+        session.terminal = allowed ? makeTerminal() : nil
+        session.device.allowsTerminal = allowed
+    }
+
     func revoke(_ id: UUID) {
         sessions.removeValue(forKey: id)?.invalidate()
     }
@@ -201,9 +221,10 @@ final class MobileSessions {
         pending = nil
         let date = now()
         let device = MobileDevice(id: UUID(), name: name, pairedAt: date, duration: challenge.duration,
-                                  expiresAt: date.addingTimeInterval(Double(challenge.duration.seconds)), lastSeen: date)
+                                  expiresAt: date.addingTimeInterval(Double(challenge.duration.seconds)), lastSeen: date,
+                                  isNative: request.isNative)
         let tokens = MobileTokenGrant(deviceID: device.id, refresh_expires_in: device.duration.seconds)
-        let session = Session(device: device, control: challenge.control, native: request.isNative,
+        let session = Session(device: device, control: challenge.control,
                               grant: tokens, instant: limiter.now())
         guard session.control.valid else {
             session.invalidate()
@@ -221,7 +242,7 @@ final class MobileSessions {
             try? await Task.sleep(until: deadline, clock: .continuous)
             if !Task.isCancelled { self?.revoke(id) }
         }
-        if session.native { return .init(body: try JSONEncoder().encode(tokens)) }
+        if session.device.isNative { return .init(body: try JSONEncoder().encode(tokens)) }
         var response = Self.info(session.device, remaining: tokens.expires_in)
         response.setCookie = Self.cookie(MobileHTTPResponse.cookie, tokens.access_token, seconds: tokens.expires_in)
         response.setRefreshCookie = Self.cookie(MobileHTTPResponse.refreshCookie, tokens.refresh_token,
@@ -252,7 +273,7 @@ final class MobileSessions {
         let bootstrap = request.path == "/session" && !request.isNative
         let refresh = bootstrap ? request.refreshToken.map(MobileTokenGrant.digest) : nil
         guard let session = sessions.values.first(where: {
-            $0.native == request.isNative &&
+            $0.device.isNative == request.isNative &&
             (request.deviceID == $0.device.id || (bootstrap && request.headers["x-mobile-device"] == nil)) &&
             (hasAccess($0, access) || ($0.refresh == refresh && !$0.spent.contains($0.refresh)))
         }) else {
@@ -270,7 +291,7 @@ final class MobileSessions {
     }
 
     private func renew(_ request: MobileHTTPRequest) async throws -> MobileHTTPResponse {
-        guard let id = request.deviceID, let session = sessions[id], session.native == request.isNative,
+        guard let id = request.deviceID, let session = sessions[id], session.device.isNative == request.isNative,
               let token = request.refreshToken else { throw MobileHTTPError.unauthorized }
         let digest = MobileTokenGrant.digest(token)
         // Check reuse before the request ledger: even an exact replay
@@ -321,10 +342,10 @@ final class MobileSessions {
             return try await pair(request)
         }
         let images = request.path == MobileHTTPRequest.imagePath
-        guard images || ["/session", "/renew", "/logout", "/projects", "/api"].contains(request.path)
+        guard images || ["/session", "/renew", "/logout", "/projects", "/api", "/terminal"].contains(request.path)
         else { throw MobileHTTPError.missing }
         if request.path == "/renew" { try limiter.attempt() }
-        if request.path != "/api", !images {
+        if request.path != "/api", request.path != "/terminal", !images {
             guard let fields = try? JSONDecoder().decode([String: String].self, from: request.body),
                   fields.isEmpty else { throw MobileHTTPError.invalid }
         }
@@ -335,7 +356,7 @@ final class MobileSessions {
         case "/logout":
             revoke(session.device.id)
             var response = MobileHTTPResponse(body: Data("{}".utf8))
-            if !session.native {
+            if !session.device.isNative {
                 response.setCookie = Self.cookie(MobileHTTPResponse.cookie, "", seconds: 0)
                 response.setRefreshCookie = Self.cookie(MobileHTTPResponse.refreshCookie, "", seconds: 0)
             }
@@ -347,7 +368,12 @@ final class MobileSessions {
             return Self.info(session.device, remaining: max(0, remaining))
         default:
             let body: Data
-            if request.path == "/projects" {
+            if request.path == "/terminal" {
+                guard request.isNative, session.device.isNative, request.projectID == nil,
+                      let terminal = session.terminal, !Task.isCancelled else { throw MobileHTTPError.forbidden }
+                body = await terminal.handle(request.body)
+                guard session.terminal === terminal else { throw MobileHTTPError.forbidden }
+            } else if request.path == "/projects" {
                 body = await session.control.projects()
             } else {
                 guard let project = request.projectID else { throw MobileHTTPError.forbidden }

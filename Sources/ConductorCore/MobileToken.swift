@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 /// One process-wide budget, independent of source address, client and route.
-/// The listener holds the Mac-wide exclusive lock for its entire lifetime.
+/// The listener holds the app-family exclusive lock for its entire lifetime.
 @MainActor
 final class MobileTokenLimiter {
     static let shared = MobileTokenLimiter()

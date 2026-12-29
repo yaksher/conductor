@@ -4,7 +4,7 @@ import XCTest
 
 @MainActor
 final class MobileTokenTests: XCTestCase {
-    private final class Authority: MobileAuthority, @unchecked Sendable {
+    private final class Authority: MobileAuthority, MobileTerminalGrant, @unchecked Sendable {
         let project = UUID()
         private let lock = NSLock()
         private var active = true
@@ -14,6 +14,10 @@ final class MobileTokenTests: XCTestCase {
         func canPair() async -> Bool {
             await duringCheck?()
             return valid
+        }
+        func handle(_ data: Data) async -> Data {
+            await duringCheck?()
+            return data
         }
         func projects() async -> Data { Data("{}".utf8) }
         func handle(_ data: Data, project: UUID, imageSubmission: Bool) async -> Data {
@@ -162,6 +166,78 @@ final class MobileTokenTests: XCTestCase {
         instant += .seconds(604800 - 900)
         await reject(request("/renew", grant.refresh_token, id), .unauthorized)
         XCTAssertTrue(sessions.devices.isEmpty)
+    }
+
+    func testTerminalRequiresNativeGrantAndSurvivesOnlyValidRotation() async throws {
+        let grant = try JSONDecoder().decode(Grant.self, from: await pair().body)
+        let id = grant.deviceID
+        XCTAssertTrue(try XCTUnwrap(sessions.devices.first).isNative)
+        XCTAssertFalse(try XCTUnwrap(sessions.devices.first).allowsTerminal)
+        await reject(request("/terminal", grant.access_token, id), .forbidden)
+        let terminal = Authority()
+        try sessions.setTerminal(true, for: id) { terminal }
+        XCTAssertTrue(try XCTUnwrap(sessions.devices.first).allowsTerminal)
+        let command = request("/terminal", grant.access_token, id)
+        _ = try await sessions.respond(command)
+        await reject(command, .replay)
+        instant += .seconds(1)
+        let renewal = request("/renew", grant.refresh_token, id)
+        let rotated = try JSONDecoder().decode(Grant.self, from: await sessions.respond(renewal).body)
+        _ = try await sessions.respond(request("/terminal", rotated.access_token, id))
+        XCTAssertTrue(terminal.valid)
+        instant += .seconds(1)
+        await reject(renewal, .unauthorized)
+        XCTAssertFalse(terminal.valid)
+        XCTAssertThrowsError(try sessions.setTerminal(true, for: id))
+    }
+
+    func testTerminalRevocationWhileHandlingRequestAndExpiry() async throws {
+        let grant = try JSONDecoder().decode(Grant.self, from: await pair().body)
+        let id = grant.deviceID
+        let terminal = Authority()
+        try sessions.setTerminal(true, for: id) { terminal }
+        terminal.duringCheck = { [unowned self] in
+            do { try self.sessions.setTerminal(false, for: id) }
+            catch { XCTFail("Revocation failed") }
+        }
+        await reject(request("/terminal", grant.access_token, id), .forbidden)
+        XCTAssertFalse(terminal.valid)
+        XCTAssertFalse(try XCTUnwrap(sessions.devices.first).allowsTerminal)
+        let replacement = Authority()
+        try sessions.setTerminal(true, for: id) { replacement }
+        instant += .seconds(604800)
+        XCTAssertTrue(sessions.devices.isEmpty)
+        XCTAssertFalse(replacement.valid)
+    }
+
+    func testTerminalTeardownOnSessionEnd() async throws {
+        enum End: CaseIterable { case logout, revoke, stop, hostLost }
+        for reason in End.allCases {
+            instant += .seconds(1)
+            let host = Authority()
+            let code = try sessions.issuePairing(for: host).code
+            let response = try await sessions.respond(request("/pair", body: #"{"name":"Fixture","code":"\#(code)"}"#))
+            let grant = try JSONDecoder().decode(Grant.self, from: response.body)
+            let terminal = Authority()
+            try sessions.setTerminal(true, for: grant.deviceID) { terminal }
+            switch reason {
+            case .logout: _ = try await sessions.respond(request("/logout", grant.access_token, grant.deviceID))
+            case .revoke: sessions.revoke(grant.deviceID)
+            case .stop: sessions.stop()
+            case .hostLost: host.invalidate()
+            }
+            XCTAssertTrue(sessions.devices.isEmpty)
+            XCTAssertFalse(terminal.valid)
+        }
+    }
+
+    func testWebCannotEnableOrUseTerminalEvenWithoutHTTPValidation() async throws {
+        let response = try await pair(native: false)
+        let device = try XCTUnwrap(sessions.devices.first)
+        XCTAssertFalse(device.isNative)
+        XCTAssertThrowsError(try sessions.setTerminal(true, for: device.id) { Authority() })
+        let cookie = String(try XCTUnwrap(response.setCookie).prefix { $0 != ";" })
+        await reject(request("/terminal", cookie, device.id, native: false), .forbidden)
     }
 
     func testWebRenewalKeepsSecretsOutOfJSON() async throws {
