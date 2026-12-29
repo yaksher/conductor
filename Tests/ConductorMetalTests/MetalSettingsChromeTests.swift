@@ -36,7 +36,18 @@ final class MetalSettingsChromeTests: XCTestCase {
             if let path = ProcessInfo.processInfo.environment["CONDUCTOR_CAPTURE_DIR"] {
                 let directory = URL(fileURLWithPath: path)
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                try png.write(to: directory.appending(path: "settings-\(page)-\(mode).png"))
+                let file = "settings-\(page)-\(mode)"
+                try png.write(to: directory.appending(path: file + ".png"))
+                // The field editor and multiline text views stay native for IME and selection.
+                let context = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: pixels))
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = context
+                root.effectiveAppearance.performAsCurrentDrawingAppearance {
+                    root.displayIgnoringOpacity(root.bounds, in: context)
+                }
+                NSGraphicsContext.restoreGraphicsState()
+                let composite = try XCTUnwrap(pixels.representation(using: .png, properties: [:]))
+                try composite.write(to: directory.appending(path: file + "-composite.png"))
             }
         }
     }
