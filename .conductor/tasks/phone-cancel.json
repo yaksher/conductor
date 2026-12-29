@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T19:12:35.810Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0 audit remediation for Standard status loss, pending cancellation, failed stop and lost issuance.",
+  "id" : "phone-cancel",
+  "labels" : [
+
+  ],
+  "parentID" : "phone-global",
+  "status" : "todo",
+  "title" : "Keep pairing cancellation visible and recoverable after failures",
+  "updatedAt" : "2026-12-29T19:12:35.811Z"
+}

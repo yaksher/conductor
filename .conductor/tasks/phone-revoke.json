@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T19:12:35.810Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0 audit remediation with dropped revoke and suspended operation fixtures.",
+  "id" : "phone-revoke",
+  "labels" : [
+
+  ],
+  "parentID" : "phone-global",
+  "status" : "todo",
+  "title" : "Confirm host revocations and fail closed on lost IPC",
+  "updatedAt" : "2026-12-29T19:12:35.811Z"
+}
