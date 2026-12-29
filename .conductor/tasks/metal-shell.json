@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-dfe0f1f8-657",
   "createdAt" : "2026-12-29T17:39:20.260Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "metal-parity",
   "status" : "todo",
   "title" : "Metal navigation shell, tabs and sidebars",
-  "updatedAt" : "2026-12-29T17:39:20.261Z"
+  "updatedAt" : "2026-12-29T17:39:29.951Z"
 }
