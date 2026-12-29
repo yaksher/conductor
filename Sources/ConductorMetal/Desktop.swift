@@ -7,10 +7,11 @@ import ConductorCore
     var view: Surface!
     static func main() {
         let app = NSApplication.shared
+        MetalPreferenceImport.onLaunch(bundleID: Bundle.main.bundleIdentifier, arguments: CommandLine.arguments)
         MetalSettingsDefaults.applyAppearance()
         let delegate = Desktop()
         do {
-            guard let gpu = MTLCreateSystemDefaultDevice() else { throw ConductorError("Conductor Metal requires a Metal-capable GPU.") }
+            guard let gpu = MTLCreateSystemDefaultDevice() else { throw ConductorError("Conductor requires a Metal-capable GPU.") }
             delegate.view = try Surface(canvas: Canvas(gpu))
             if let i = CommandLine.arguments.firstIndex(of:"--benchmark") {
                 try delegate.view.benchmark(CommandLine.arguments.dropFirst(i+1).first)
@@ -24,7 +25,7 @@ import ConductorCore
                 app.setActivationPolicy(.regular)
                 let host = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 240),
                                     styleMask: [.titled], backing: .buffered, defer: false)
-                host.title = "Conductor Metal"
+                host.title = "Conductor"
                 host.center()
                 host.makeKeyAndOrderFront(nil)
                 app.activate(ignoringOtherApps: true)
@@ -100,17 +101,26 @@ import ConductorCore
     var historyPaths = Set<String>()
     var preferences = UserDefaults.standard
 
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        NSWindow.allowsAutomaticWindowTabbing = false
-        installMenus()
-        window = NSWindow(contentRect: view.frame, styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                          backing: .buffered, defer: false)
-        window.title = "Conductor Metal"
-        installUsageRefresh()
+    static func makeWindow(for view: Surface) -> NSWindow {
+        let window = NSWindow(contentRect: view.frame,
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                              backing: .buffered, defer: false)
+        window.title = "Conductor"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
         window.contentMinSize = NSSize(width: 650, height: 560)
         window.isReleasedWhenClosed = false
         window.acceptsMouseMovedEvents = true
         window.contentView = view
+        return window
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSWindow.allowsAutomaticWindowTabbing = false
+        installMenus()
+        window = Self.makeWindow(for: view)
+        installUsageRefresh()
         window.delegate = self
         window.center()
         window.setFrameAutosaveName("ConductorMetalWindow")
@@ -248,7 +258,9 @@ import ConductorCore
             view.canvas.selection.clear()
             view.filtered.toggle()
             prepareReadingPosition()
-            preferences.set(!view.filtered, forKey: "metal.fullStream")
+            if let location {
+                preferences.set(view.filtered ? "forYou" : "fullStream", forKey: "conductorStream." + location.id)
+            }
             session?.reload()
         case .latest: if view.page == .thread { restoringAnchor = nil; view.items.latest(); view.refresh() }
         case .sidebar:
@@ -309,7 +321,9 @@ import ConductorCore
         if let hidden = preferences.stringArray(forKey: "hiddenProjects"), hidden.contains(folder.id) {
             preferences.set(hidden.filter { $0 != folder.id }, forKey: "hiddenProjects")
         }
-        view.recent = [folder.id] + view.recent.filter { $0 != folder.id }.prefix(11)
+        // Keep both editions’ recent projects through the first automatic reopen.
+        let capacity = max(12, view.recent.count)
+        view.recent = [folder.id] + view.recent.filter { $0 != folder.id }.prefix(capacity-1)
         if history { historyPaths.insert(folder.id) } else { historyPaths.remove(folder.id) }
         historyPaths.formIntersection(view.recent)
         preferences.set(view.recent, forKey: "metal.recent")
@@ -326,7 +340,7 @@ import ConductorCore
                     if !history {
                         if next.storage == ProjectLocation(root: next.root).storage {
                             guard ConductorInstallation.appURL != nil else {
-                                return notify("Use the signed Conductor Metal app to open live projects.")
+                                return notify("Use the signed Conductor app to open live projects.")
                             }
                             startHosting()
                         }
@@ -380,6 +394,7 @@ import ConductorCore
                 notice?.cancel()
                 if let next, let candidate {
                     view.projectName = next.name
+                    view.filtered = MetalPreferenceImport.filtered(project: next.id, defaults: preferences)
                     remember(next, history: view.preview)
                     prepareReadingPosition()
                     candidate.start(snapshot)
@@ -398,7 +413,7 @@ import ConductorCore
                     }
                 } else { restoringAnchor = nil; view.loadSample() }
                 restoreDraft()
-                window.title = view.projectName + (view.preview ? " — History" : "") + " — Conductor Metal"
+                window.title = view.projectName + (view.preview ? " — History" : "") + " — Conductor"
             } catch { notify(error.localizedDescription) }
         }
     }
@@ -635,12 +650,12 @@ import ConductorCore
             bar.addItem(withTitle: title, action: nil, keyEquivalent: "").submenu = menu
             return menu
         }
-        let app = submenu("Conductor Metal")
+        let app = submenu("Conductor")
         add(app, "Project Settings…", .settings, ",")
         add(app, "Global Settings…", .globalSettings, ",", [.command, .option])
         app.addItem(.separator())
-        app.addItem(withTitle: "Hide Conductor Metal", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
-        app.addItem(withTitle: "Quit Conductor Metal", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        app.addItem(withTitle: "Hide Conductor", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        app.addItem(withTitle: "Quit Conductor", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let file = submenu("File")
         add(file, "New Project…", .setup, "n", [.command, .shift])
         add(file, "Open Project…", .open, "o")

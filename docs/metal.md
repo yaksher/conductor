@@ -1,6 +1,6 @@
-# Conductor Metal experiment
+# Conductor with the Metal renderer
 
-Conductor Metal is an experimental AppKit and Metal frontend for ConductorCore. Start with the demo to try the renderer without opening a real project. Use the standard app for established workflows.
+This edition of Conductor is an experimental AppKit and Metal frontend for ConductorCore. Start with the demo to try the renderer without opening a real project. Use the standard app for established workflows.
 
 ## Build locally
 
@@ -8,7 +8,7 @@ Use macOS 14 or later, a Metal-capable Mac, Rust stable via rustup and a recent 
 
 ```sh
 scripts/build-metal.sh
-app="$PWD/dist/metal/Conductor Metal.app"
+app="$PWD/dist/metal/Conductor.app"
 metal="$app/Contents/MacOS/ConductorMetal"
 codesign --verify --deep --strict "$app"
 ```
@@ -31,6 +31,14 @@ Run one command at a time in the same shell. Quit the interactive demo before st
 
 The demo uses a synthetic conversation with 10,000 messages. Try scrolling away from the latest message and resizing the window. The benchmark renders offscreen, prints frame timings and exits. It still needs Metal and a graphical macOS session. The optional argument is a file prefix in an existing writable directory. The example writes `conductor-metal-home.png` and `conductor-metal.png`, replacing files with those names. Timings describe this workload on the current machine.
 
+## Switch from the standard app
+
+On the first launch of the bundled app, Conductor copies compatible preferences from the standard edition. Demo and benchmark runs skip this step. The standard app’s preferences stay intact. Existing choices in the Metal edition take priority, including history-only projects. Recent projects from both editions appear together, with existing Metal entries first. Removing a project or clearing an imported preference later is permanent unless you add it again.
+
+The transfer includes appearance, new-project prompts and turn limits, sidebar width, chat expansion, widget rail layout, human chat read counts, and the main window position when available. Each project remembers its own **For You** or **Full Stream** selection. Compatible local reading positions reopen at the saved message. Pixel offsets and ambiguous last-message bookmarks are skipped.
+
+Both editions already use the same project settings, journals and usage history. The transfer does not copy credentials, device access, approvals, widget trust, active sessions or login item registration. Review background operation separately for this copy of Conductor.
+
 ## Open a project
 
 Replace the example path with the folder of an existing project. Choose one mode.
@@ -47,7 +55,7 @@ Metal authenticates peers from the same app bundle and uses separate local socke
 
 ### Keep a project running after quit
 
-In **Global Settings**, turn on **Run Conductor in the background**. Metal uses its own login item (`local.conductor.metal.menu`). Approve it in macOS Login Items if prompted. Wait until the menu reports that both services are running before quitting. Use **Open Conductor Metal** in the menu to reconnect. **Background Settings…** opens the controls for the same app copy. See [background operation](daemons.md) for recovery, shutdown and limits.
+In **Global Settings**, turn on **Run Conductor in the background**. Metal uses its own login item (`local.conductor.metal.menu`). Approve it in macOS Login Items if prompted. Wait until the menu reports that both services are running before quitting. Use **Open Conductor** in the menu to reconnect. **Background Settings…** opens the controls for the same app copy. See [background operation](daemons.md) for recovery, shutdown and limits.
 
 macOS may request access to protected folders such as Desktop, Documents or Downloads. Grant access only for folders you intend to use. Live agent work requires Git, ChatGPT sign-in and network access. Commands can change files according to the configured permissions. Review command and folder access requests before approving them. Demo and benchmark runs need no Codex login or model calls.
 
@@ -88,7 +96,7 @@ Use **File → Multiplayer** to host or join a session. Hosting defaults to loop
 After a release build, run the following offline lifecycle check from the repository root.
 
 ```sh
-scripts/test-daemons.sh release "dist/metal/Conductor Metal.app" --offline
+scripts/test-daemons.sh release "dist/metal/Conductor.app" --offline
 ```
 
 Use `debug` for a debug build. The probe signs temporary clients, opens a disposable Git project twice, checks event delivery and the writer lock, then verifies menu handoff, reconnection and a cold start with the original helpers. It skips network listeners, pairing, login registration and model calls. Omitting `--offline` runs the additional loopback listener checks described in [daemon verification](daemons.md#verification).

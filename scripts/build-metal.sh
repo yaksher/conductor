@@ -21,8 +21,8 @@ bin="$("${build[@]}" --show-bin-path)"
 mkdir -p "$out"
 stage="$(mktemp -d "$out"/.stage.XXXXXX)"
 trap 'rm -rf "$stage"' EXIT
-app="$stage/Conductor Metal.app"
-dest="$out/Conductor Metal.app"
+app="$stage/Conductor.app"
+dest="$out/Conductor.app"
 mac="$app/Contents/MacOS"
 resources="$app/Contents/Resources"
 agents="$app/Contents/Library/LaunchAgents"
@@ -32,11 +32,14 @@ mkdir -p "$mac" "$resources" "$agents"
 id=local.conductor.metal
 info="$app/Contents/Info.plist"
 cp Resources/Info.plist "$info"
-plutil -replace CFBundleName -string "Conductor Metal" "$info"
-plutil -replace CFBundleDisplayName -string "Conductor Metal" "$info"
+plutil -replace CFBundleName -string "Conductor" "$info"
+plutil -replace CFBundleDisplayName -string "Conductor" "$info"
 plutil -replace CFBundleIdentifier -string "$id" "$info"
 plutil -replace CFBundleExecutable -string ConductorMetal "$info"
 plutil -lint "$info"
+for key in CFBundleName CFBundleDisplayName; do
+    [[ "$(plutil -extract "$key" raw "$info")" == Conductor ]]
+done
 
 menu="$id.menu.plist"
 plutil -lint "Resources/LaunchAgents/$menu"

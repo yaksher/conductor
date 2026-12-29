@@ -190,20 +190,22 @@ extension Surface {
     }
 
     private func drawHeader(_ rect: Rect) {
-        let available = rect.width - (sideWidth > 0 ? 21 : 83)
+        let inset = sideWidth > 0 ? 21 : max(12, windowButtonInset)
+        let available = rect.width - (sideWidth > 0 ? inset : inset + 71)
         let compact = available < 680
         let mainThread = page == .thread && selected == Agent.mainID
-        let narrow = available < 465 && mainThread
+        let narrow = (mainThread && available < 465) || available < 300
         let gap: CGFloat = compact ? 3 : 7
-        var left = rect.minX + (sideWidth > 0 ? 21 : 12)
+        let iconWidth: CGFloat = available < 210 ? 22 : 27
+        var left = rect.minX + inset
         var right = rect.maxX - 16
         func leading(_ action: Action, _ icon: String) {
-            button(Rect(x: left, y: 10, width: 27, height: 29), action, "", icon, tint: muted)
-            left += 27+gap
+            button(Rect(x: left, y: 10, width: iconWidth, height: 29), action, "", icon, tint: muted)
+            left += iconWidth+gap
         }
         func trailing(_ action: Action, _ icon: String, tint: MetalColor = muted) {
-            right -= 27
-            button(Rect(x: right, y: 10, width: 27, height: 29), action, "", icon, tint: tint)
+            right -= iconWidth
+            button(Rect(x: right, y: 10, width: iconWidth, height: 29), action, "", icon, tint: tint)
             right -= gap
         }
         canvas.box(Rect(x: rect.minX, y: 48, width: rect.width, height: 1), line)
@@ -334,7 +336,8 @@ extension Surface {
         canvas.box(Rect(x:17,y:241,width:width-34,height:1),line)
         let top: CGFloat = 254
         let end = h - (snapshot.approvals.isEmpty ? 53 : 99)
-        canvas.clip = Rect(x:0,y:top,width:width-2,height:max(1,end-top))
+        let viewport = Rect(x: 0, y: top, width: width, height: max(1, end-top))
+        canvas.clip = viewport.insetBy(dx: 2, dy: 0)
         var y = top-sideScroll
         func agentRow(_ agent: Agent, indent: CGFloat = 0) {
             let height: CGFloat = agent.role == .conductor ? 34 : 31
@@ -397,6 +400,7 @@ extension Surface {
         }
         sideLimit = max(0,y+sideScroll+20-end)
         if sideScroll > sideLimit { sideScroll = sideLimit; refresh() }
+        canvas.scrollIndicator(in: viewport, offset: sideScroll, limit: sideLimit)
         canvas.clip = Rect(origin:.zero,size:canvas.size)
         if let approval = snapshot.approvals.first {
             button(row(end+5,36),.thread(approval.agentID),"\(snapshot.approvals.count) awaiting review","hand.raised",

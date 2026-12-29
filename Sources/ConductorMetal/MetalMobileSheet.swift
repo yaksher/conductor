@@ -79,7 +79,7 @@ final class MetalMobileSheet: NSView, NSTextFieldDelegate {
     required init?(coder: NSCoder) { fatalError() }
 
     func present(parent: NSWindow) {
-        let dialog = Dialog("Mobile control", "All current and future projects hosted by Conductor Metal", icon: "iphone", width: bounds.width)
+        let dialog = Dialog("Mobile control", "All current and future projects hosted by this copy of Conductor", icon: "iphone", width: bounds.width)
         dialog.custom(self, height: bounds.height)
         dialog.shouldClose = { [weak control] _ in
             guard control?.starting != true else { return false }

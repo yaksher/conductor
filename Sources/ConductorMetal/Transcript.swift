@@ -217,6 +217,7 @@ private final class MessageBody {
     var needsEarlier = false
     var hasEarlier = false
     private(set) var visited = 0
+    private(set) var scrollIndicator: MetalScrollIndicator?
 
     func reset(_ page: [TranscriptItem], earlier: Bool = false) {
         selectionScope = UUID()
@@ -353,6 +354,7 @@ private final class MessageBody {
 
     func layout(in rect: Rect, height: (TranscriptItem) -> CGFloat, draw: (TranscriptItem,CGFloat,CGFloat) -> Void) {
         visited = 0
+        scrollIndicator = nil
         guard !items.isEmpty else { latest(); return }
         guard rect.height > 0 else { return }
         var measured = [Position:(Fragment,CGFloat)]()
@@ -421,6 +423,22 @@ private final class MessageBody {
         anchor = tail && offset == 0 ? nil : bottom
         anchorHeight = anchor == nil ? 0 : measure(bottom)
         needsEarlier = hasEarlier && top.row <= 5 && top.range.lowerBound == body(top.row).text.startIndex
+        // Virtual rows have unknown offscreen heights. Use the measured edge
+        // fragments to locate the visible interval in the loaded transcript,
+        // including partial chunks of a single long or streaming message.
+        func location(_ position: Position, fraction: CGFloat) -> CGFloat {
+            let text = body(position.row).text
+            let row = CGFloat(position.row)
+            let f = min(1, max(0, fraction))
+            if position.range == text.startIndex..<text.endIndex { return row + f }
+            let bytes = text.utf8
+            let before = bytes.distance(from: bytes.startIndex, to: position.range.lowerBound)
+            let length = bytes.distance(from: position.range.lowerBound, to: position.range.upperBound)
+            return row + (CGFloat(before) + CGFloat(length) * f) / CGFloat(max(1, bytes.count))
+        }
+        let start = location(top, fraction: max(0, rect.minY-y) / measure(top))
+        let end = location(bottom, fraction: 1 - offset / measure(bottom))
+        scrollIndicator = MetalScrollIndicator(start: start, visible: end-start, total: CGFloat(items.count))
         visited = measured.count
         for (position,y) in visible {
             guard let (part,h) = measured[position] else { continue }

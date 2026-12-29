@@ -59,11 +59,15 @@ final class MetalHostedSessionTests: XCTestCase {
         let hosting = OSAllocatedUnfairLock(initialState: false)
         let mobile = OSAllocatedUnfairLock(initialState: false)
         let stalled = OSAllocatedUnfairLock(initialState: false)
+        let connected = OSAllocatedUnfairLock(initialState: Set<String>())
         let projects = MetalProjects(attach: { desktop, location in
             let (events, output) = AsyncStream<ProjectEvent>.makeStream()
             let client = ProjectClient(location: location, initialSnapshot: .init(), events: events,
                                        stop: { output.finish() }) { request in
-                if case .connect = request { return .ok }
+                if case .connect = request {
+                    connected.withLock { _ = $0.insert(location.id) }
+                    return .ok
+                }
                 guard case .snapshot = request else { throw ConductorError("Unexpected action") }
                 var state = ProjectSnapshot()
                 if location == parked && hosting.withLock({ $0 }) { state.multiplayer.mode = .hosting }
@@ -82,7 +86,13 @@ final class MetalHostedSessionTests: XCTestCase {
         await projects.park(first)
         _ = try await projects.open(desktop, location: current, history: false)
         let deadline = ContinuousClock.now + .seconds(3)
-        while projects.hasPendingActivity && ContinuousClock.now < deadline { await Task.yield() }
+        // listen() schedules connect asynchronously, before it counts as pending.
+        let expected = Set([parked.id, current.id])
+        while (connected.withLock { $0 } != expected || projects.hasPendingActivity) && ContinuousClock.now < deadline {
+            await Task.yield()
+        }
+        XCTAssertEqual(connected.withLock { $0 }, expected)
+        XCTAssertFalse(projects.hasPendingActivity)
         let idle = await projects.hasActiveWork()
         XCTAssertFalse(idle)
         hosting.withLock { $0 = true }
