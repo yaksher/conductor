@@ -154,24 +154,21 @@ final class MetalAppearanceTests: XCTestCase {
         defer { desktop.preferences.removePersistentDomain(forName: suite) }
         let removed = surface.recent[4]
         desktop.historyPaths.insert(removed)
-        surface.workspaceContext = { desktop.workspaceMenu($0) }
-        defer { surface.workspaceContext = nil }
-        let observer = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification,
-            object: nil, queue: .main) { note in
-            MainActor.assumeIsolated {
-                guard let menu = note.object as? NSMenu else { return }
-                let index = menu.indexOfItem(withTitle: "Remove from Recent")
-                guard index >= 0 else { return }
-                let timer = Timer(timeInterval: 0.1, repeats: false) { _ in
-                    MainActor.assumeIsolated {
-                        menu.performActionForItem(at: index)
-                        menu.cancelTracking()
-                    }
-                }
-                RunLoop.main.add(timer, forMode: .eventTracking)
+        // Exercise the actual action list without relying on a key window or stealing focus.
+        surface.workspaceContext = { action in
+            desktop.workspaceMenu(action) { titles in
+                let list = MetalMenuList(frame: frame, device: gpu)
+                list.isPaused = true
+                list.canvas = surface.canvas
+                list.rows = MetalMenuRows(titles, checked: [], disabled: [], separators: [])
+                list.prepare()
+                let items = list.accessibilityChildren() as? [NSAccessibilityElement]
+                let remove = items?.first { $0.accessibilityLabel() == "Remove from Recent" }
+                XCTAssertTrue(remove?.accessibilityPerformPress() == true)
+                return list.result
             }
         }
-        defer { NotificationCenter.default.removeObserver(observer) }
+        defer { surface.workspaceContext = nil }
         let event = try XCTUnwrap(contextClick)
         surface.rightMouseDown(with: event)
         XCTAssertFalse(surface.recent.contains(removed))

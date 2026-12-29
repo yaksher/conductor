@@ -16,9 +16,9 @@ private extension String {
         choices.append(action)
     }
 
-    func show() {
+    func show(choose: @MainActor ([String]) -> Int? = MetalMenu.choose) {
         // Finish tracking and remove the panel before opening a nested menu or form.
-        if let index = MetalMenu.choose(titles) { choices[index]() }
+        if let index = choose(titles), choices.indices.contains(index) { choices[index]() }
     }
 }
 
