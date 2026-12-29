@@ -139,6 +139,7 @@ final class AppLifecycle: NSObject, NSApplicationDelegate {
 
 struct QuitReview {
     var active = 0
+    var pairedActivity = false
     var hosting = false
     var mobile = false
     var pending = false
@@ -150,6 +151,7 @@ struct QuitReview {
     var interruption: String? {
         var reasons = [String]()
         if let turns = quitWarning(active: active, drafts: 0, settings: false) { reasons.append(turns) }
+        if pairedActivity { reasons.append("Quitting may interrupt shared projects, multiplayer hosting or mobile control.") }
         if hosting { reasons.append("Quitting may stop multiplayer hosting and disconnect guests.") }
         if mobile { reasons.append("Quitting may stop mobile control.") }
         if pending { reasons.append("Project changes are still in progress. Quitting may interrupt work.") }
@@ -184,12 +186,16 @@ extension QuitReview {
 
     /// A completed mutation can precede the matching UI event. Before a
     /// silent shutdown, verify apparently idle projects directly with the host.
-    @MainActor static func checked(studio: Studio?, timeout: Duration = .seconds(2)) async -> Self {
+    @MainActor static func checked(studio: Studio?, timeout: Duration = .seconds(2),
+                                   pairedActivity: @escaping @Sendable () async throws -> Bool = {
+                                       try await DaemonRuntime.pairedHostActivity()
+                                   }) async -> Self {
         let initial = Self(studio: studio)
-        guard initial.interruption == nil, let studio, !studio.projects.isEmpty else { return initial }
-        let clients = studio.projects.values.map(\.client)
+        guard initial.interruption == nil else { return initial }
+        let clients = studio?.projects.values.map(\.client) ?? []
         let activity = await beforeDeadline(timeout) {
-            await withTaskGroup(of: (Int, Bool)?.self) { group in
+            async let shared = try? pairedActivity()
+            var review = await withTaskGroup(of: (Int, Bool)?.self) { group in
                 for client in clients {
                     group.addTask {
                         guard let snapshot = try? await client.snapshot() else { return nil }
@@ -204,8 +210,12 @@ extension QuitReview {
                 }
                 return result
             }
+            if let active = await shared { review.pairedActivity = active }
+            else { review.uncertain = true }
+            return review
         }
         var review = Self(studio: studio)
+        review.pairedActivity = activity?.pairedActivity == true
         review.active = max(review.active, activity?.active ?? 0)
         review.hosting = review.hosting || activity?.hosting == true
         review.uncertain = review.uncertain || activity?.uncertain != false

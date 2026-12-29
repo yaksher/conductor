@@ -36,6 +36,11 @@ public struct DaemonStatus: Codable, Sendable {
         try await DaemonRPC.call(.host, "runtime.projects", DaemonEmpty())
     }
 
+    package nonisolated static func pairedHostActivity() async throws -> Bool {
+        guard DaemonPair.current != nil else { return false }
+        return try await DaemonRPC.call(.host, "runtime.activity", DaemonEmpty())
+    }
+
     /// A registration preference alone cannot guarantee continuity. Confirm
     /// the menu has actually attached to both processes before app exit.
     public nonisolated static func menuConnected() async -> Bool {

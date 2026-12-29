@@ -341,6 +341,22 @@ final class BackgroundModeTests: XCTestCase {
     }
 
     @MainActor
+    func testEmptyStudioChecksSharedHostBeforeSilentQuit() async {
+        let studio = Studio()
+        let idle = await QuitReview.checked(studio: studio, pairedActivity: { false })
+        XCTAssertNil(idle.interruption)
+        let busy = await QuitReview.checked(studio: studio, pairedActivity: { true })
+        XCTAssertNotNil(busy.interruption)
+        let failed = await QuitReview.checked(studio: studio, pairedActivity: { throw ConductorError("Unavailable") })
+        XCTAssertTrue(failed.uncertain)
+        let late = await QuitReview.checked(studio: nil, timeout: .milliseconds(20)) {
+            try await Task.sleep(for: .seconds(5))
+            return false
+        }
+        XCTAssertNotNil(late.interruption)
+    }
+
+    @MainActor
     func testOnlyVerifiedIdleProjectsCanStopSilently() async {
         let studio = Studio()
         studio.projects["idle"] = project { _ in .snapshot(ProjectSnapshot()) }

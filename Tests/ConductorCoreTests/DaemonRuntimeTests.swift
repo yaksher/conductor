@@ -9,6 +9,24 @@ private actor DaemonTestCounter {
 }
 
 final class DaemonRuntimeTests: XCTestCase {
+    func testQuitActivityIncludesHostingQueuedWorkApprovalsAndReservations() throws {
+        var snapshot = ProjectSnapshot()
+        XCTAssertFalse(snapshot.hasQuitActivity)
+        snapshot.multiplayer.mode = .hosting
+        XCTAssertTrue(snapshot.hasQuitActivity)
+        snapshot = ProjectSnapshot()
+        var main = snapshot.state.conductor
+        main.queue = [DispatchMessage("Waiting", origin: .direct)]
+        snapshot.state.agents[main.id] = main
+        XCTAssertTrue(snapshot.hasQuitActivity)
+        snapshot = ProjectSnapshot()
+        snapshot.reservedSubagentCount = 1
+        XCTAssertTrue(snapshot.hasQuitActivity)
+        let approval = try XCTUnwrap(Approval(id: .string("a"), method: Approval.Kind.command.rawValue, params: .null))
+        snapshot = ProjectSnapshot(approvals: [.init(agentID: main.id, request: approval)])
+        XCTAssertTrue(snapshot.hasQuitActivity)
+    }
+
     func testConcurrentOpenSharesOneWriterAndPreservesActiveTurn() async throws {
         let fixture = try ProjectFixture()
         defer { withExtendedLifetime(fixture) {} }
@@ -29,6 +47,12 @@ final class DaemonRuntimeTests: XCTestCase {
         try await first.submit("Keep running")
         try await eventually { await first.snapshot().state.conductor.run?.turnID != nil }
         let active = await first.snapshot().state.conductor.run?.turnID
+        let other = ConductorInstallation.frontend.other
+        let busy = await DaemonIdentity.caller.withValue(other) { await registry.hasActivity() }
+        let visible = await DaemonIdentity.caller.withValue(other) { await registry.projectIDs() }
+        let mobile = await registry.mobileEngines(for: other)
+        XCTAssertTrue(busy)
+        XCTAssertTrue(visible.isEmpty && mobile.isEmpty)
         let reattached = try await registry.open(location)
         let snapshot = await reattached.snapshot()
         let all = await registry.projectIDs()
@@ -177,6 +201,9 @@ final class DaemonRuntimeTests: XCTestCase {
     }
 
     func testAllowedMethodsAreScopedToAuthenticatedProcess() {
+        XCTAssertTrue(DaemonPeer.app.permits("runtime.activity", on: .host))
+        XCTAssertFalse(DaemonPeer.app.permits("runtime.activity", on: .management))
+        XCTAssertFalse(DaemonPeer.management.permits("runtime.activity", on: .host))
         XCTAssertTrue(DaemonPeer.app.permits("project.open", on: .host))
         XCTAssertTrue(DaemonPeer.app.permits("mobile.control", on: .management))
         XCTAssertTrue(DaemonPeer.host.permits("provider.call", on: .management))

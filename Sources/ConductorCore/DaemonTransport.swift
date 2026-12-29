@@ -155,7 +155,7 @@ enum DaemonPeer: String, Sendable {
 
     func permits(_ method: String, on role: DaemonRole) -> Bool {
         switch (self, role) {
-        case (.app, .host): method.hasPrefix("project.") || method == "runtime.projects"
+        case (.app, .host): method.hasPrefix("project.") || ["runtime.projects", "runtime.activity"].contains(method)
         case (.app, .management): method == "mobile.control"
         case (.host, .management): ["provider.call", "side.reply", "side.cancel"].contains(method)
         case (.management, .host): ["mobile.session", "side.read"].contains(method)

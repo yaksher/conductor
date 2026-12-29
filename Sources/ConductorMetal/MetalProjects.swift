@@ -26,22 +26,24 @@ import Foundation
         self.mobileRunning = mobileRunning
     }
 
-    private nonisolated static func active(_ snapshot: ProjectSnapshot) -> Bool {
-        snapshot.activeCount > 0 || snapshot.multiplayer.mode == .hosting ||
-            !snapshot.approvals.isEmpty || snapshot.state.agents.values.contains { !$0.queue.isEmpty }
-    }
-
     private var busy: Bool {
         hasPendingActivity || restoreIncomplete || sessions.values.contains {
-            $0.reconnecting || $0.latest.map(Self.active) != false
+            $0.reconnecting || $0.latest?.hasQuitActivity != false
         }
     }
 
-    func hasActiveWork(timeout: Duration = .seconds(2)) async -> Bool {
+    func hasActiveWork(timeout: Duration = .seconds(2),
+                       pairedActivity: @escaping @Sendable () async throws -> Bool = {
+                           try await DaemonRuntime.pairedHostActivity()
+                       }) async -> Bool {
         if busy { return true }
         let clients = sessions.values.compactMap { $0.engine?.client }
         let activity = await beforeDeadline(timeout) { [mobileRunning] in
             await withTaskGroup(of: Bool.self) { group in
+                group.addTask {
+                    do { return try await pairedActivity() }
+                    catch { return true }
+                }
                 // One listener per app family, including when no projects are open.
                 group.addTask {
                     do { return try await mobileRunning() }
@@ -51,7 +53,7 @@ import Foundation
                     group.addTask {
                         do {
                             let state = try await client.snapshot()
-                            return Self.active(state)
+                            return state.hasQuitActivity
                         } catch { return true }
                     }
                 }

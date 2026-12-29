@@ -174,6 +174,11 @@ actor HostMobileRPC {
         return Data()
     }
 
+    var hasLiveListener: Bool {
+        guard let active else { return false }
+        return active.expires > .now
+    }
+
     private func deadline(_ id: UUID) -> SuspendingClock.Instant? {
         guard let listener = active, listener.id == id else { return nil }
         guard listener.expires <= .now else { return listener.expires }

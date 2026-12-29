@@ -51,6 +51,19 @@ final class MetalHostedSessionTests: XCTestCase {
         XCTAssertTrue(stopped.withLock { $0 })
     }
 
+    @MainActor func testEmptyMetalChecksSharedHostBeforeSilentQuit() async {
+        let projects = MetalProjects(mobileRunning: { false })
+        let idle = await projects.hasActiveWork { false }
+        let busy = await projects.hasActiveWork { true }
+        let failed = await projects.hasActiveWork { throw ConductorError("Unavailable") }
+        let late = await projects.hasActiveWork(timeout: .milliseconds(20)) {
+            try await Task.sleep(for: .seconds(5))
+            return false
+        }
+        XCTAssertFalse(idle)
+        XCTAssertTrue(busy && failed && late)
+    }
+
     @MainActor func testQuitReviewChecksParkedHostsMobileAndUnavailableStatus() async throws {
         _ = NSApplication.shared
         let desktop = Desktop()

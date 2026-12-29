@@ -61,7 +61,7 @@ extension Desktop {
 
     func reviewInterruption(needsApproval: Bool, canRegister: Bool, explanation: String?) async -> InterruptionChoice? {
         let warning = Dialog("Keep Conductor running in the background?",
-            "Quitting may interrupt active work, multiplayer hosting or Metal mobile control.")
+            "Quitting may interrupt active work, multiplayer hosting or mobile control.")
         warning.label("Shared work and hosting may continue if another Conductor app or menu bar item is running.")
         warning.label(explanation ?? "A menu bar item can keep working after you quit and start at login.")
         var options: [InterruptionChoice] = [.quit]

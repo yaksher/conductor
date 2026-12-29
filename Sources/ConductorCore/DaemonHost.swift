@@ -71,6 +71,16 @@ actor HostRegistry {
         stopping ? [] : engines.compactMap { membership[$0.key]?.contains(family) == true ? $0.value : nil }
     }
 
+    // Inspect all writers without attaching the caller or changing family membership.
+    func hasActivity() async -> Bool {
+        guard !stopping, opening.isEmpty else { return true }
+        let current = Array(engines.values)
+        for engine in current {
+            if await engine.hasQuitActivity { return true }
+        }
+        return stopping || !opening.isEmpty || engines.count != current.count
+    }
+
     func shutdown() async {
         guard !stopping else { return }
         stopping = true
@@ -89,6 +99,17 @@ actor HostRegistry {
     }
 }
 
+extension ProjectSnapshot {
+    package var hasQuitActivity: Bool {
+        activeCount > 0 || multiplayer.mode == .hosting || !approvals.isEmpty ||
+            state.agents.values.contains { !$0.queue.isEmpty } || state.remoteJobs?.isEmpty == false
+    }
+}
+
+private extension ProjectEngine {
+    var hasQuitActivity: Bool { snapshot().hasQuitActivity }
+}
+
 public enum HostDaemon {
     public static func run() async {
         let registry = HostRegistry()
@@ -98,6 +119,10 @@ public enum HostDaemon {
         await DaemonService.run(.host, onStop: { await registry.shutdown() }) { method, payload in
             switch method {
             case "runtime.projects": return try await DaemonRPC.encode(registry.projectIDs())
+            case "runtime.activity":
+                if await desktop.hasLiveListener { return try DaemonRPC.encode(true) }
+                if await metal.hasLiveListener { return try DaemonRPC.encode(true) }
+                return try await DaemonRPC.encode(registry.hasActivity())
             case "mobile.session":
                 let mobile = DaemonIdentity.caller.get() == .desktop ? desktop : metal
                 return try await mobile.handle(method, payload)
