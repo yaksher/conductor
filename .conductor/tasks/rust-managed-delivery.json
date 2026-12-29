@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T17:36:01.861Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Map provider UnconfirmedDelivery to a scoped management reply and preserve unrelated delegated agents. Real channel failure still invalidates generation. Cover both start and steer, genuine rejection, unknown reply and disconnect controls with offline tests.",
+  "id" : "rust-managed-delivery",
+  "labels" : [
+
+  ],
+  "parentID" : "rust-agents",
+  "status" : "todo",
+  "title" : "Isolate uncertain delivery to the affected managed session",
+  "updatedAt" : "2026-12-29T17:36:01.862Z"
+}
