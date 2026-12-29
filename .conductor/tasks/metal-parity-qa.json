@@ -1,0 +1,18 @@
+{
+  "createdAt" : "2026-12-29T17:39:20.260Z",
+  "dependencies" : [
+    "metal-shell",
+    "metal-pages",
+    "metal-inspector",
+    "metal-chat"
+  ],
+  "details" : "P0. Combine work, fix integration, compare screenshots to SwiftUI layout at multiple widths, test tabs, inspector, composer, reading, actions and demo, benchmarks, release signing. No live project access or installs.",
+  "id" : "metal-parity-qa",
+  "labels" : [
+
+  ],
+  "parentID" : "metal-parity",
+  "status" : "todo",
+  "title" : "Verify layout, interaction and signed Metal release",
+  "updatedAt" : "2026-12-29T17:39:20.261Z"
+}

@@ -1,0 +1,14 @@
+{
+  "createdAt" : "2026-12-29T17:39:20.260Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Keep direct Metal rendering. Match current SwiftUI screen layout and behavior, inspect adaptive sizes, signed release.",
+  "id" : "metal-parity",
+  "labels" : [
+
+  ],
+  "status" : "inProgress",
+  "title" : "Match Metal content and layout to SwiftUI",
+  "updatedAt" : "2026-12-29T17:39:20.261Z"
+}

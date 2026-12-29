@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T17:39:20.260Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Own new MetalPages*.swift, Actions.swift and Dialogs.swift. Match SwiftUI Activity.swift/TicketPage.swift with full interactive in-place pages, real data, search/filter/hierarchy, create/edit, board pagination/post/reply/tags, overview metrics and navigation. Preserve read-only, loading and project boundaries. Coordinate with shell for page state/events, inspector for ticket links, chat for actions.",
+  "id" : "metal-pages",
+  "labels" : [
+
+  ],
+  "parentID" : "metal-parity",
+  "status" : "todo",
+  "title" : "In-place Overview, Tickets and Message board",
+  "updatedAt" : "2026-12-29T17:39:20.261Z"
+}

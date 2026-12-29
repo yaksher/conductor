@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T17:39:20.260Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Own new MetalChat*.swift and Transcript.swift if needed. Move existing Scene message() into your new file; shell owner will delete original and call your method for entire chat body. Match SwiftUI ThreadView/Composer/Editor/MessageRow proportions, empty welcome + suggestions, growing editor, controls and status, user bubbles, response layout and actions, preserve performance and virtualization. Coordinate actions and input with shell/pages.",
+  "id" : "metal-chat",
+  "labels" : [
+
+  ],
+  "parentID" : "metal-parity",
+  "status" : "todo",
+  "title" : "Match conversation, composer and message layout",
+  "updatedAt" : "2026-12-29T17:39:20.261Z"
+}

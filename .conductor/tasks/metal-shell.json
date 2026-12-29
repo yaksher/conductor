@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T17:39:20.260Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Own Surface.swift, Scene.swift, Desktop.swift, Session.swift. Implement SwiftUI StudioView/ProjectBar/Sidebar parity incl selected in-place Overview, Tickets, Message board and thread pages, shortcuts, 244 resizable left sidebar, header 49, project controls, hide chat input, rail and inspector on non-thread pages; keep drafts, scroll, unread semantics. Inspector open by default 284 inline at main pane >=790, 285 overlay below, toggle. Coordinate interface with 3 peers immediately, publish contract. Extract chat drawing to peer method, keep welcome and sidebar. No SwiftUI.",
+  "id" : "metal-shell",
+  "labels" : [
+
+  ],
+  "parentID" : "metal-parity",
+  "status" : "todo",
+  "title" : "Metal navigation shell, tabs and sidebars",
+  "updatedAt" : "2026-12-29T17:39:20.261Z"
+}
