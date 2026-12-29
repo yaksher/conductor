@@ -10,7 +10,7 @@
     "P1"
   ],
   "parentID" : "desktop-polish",
-  "status" : "todo",
+  "status" : "inProgress",
   "title" : "Isolate hover to the single pointed control across desktop lists and buttons",
-  "updatedAt" : "2026-12-29T21:09:49.541Z"
+  "updatedAt" : "2026-12-29T21:09:49.686Z"
 }
