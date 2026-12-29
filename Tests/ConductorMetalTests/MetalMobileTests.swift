@@ -6,6 +6,7 @@ import XCTest
 @MainActor
 private final class MobileFixture: MetalMobileService {
     var running = false
+    var devices = [MobileDevice]()
     var unavailable = false
     var pending: MobilePairing?
     var events = [String]()
@@ -16,7 +17,7 @@ private final class MobileFixture: MetalMobileService {
     func status() async throws -> MobileStatus {
         if unavailable { throw ConductorError("Unavailable") }
         return MobileStatus(running: running, origin: running ? origin : "", localPort: running ? 8787 : nil,
-                            allowsApprovals: false, devices: [], pairingExpiresAt: pending?.expiresAt)
+                            allowsApprovals: false, devices: devices, pairingExpiresAt: pending?.expiresAt)
     }
 
     func start(origin: String, port: UInt16, identity: SecIdentity?, approvals: Bool) async throws -> MobileStatus {
@@ -144,5 +145,38 @@ final class MetalMobileTests: XCTestCase {
         await control.refresh()
         XCTAssertNil(control.pairing)
         XCTAssertEqual(qr(control.origin, control.pairing, true), fixture.origin)
+    }
+}
+
+extension MetalMobileTests {
+    @MainActor func testDeviceListAndBackgroundWarningInAttachedSheet() async throws {
+        _ = NSApplication.shared
+        let fixture = MobileFixture()
+        fixture.running = true
+        fixture.devices = try (1...3).map { i in
+            let data = try JSONSerialization.data(withJSONObject: [
+                "id": UUID().uuidString, "name": "Fixture \(i)", "duration": 12,
+                "pairedAt": 0, "expiresAt": 43200, "lastSeen": 10
+            ])
+            return try JSONDecoder().decode(MobileDevice.self, from: data)
+        }
+        let control = MetalMobileControl(client: fixture, notifications: NotificationCenter())
+        let parent = NSWindow(contentRect: .init(x: 0, y: 0, width: 650, height: 560),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        parent.alphaValue = 0
+        parent.orderFront(nil)
+        defer { control.detach(); parent.orderOut(nil) }
+        await control.refresh()
+        let sheet = MetalMobileSheet(control: control)
+        sheet.present(parent: parent, path: "/fixture")
+        XCTAssertTrue(sheet.window === parent.attachedSheet)
+        let labels = sheet.subviews.compactMap { ($0 as? NSTextField)?.stringValue }
+        XCTAssertTrue(labels.contains("Paired devices (3)"))
+        XCTAssertTrue(labels.contains("Review commands on this Mac"))
+        XCTAssertTrue(labels.contains { $0.contains("runs in the background") })
+        let rows = try XCTUnwrap(sheet.subviews.compactMap { ($0 as? NSScrollView)?.documentView }.first)
+        let buttons = rows.subviews.compactMap { ($0 as? NSButton)?.identifier?.rawValue }
+        XCTAssertEqual(buttons, fixture.devices.map { $0.id.uuidString })
+        XCTAssertTrue(fixture.events.isEmpty)
     }
 }

@@ -9,6 +9,8 @@ import MetalKit
     }
 
     static func run(_ surface: Surface) throws {
+        try check(TypesetFormula.make(#"\frac{1}{2}"#, display: true, dark: false) != nil,
+                  "SwiftMath fonts and layout")
         try anchors()
         try fragments()
         try oversizedRow(surface)

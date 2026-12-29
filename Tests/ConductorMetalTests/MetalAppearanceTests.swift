@@ -186,3 +186,91 @@ final class MetalAppearanceTests: XCTestCase {
         XCTAssertEqual(desktop.preferences.stringArray(forKey: "metal.recent"), surface.recent)
     }
 }
+
+extension MetalAppearanceTests {
+    @MainActor func testPromptSheetConfirmationsAndDiscard() async throws {
+        _ = NSApplication.shared
+        guard let gpu = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Metal unavailable") }
+        let desktop = Desktop()
+        desktop.view = Surface(canvas: try Canvas(gpu))
+        let parent = NSWindow(contentRect: .init(x: 0, y: 0, width: 650, height: 560),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        desktop.window = parent
+        parent.center()
+        parent.alphaValue = 0
+        parent.orderFront(nil)
+        defer { parent.orderOut(nil) }
+        let location = ProjectLocation(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        let client = ProjectClient(location: location, initialSnapshot: .init(), events: AsyncStream { $0.finish() },
+                                   stop: {}) { _ in XCTFail("Discard must not write settings"); return .ok }
+        desktop.session = Session(desktop, client: client)
+        let settings = MetalSettings(desktop, try XCTUnwrap(desktop.engine), .prompts)
+        let panel = settings.dialog.panel
+        settings.present()
+        defer { settings.dialog.dismiss() }
+        func find<T: NSView>(_ type: T.Type, in view: NSView?) -> T? {
+            guard let view else { return nil }
+            if let item = view as? T { return item }
+            for child in view.subviews {
+                if let item = find(type, in: child) { return item }
+            }
+            return nil
+        }
+        let editor = try XCTUnwrap(find(MetalPromptEditor.self, in: panel.contentView))
+        func click(_ title: String) throws {
+            try XCTUnwrap(editor.subviews.compactMap { $0 as? NSButton }.first { $0.title == title }).performClick(nil)
+        }
+        func confirm(_ title: String, perform: () throws -> Void) throws {
+            let timer = Timer(timeInterval: 0.25, repeats: false) { _ in
+                MainActor.assumeIsolated {
+                    guard let child = panel.attachedSheet,
+                          let button = child.contentView?.subviews.compactMap({ $0 as? NSButton }).first(where: { $0.title == title })
+                    else { XCTFail("Missing confirmation"); NSApp.abortModal(); return }
+                    XCTAssertNil(child.defaultButtonCell)
+                    button.performClick(nil)
+                }
+            }
+            let timeout = Timer(timeInterval: 5, repeats: false) { _ in
+                MainActor.assumeIsolated { XCTFail("Confirmation did not close"); NSApp.abortModal() }
+            }
+            RunLoop.main.add(timer, forMode: .modalPanel)
+            RunLoop.main.add(timeout, forMode: .modalPanel)
+            defer { timer.invalidate(); timeout.invalidate() }
+            try perform()
+            XCTAssertFalse(timer.isValid)
+        }
+        try await Task.sleep(for: .milliseconds(350))
+        XCTAssertTrue(parent.attachedSheet === panel)
+        for button in settings.dialog.buttons {
+            XCTAssertTrue(try XCTUnwrap(panel.screen).visibleFrame.contains(panel.convertToScreen(button.convert(button.bounds, to: nil))))
+        }
+        for mode in ["light", "dark"] {
+            panel.appearance = NSAppearance(named: mode == "light" ? .aqua : .darkAqua)
+            if let folder = ProcessInfo.processInfo.environment["CONDUCTOR_CAPTURE_DIR"] {
+                try captureSheet(panel, to: URL(fileURLWithPath: folder).appending(path: "prompts-\(mode).png"))
+            }
+        }
+        try click("Duplicate prompt")
+        let edit = settings.draft.settings.prompts
+        XCTAssertTrue(settings.draft.isProtected)
+        try confirm("Cancel") { try click("Delete prompt") }
+        XCTAssertEqual(settings.draft.settings.prompts, edit)
+        try confirm("Delete prompt") { try click("Delete prompt") }
+        XCTAssertEqual(settings.draft.settings.prompts, settings.draft.initial.prompts)
+        try click("New prompt")
+        let defaults = try XCTUnwrap(editor.subviews.compactMap { $0 as? NSPopUpButton }.first)
+        defaults.selectItem(at: 2)
+        try confirm("Replace prompts") { XCTAssertTrue(defaults.sendAction(defaults.action, to: defaults.target)) }
+        XCTAssertEqual(settings.draft.settings.prompts, .defaults)
+        try click("New prompt")
+        for title in ["Keep editing", "Discard changes"] {
+            settings.dialog.buttons.last?.performClick(nil)
+            let child = try XCTUnwrap(panel.attachedSheet)
+            let button = try XCTUnwrap(child.contentView?.subviews.compactMap { $0 as? NSButton }.first { $0.title == title })
+            button.performClick(nil)
+            try await Task.sleep(for: .milliseconds(500))
+            XCTAssertEqual(parent.attachedSheet === panel, title == "Keep editing")
+        }
+        XCTAssertEqual(desktop.view.snapshot.state.settings, settings.draft.initial)
+    }
+}

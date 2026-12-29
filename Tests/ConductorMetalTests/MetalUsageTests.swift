@@ -122,7 +122,7 @@ final class MetalUsageTests: XCTestCase {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 720,
                                                                  height: Int(panel.height)*2, mipmapped: false)
         descriptor.storageMode = .shared
-        descriptor.usage = .renderTarget
+        descriptor.usage = [.renderTarget, .shaderRead]
         let texture = try XCTUnwrap(device.makeTexture(descriptor: descriptor))
         let command = try XCTUnwrap(canvas.render(texture, scale: 2, appearance: appearance) { panel.draw(canvas) })
         await command.completed()
@@ -134,6 +134,53 @@ final class MetalUsageTests: XCTestCase {
             XCTAssertEqual(panel.rows.height, 150)
             XCTAssertTrue(panel.hits.contains { $0.1 == .row(account.windows[2].id) })
         }
+        let theme = appearance.isDark ? "dark-" : ""
+        try save(texture, name: "metal-usage-\(theme)\(index)")
+        guard index < 2 else { return }
+
+        // Render the same two layers as the MTKViews, using the frame computed by the sidebar.
+        let desktop = Desktop()
+        let surface = Surface(canvas: canvas)
+        desktop.view = surface
+        surface.frame.size = NSSize(width: 650, height: 560)
+        surface.projectName = "Offline fixture"
+        surface.live = true
+        surface.sidebar = true
+        surface.snapshot.account = account
+        surface.sideWidth = 220
+        let popup = MetalUsagePopup(surface: surface, account: account)
+        surface.usageState.popup = popup
+        descriptor.width = 1300
+        descriptor.height = 1120
+        let scene = try XCTUnwrap(device.makeTexture(descriptor: descriptor))
+        let frame = try XCTUnwrap(canvas.render(scene, scale: 2, appearance: appearance) {
+            surface.paint()
+            canvas.clip = surface.bounds
+            canvas.box(popup.frame, .white, 12, image: texture)
+        })
+        await frame.completed()
+        XCTAssertNil(frame.error)
+        XCTAssertTrue(popup.superview === surface)
+        XCTAssertTrue(surface.bounds.contains(popup.frame))
+        XCTAssertEqual(popup.frame.minX, surface.usageState.anchor.minX)
+        XCTAssertEqual(popup.frame.maxY + 7, surface.usageState.anchor.minY)
+        try save(scene, name: "anchored-\(theme)\(index)")
+        popup.panel = panel
+        var reloads = [Bool]()
+        popup.reload = { reloads.append($0) }
+        let refresh = try XCTUnwrap(panel.hits.first { $0.1 == .refresh }?.0)
+        let point = popup.convert(CGPoint(x: refresh.midX, y: refresh.midY), to: nil)
+        let click = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: point,
+            modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0,
+            clickCount: 1, pressure: 1))
+        popup.mouseDown(with: click)
+        XCTAssertEqual(reloads, [true])
+        await desktop.shutDownProject()
+        XCTAssertNil(surface.usageState.popup)
+        XCTAssertNil(popup.superview)
+    }
+
+    private func save(_ texture: MTLTexture, name: String) throws {
         let bytes = texture.width * 4
         let context = try XCTUnwrap(CGContext(data: nil, width: texture.width, height: texture.height, bitsPerComponent: 8,
                                                bytesPerRow: bytes, space: CGColorSpaceCreateDeviceRGB(),
@@ -145,7 +192,7 @@ final class MetalUsageTests: XCTestCase {
         XCTAssertGreaterThan(png.count, 5000)
         if let path = ProcessInfo.processInfo.environment["CONDUCTOR_CAPTURE_DIR"] {
             try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
-            try png.write(to: URL(fileURLWithPath: path).appending(path: "metal-usage-\(appearance.isDark ? "dark-" : "")\(index).png"))
+            try png.write(to: URL(fileURLWithPath: path).appending(path: "\(name).png"))
         }
     }
 }

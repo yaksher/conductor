@@ -1,3 +1,4 @@
+import MetalKit
 import XCTest
 @testable import ConductorCore
 @testable import ConductorMetal
@@ -16,7 +17,9 @@ private actor MetalHumanFixture {
             directories += 1
             let channel = HumanChatChannel(id: "general", name: "general", participantIDs: [],
                                            allowsAgents: false, lastSequence: last)
-            return .humanChat(.directory(.init(channels: [channel], people: [])))
+            let other = HumanChatChannel(id: "other", name: "other", participantIDs: [],
+                                         allowsAgents: false, lastSequence: 0)
+            return .humanChat(.directory(.init(channels: [channel, other], people: [])))
         case let .messages(channel, before, _):
             let end = min(before - 1, last)
             let page = (max(1, end - 1)...end).map { sequence in
@@ -147,5 +150,51 @@ private actor MetalHumanFixture {
         XCTAssertEqual(model.unsentDraftCount, 0)
         XCTAssertFalse(first === model.conversation(channel.id))
         XCTAssertEqual(model.unread(channel), 4)
+    }
+}
+
+extension MetalHumanThreadTests {
+    func testParkedSameScopeRestoresPrimarySplitAndDrafts() async throws {
+        _ = NSApplication.shared
+        guard let gpu = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Metal unavailable") }
+        let desktop = Desktop()
+        let surface = Surface(canvas: try Canvas(gpu))
+        desktop.view = surface
+        surface.projectName = "Fixture"
+        let connection = client(MetalHumanFixture())
+        desktop.session = Session(desktop, client: connection)
+        let state = surface.human
+        func update(_ scope: String) async throws {
+            surface.snapshot.humanChat = .init(scope: scope, revision: 0, machineID: "host", isHost: true, canSend: true)
+            state.update(surface, client: connection, resync: true)
+            let deadline = ContinuousClock.now + .seconds(3)
+            while state.directory?.loading == true && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            XCTAssertEqual(state.directory?.loading, false)
+        }
+        try await update("first")
+        desktop.handleHuman(.select("general"))
+        desktop.handleHuman(.beside("other"))
+        let first = try XCTUnwrap(state.directory?.conversation("general"))
+        let second = try XCTUnwrap(state.directory?.conversation("other"))
+        first.draft.text = "first draft"
+        second.draft.text = "second draft"
+        state.park()
+        surface.human = MetalHumanChat()
+        surface.page = .thread
+        surface.human = state
+        try await update("first")
+        desktop.handleHuman(.select(try XCTUnwrap(state.primary)))
+        state.beginFrame(surface)
+        XCTAssertEqual(surface.page, .human)
+        XCTAssertEqual(state.primary, "general")
+        XCTAssertEqual(state.split, "other")
+        XCTAssertEqual(state.directory?.conversation("general")?.draft.text, "first draft")
+        XCTAssertEqual(state.directory?.conversation("other")?.draft.text, "second draft")
+        try await update("different")
+        XCTAssertNil(state.primary)
+        XCTAssertNil(state.split)
+        XCTAssertEqual(state.unsentDraftCount, 0)
     }
 }

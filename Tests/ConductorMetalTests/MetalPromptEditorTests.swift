@@ -73,9 +73,11 @@ final class MetalPromptEditorTests: XCTestCase {
 
     @MainActor func testControlsReportEditsAndPreviewWithoutExtraWrites() throws {
         _ = NSApplication.shared
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
         var changes: [PromptLibrary] = []
         let page = MetalPromptEditor(library: PromptLibrary(), standing: "standing", role: .worker,
-                                     savedDefaults: nil) { changes.append($0) }
+                                     savedDefaults: nil, pasteboard: board) { changes.append($0) }
         func click(_ title: String) throws {
             let button = try XCTUnwrap(page.subviews.compactMap { $0 as? NSButton }.first { $0.title == title })
             button.performClick(nil)
@@ -92,6 +94,8 @@ final class MetalPromptEditorTests: XCTestCase {
         let preview = try XCTUnwrap(page.subviews.compactMap { ($0 as? NSScrollView)?.documentView as? NSTextView }.first)
         XCTAssertFalse(preview.isEditable)
         XCTAssertEqual(preview.string, "instructions\n\nstanding")
+        try click("Copy")
+        XCTAssertEqual(board.string(forType: .string), preview.string)
         let tabs = try XCTUnwrap(page.subviews.compactMap { $0 as? NSSegmentedControl }.first)
         tabs.selectedSegment = try XCTUnwrap(AgentRole.allCases.firstIndex(of: .subagent))
         XCTAssertTrue(tabs.sendAction(tabs.action, to: tabs.target))

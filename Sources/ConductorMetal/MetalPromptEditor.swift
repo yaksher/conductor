@@ -21,6 +21,7 @@ final class MetalPromptEditor: NSView, NSTextFieldDelegate, NSTextViewDelegate {
     override var isFlipped: Bool { true }
     private var draft: MetalPromptDraft
     private let standing: String
+    private let pasteboard: NSPasteboard
     private let savedDefaults: PromptLibrary?
     private let onChange: (PromptLibrary) -> Void
     var onSelection: ((AgentRole, String?) -> Void)?
@@ -31,9 +32,11 @@ final class MetalPromptEditor: NSView, NSTextFieldDelegate, NSTextViewDelegate {
     private weak var list: NSScrollView?
 
     init(library: PromptLibrary, standing: String, role: AgentRole, selectedID: String? = nil,
-         savedDefaults: PromptLibrary? = MetalPromptDefaults.saved, onChange: @escaping (PromptLibrary) -> Void) {
+         savedDefaults: PromptLibrary? = MetalPromptDefaults.saved, pasteboard: NSPasteboard = .general,
+         onChange: @escaping (PromptLibrary) -> Void) {
         draft = MetalPromptDraft(library: library, role: role, selectedID: selectedID)
         self.standing = standing
+        self.pasteboard = pasteboard
         self.savedDefaults = savedDefaults
         self.onChange = onChange
         super.init(frame: NSRect(x: 0, y: 0, width: 744, height: 435))
@@ -246,9 +249,9 @@ final class MetalPromptEditor: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         let text = draft.library.systemPrompt(for: draft.role, standingInstructions: standing)
         let title = "\(draft.role.title) system prompt"
         label(title, .init(x: 242, y: 48, width: w - 335, height: 20), heading: true)
-        button("Copy", .init(x: w - 82, y: 40, width: 82, height: 30)) { _ in
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
+        button("Copy", .init(x: w - 82, y: 40, width: 82, height: 30)) { editor in
+            editor.pasteboard.clearContents()
+            editor.pasteboard.setString(text, forType: .string)
         }.isEnabled = !text.isEmpty
         textArea(text.isEmpty ? "No custom system prompt." : text, y: 76, editable: false, title: title)
         label("Codex also receives the thread identity and tool instructions from Conductor.",

@@ -70,9 +70,18 @@ The thread inspector shows artifacts and open tickets. At less than 790 points o
 | Return / ⌘Return | Send or steer / queue a message |
 | Shift-Return / ↑ in an empty composer | Insert a line break / edit the last message |
 | ⌘N / ⌘T | New worker / new ticket |
-| ⇧⌘P / ⌘, | Pause or resume the project / project settings |
+| ⇧⌘P | Pause or resume the project |
+| ⌘, / ⌥⌘, | Project settings / global settings |
 
 The demo and saved history have no editable composer. Live controls depend on the thread, connection and project permissions. The Metal transcript supports common Markdown such as headings, emphasis and code blocks. Rich formatting can differ from the standard app. Use a message’s copy action to get the original text.
+
+### Usage and prompts
+
+Click the gauge at the bottom of the sidebar. Choose a usage window to see **Limit used**, or select **Daily tokens** for reported account totals. Hover over a plot or use the left and right arrow keys to inspect readings. The refresh button requests fresh data. Limit history comes from observations on this Mac. Missing readings can leave gaps. Press Escape or click outside the panel to dismiss it.
+
+Open **Project Settings → Prompts** to select a role. Move prompts up or down to change their order for that role. Editing a shared prompt changes its text for every assigned role. Uncheck a role to remove just that assignment. **Preview prompt** shows the combined text including standing instructions. **Copy** copies that text to the system clipboard. Deleting a prompt and restoring defaults each require confirmation. Use **Cancel → Discard changes** to leave the saved library unchanged.
+
+Use **File → Multiplayer** to host or join a session. Hosting defaults to loopback. Treat the invite as private. Use **File → Mobile Control** to review access and revoke devices. Switching projects can leave a listener running for the previous project. Stop mobile control in that project to revoke all sessions.
 
 ## Verification and limits
 
@@ -84,6 +93,6 @@ scripts/test-daemons.sh release "dist/metal/Conductor Metal.app" --offline
 
 Use `debug` for a debug build. The probe signs temporary clients, opens a disposable Git project twice, checks event delivery and the writer lock, then verifies menu handoff, reconnection and a cold start with the original helpers. It skips network listeners, pairing, login registration and model calls. Omitting `--offline` runs the additional loopback listener checks described in [daemon verification](daemons.md#verification).
 
-Run `swift test --filter ConductorMetalTests` in a graphical macOS session. The tests use disposable project storage. They exercise the demo, read-only pagination and filtering, writer ownership, agent creation during quit, and cancellation of a local widget script. They leave the provider disconnected. The benchmark also checks scrolling and resizing a very long message, including rendering its last line. Its offscreen frame times include waiting for GPU completion and exclude display presentation.
+Run `swift test --filter ConductorMetalTests` in a graphical macOS session. The tests use disposable project storage. They exercise the demo, read-only pagination and filtering, writer ownership, agent creation during quit, and cancellation of a local widget script. They leave the provider disconnected. Set `CONDUCTOR_CAPTURE_DIR` to an empty writable directory before running the tests to save light and dark fixture images, including the prompt sheet and the two usage plots composited at their sidebar position. Run the benchmark from inside the signed bundle to check that SwiftMath can typeset a fraction with its packaged fonts. The benchmark also checks scrolling and resizing a very long message, including rendering its last line. Its offscreen frame times include waiting for GPU completion and exclude display presentation.
 
 History is a read-only snapshot. Refresh to see changes made by the writer. If another process owns the project, opening it in live mode falls back to history. Wait for agent creation to finish before switching projects or quitting. Either transition cancels a running widget and waits for its cleanup. Widget scripts execute locally with your Mac permissions and can change files. Review scripts before running them.
