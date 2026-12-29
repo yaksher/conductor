@@ -61,7 +61,7 @@ With the pinned cache populated, run these commands serially. Omit
 RUSTC_WRAPPER='' CARGO_NET_OFFLINE=true scripts/build-app.sh release
 RUSTC_WRAPPER='' CARGO_NET_OFFLINE=true scripts/build-metal.sh release
 scripts/test-daemons.sh release dist/Conductor.app --offline
-scripts/test-daemons.sh release "dist/metal/Conductor Metal.app" --offline
+scripts/test-daemons.sh release "dist/metal/Conductor.app" --offline
 ```
 
 The scripts ad-hoc sign both files in `Contents/Frameworks`, the executables

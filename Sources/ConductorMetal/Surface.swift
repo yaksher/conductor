@@ -127,6 +127,13 @@ final class Input: NSTextView {
     var redrawQueued = false
     override var acceptsFirstResponder: Bool { true }
     override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    var windowButtonInset: CGFloat {
+        guard let window, window.styleMask.contains(.fullSizeContentView),
+              let zoom = window.standardWindowButton(.zoomButton), !zoom.isHiddenOrHasHiddenAncestor else { return 0 }
+        return max(86, ceil(convert(zoom.bounds, from: zoom).maxX) + 10)
+    }
 
     init(canvas: Canvas) {
         self.canvas = canvas

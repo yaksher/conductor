@@ -1,6 +1,6 @@
-# Conductor Metal experiment
+# Conductor with the Metal renderer
 
-Conductor Metal is an experimental AppKit and Metal frontend for ConductorCore. Start with the demo to try the renderer without opening a real project. Use the standard app for established workflows.
+This edition of Conductor is an experimental AppKit and Metal frontend for ConductorCore. Start with the demo to try the renderer without opening a real project. Use the standard app for established workflows.
 
 ## Build locally
 
@@ -8,7 +8,7 @@ Use macOS 14 or later, a Metal-capable Mac, Rust stable via rustup and a recent 
 
 ```sh
 scripts/build-metal.sh
-app="$PWD/dist/metal/Conductor Metal.app"
+app="$PWD/dist/metal/Conductor.app"
 metal="$app/Contents/MacOS/ConductorMetal"
 codesign --verify --deep --strict "$app"
 ```
@@ -47,7 +47,7 @@ Metal authenticates peers from the same app bundle and uses separate local socke
 
 ### Keep a project running after quit
 
-In **Global Settings**, turn on **Run Conductor in the background**. Metal uses its own login item (`local.conductor.metal.menu`). Approve it in macOS Login Items if prompted. Wait until the menu reports that both services are running before quitting. Use **Open Conductor Metal** in the menu to reconnect. **Background Settings…** opens the controls for the same app copy. See [background operation](daemons.md) for recovery, shutdown and limits.
+In **Global Settings**, turn on **Run Conductor in the background**. Metal uses its own login item (`local.conductor.metal.menu`). Approve it in macOS Login Items if prompted. Wait until the menu reports that both services are running before quitting. Use **Open Conductor** in the menu to reconnect. **Background Settings…** opens the controls for the same app copy. See [background operation](daemons.md) for recovery, shutdown and limits.
 
 macOS may request access to protected folders such as Desktop, Documents or Downloads. Grant access only for folders you intend to use. Live agent work requires Git, ChatGPT sign-in and network access. Commands can change files according to the configured permissions. Review command and folder access requests before approving them. Demo and benchmark runs need no Codex login or model calls.
 
@@ -88,7 +88,7 @@ Use **File → Multiplayer** to host or join a session. Hosting defaults to loop
 After a release build, run the following offline lifecycle check from the repository root.
 
 ```sh
-scripts/test-daemons.sh release "dist/metal/Conductor Metal.app" --offline
+scripts/test-daemons.sh release "dist/metal/Conductor.app" --offline
 ```
 
 Use `debug` for a debug build. The probe signs temporary clients, opens a disposable Git project twice, checks event delivery and the writer lock, then verifies menu handoff, reconnection and a cold start with the original helpers. It skips network listeners, pairing, login registration and model calls. Omitting `--offline` runs the additional loopback listener checks described in [daemon verification](daemons.md#verification).

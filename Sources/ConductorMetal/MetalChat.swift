@@ -128,6 +128,8 @@ extension Surface {
             button(Rect(x:viewport.midX-45,y:viewport.maxY-34,width:90,height:32),.latest,"Latest","arrow.down",fill:line)
         }
         canvas.clip = clip
+        let track = Rect(x: rect.minX, y: viewport.minY, width: rect.width, height: viewport.height)
+        if let frame = items.scrollIndicator?.frame(in: track) { canvas.box(frame, faint, 2) }
     }
 
     private func drawWelcome(_ rect: Rect) {

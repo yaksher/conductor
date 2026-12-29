@@ -25,7 +25,7 @@ public enum ConductorInstallation {
     static let family = Family.enclosing(appURL)
     static let unbundledMetal = appURL == nil && runningExecutable.lastPathComponent == Family.metal.appName
     static let frontend: Family = unbundledMetal ? .metal : family ?? .desktop
-    package static let displayName = frontend == .metal ? "Conductor Metal" : "Conductor"
+    package static let displayName = "Conductor"
     public static let menuPlistName = frontend.menuPlist
     package static let appExecutable = executable(frontend.appName)
 

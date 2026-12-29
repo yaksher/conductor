@@ -66,7 +66,8 @@ extension Surface {
         }
         var left = x
         if !split && sideWidth == 0 {
-            button(Rect(x: x, y: top+13, width: 29, height: 30), .sidebar, "", "sidebar.left", tint: muted)
+            left = max(x, windowButtonInset)
+            button(Rect(x: left, y: top+13, width: 29, height: 30), .sidebar, "", "sidebar.left", tint: muted)
             left += 35
         }
         guard let directory = human.directory, let status = directory.status, let id = selected,
@@ -161,7 +162,10 @@ extension Surface {
         let viewport = session.viewport
         let previous = canvas.clip
         canvas.clip = previous.intersection(viewport)
-        defer { canvas.clip = previous }
+        defer {
+            canvas.clip = previous
+            canvas.scrollIndicator(in: viewport.insetBy(dx: -14, dy: 0), offset: session.offset, limit: session.limit)
+        }
         let id = session.id, x = viewport.minX, width = viewport.width
         let following = session.offset >= session.limit
         var height: CGFloat = session.hasEarlier ? 52 : 14

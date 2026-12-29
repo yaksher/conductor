@@ -91,7 +91,10 @@ extension Surface {
 
     private func drawSideMessages(_ chat: SideChat, _ rect: Rect) {
         let previous = canvas.clip
-        defer { canvas.clip = previous }
+        defer {
+            canvas.clip = previous
+            canvas.scrollIndicator(in: rect.insetBy(dx: -14, dy: 0), offset: sideChatScroll, limit: sideChatLimit)
+        }
         canvas.clip = previous.intersection(rect)
         let x = rect.minX, width = rect.width
         var height: CGFloat = 0
