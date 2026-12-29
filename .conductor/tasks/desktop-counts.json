@@ -10,7 +10,7 @@
     "P1"
   ],
   "parentID" : "desktop-polish",
-  "status" : "todo",
+  "status" : "inProgress",
   "title" : "Vertically center concurrent turn count digits and caret while editing and idle",
-  "updatedAt" : "2026-12-29T21:09:06.565Z"
+  "updatedAt" : "2026-12-29T21:09:07.104Z"
 }
