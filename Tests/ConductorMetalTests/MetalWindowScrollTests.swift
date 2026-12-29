@@ -141,15 +141,17 @@ final class MetalWindowScrollTests: XCTestCase {
         let directory = try XCTUnwrap(view.human.directory)
         let deadline = ContinuousClock.now + .seconds(3)
         while directory.loading && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
-        view.human.primary = "general"
-        view.human.split = "planning"
+        // Finish both offline loads before making either pane visible to MTKView.
         for (id, offset) in [("general", 120), ("planning", 540)] {
             let session = try XCTUnwrap(directory.conversation(id))
             await session.load()
+            XCTAssertEqual(session.messages.count, 30)
             session.loadedRevision = directory.refresh
             session.limit = 1000
             session.offset = CGFloat(offset)
         }
+        view.human.primary = "general"
+        view.human.split = "planning"
         for dark in [false, true] {
             try render(dark ? "scroll-people-dark" : "scroll-people-light", dark: dark, edges: [345, 650])
         }
