@@ -53,6 +53,28 @@ private final class MobileFixture: MetalMobileService {
 }
 
 final class MetalMobileTests: XCTestCase {
+    @MainActor private func capture(_ window: NSWindow, _ name: String) throws {
+        guard let path = ProcessInfo.processInfo.environment["CONDUCTOR_CAPTURE_DIR"] else { return }
+        let root = try XCTUnwrap(window.contentView)
+        let folder = URL(fileURLWithPath: path)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let original = window.appearance
+        defer { window.appearance = original }
+        for mode in ["dark", "light"] {
+            window.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
+            let bitmap = try XCTUnwrap(MetalChrome.snapshot(in: root))
+            let context = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: bitmap))
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = context
+            root.effectiveAppearance.performAsCurrentDrawingAppearance {
+                root.displayIgnoringOpacity(root.bounds, in: context)
+            }
+            NSGraphicsContext.restoreGraphicsState()
+            try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                .write(to: folder.appending(path: "mobile-\(name)-\(mode).png"))
+        }
+    }
+
     @MainActor
     func testValidationRecoveryAndDeviceRevocation() async throws {
         let fixture = MobileFixture()
@@ -214,6 +236,10 @@ extension MetalMobileTests {
         let address = try XCTUnwrap(sheet.subviews.compactMap { $0 as? NSTextField }.first { $0.placeholderString != nil })
         address.stringValue = fixture.origin
         sheet.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+        XCTAssertTrue(start is MetalButton)
+        XCTAssertTrue(address is MetalField)
+        XCTAssertTrue(sheet.subviews.contains { $0 is MetalSegments })
+        try capture(try XCTUnwrap(parent.attachedSheet), "setup")
         XCTAssertFalse(start.isEnabled)
         scope.performClick(nil)
         XCTAssertTrue(start.isEnabled)
@@ -254,6 +280,7 @@ extension MetalMobileTests {
         }
         for action in ["Cancel", "Allow Terminal"] {
             let child = try prompt()
+            if action == "Cancel" { try capture(child, "terminal-consent") }
             let buttons = try XCTUnwrap(child.contentView).subviews.compactMap { $0 as? NSButton }
             XCTAssertTrue(fixture.events.isEmpty)
             try XCTUnwrap(buttons.first { $0.title == action }).performClick(nil)
@@ -286,6 +313,8 @@ extension MetalMobileTests {
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertNotNil(sheet.window)
+        XCTAssertTrue(sheet.subviews.contains { $0 is MetalPicker })
+        try capture(try XCTUnwrap(sheet.window), "devices")
         XCTAssertTrue(sheet.window === parent.attachedSheet)
         let labels = sheet.subviews.compactMap { ($0 as? NSTextField)?.stringValue }
         XCTAssertTrue(labels.contains("Paired devices (3)"))
