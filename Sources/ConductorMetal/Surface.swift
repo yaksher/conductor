@@ -59,6 +59,7 @@ final class Input: NSTextView {
     var preview = false
     var loading = false
     var sidebar = true
+    weak var projectPicker: MetalProjectPicker?
     var sidebarWidth: CGFloat = 244
     private var pendingDrag: (ProjectArtifact, CGPoint)?
     var sidebarDrag: CGFloat?
@@ -173,6 +174,7 @@ final class Input: NSTextView {
         guard let drawable = currentDrawable, bounds.width > 0 else { return }
         canvas.render(drawable.texture, scale: CGFloat(drawable.texture.width)/bounds.width, drawable: drawable, appearance: effectiveAppearance) { paint() }
         layoutEditor()
+        projectPicker?.coverEditors()
         if page == .thread && items.needsEarlier { earlier?() }
         didDraw?()
     }

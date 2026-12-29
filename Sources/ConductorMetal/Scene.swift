@@ -83,6 +83,7 @@ extension Surface {
         hits.removeAll(keepingCapacity: true)
         showEditor = false
         let width = canvas.size.width, h = canvas.size.height
+        defer { projectPicker?.paint(on: self) }
         defer {
             if !status.isEmpty {
                 let r = Rect(x: width/2-min(275,width/2-20),y:page == .thread ? 66 : h-70,width:min(width-40,550),height:38)
@@ -305,7 +306,7 @@ extension Surface {
         func row(_ y: CGFloat, _ height: CGFloat = 32) -> Rect {
             Rect(x:10,y:y,width:width-20,height:height)
         }
-        button(row(47,37),.projects,"",fill:MetalColor.raised)
+        button(MetalProjectPicker.anchor(width),.projects,"",fill:MetalColor.raised)
         badge("folder",21,58,16)
         canvas.label(projectName,46,56,width-87,15,ink,bold:true)
         badge("chevron.up.chevron.down",width-34,60,11)
