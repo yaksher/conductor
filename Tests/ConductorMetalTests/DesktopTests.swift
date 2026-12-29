@@ -12,6 +12,74 @@ final class DesktopTests: XCTestCase {
         return desktop
     }
 
+    @MainActor private func waitForQuitUI(_ ready: () -> Bool) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while !ready(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(ready())
+    }
+
+    @MainActor func testQuitAndWindowCloseProtectDraftAndAllowRetry() async throws {
+        let desktop = try makeDesktop()
+        let window = Desktop.makeWindow(for: desktop.view)
+        desktop.window = window
+        window.alphaValue = 0
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+        desktop.view.input.string = "unsent"
+        for close in [false, true] {
+            if close { XCTAssertFalse(desktop.windowShouldClose(window)) }
+            else { desktop.requestQuit(nil) }
+            XCTAssertEqual(desktop.applicationShouldTerminate(.shared), .terminateCancel)
+            try await waitForQuitUI { window.attachedSheet != nil }
+            let sheet = try XCTUnwrap(window.attachedSheet)
+            XCTAssertEqual(sheet.title, "Discard unsent messages?")
+            XCTAssertNil(sheet.defaultButtonCell)
+            XCTAssertFalse(desktop.view.input.isEditable)
+            if close { sheet.performClose(nil) }
+            else { sheet.cancelOperation(nil) }
+            try await waitForQuitUI { !desktop.view.loading && window.attachedSheet == nil }
+            XCTAssertTrue(desktop.view.input.isEditable)
+            XCTAssertEqual(desktop.view.input.string, "unsent")
+        }
+
+        let finished = expectation(description: "approved quit")
+        XCTAssertEqual(desktop.beginQuit { approved in
+            XCTAssertTrue(approved)
+            finished.fulfill()
+        }, .terminateLater)
+        try await waitForQuitUI { window.attachedSheet != nil }
+        let buttons = window.attachedSheet?.contentView?.subviews.compactMap { $0 as? NSButton }
+        try XCTUnwrap(buttons?.first { $0.title == "Discard and Quit" }).performClick(nil)
+        await fulfillment(of: [finished], timeout: 3)
+        XCTAssertEqual(desktop.applicationShouldTerminate(.shared), .terminateNow)
+    }
+
+    @MainActor func testInterruptionChoicesRemainAccessible() async throws {
+        let desktop = try makeDesktop()
+        let window = Desktop.makeWindow(for: desktop.view)
+        desktop.window = window
+        window.alphaValue = 0
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+        for choice in [Desktop.InterruptionChoice.register, .loginItems, .stop] {
+            let finished = expectation(description: "interruption response")
+            Task {
+                let selected = await desktop.reviewInterruption(needsApproval: choice == .loginItems,
+                                                                canRegister: choice == .register, explanation: nil)
+                XCTAssertEqual(selected, choice)
+                finished.fulfill()
+            }
+            try await waitForQuitUI { window.attachedSheet != nil }
+            let sheet = try XCTUnwrap(window.attachedSheet)
+            let buttons = try XCTUnwrap(sheet.contentView).subviews.compactMap { $0 as? NSButton }
+            XCTAssertTrue(buttons.contains { $0.title == "Cancel" })
+            XCTAssertTrue(buttons.contains { $0.title == "Stop and Quit" })
+            XCTAssertNil(sheet.defaultButtonCell)
+            try XCTUnwrap(buttons.first { $0.title == choice.rawValue }).performClick(nil)
+            await fulfillment(of: [finished], timeout: 3)
+        }
+    }
+
     @MainActor func testCreationBlocksQuitBeforeAndDuringAsyncWork() async throws {
         let desktop = try makeDesktop()
         let (gate, release) = AsyncStream<Void>.makeStream()

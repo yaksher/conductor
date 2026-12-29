@@ -599,16 +599,33 @@ import ConductorCore
             parked.values.reduce(0) { $0 + $1.side.unsentDraftCount + $1.human.unsentDraftCount }
     }
 
+    private var quitApproved = false
+
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        // Start AppKit's nested termination loop outside the caller's task.
-        // The main executor must remain free for the asynchronous shutdown.
-        RunLoop.main.perform { NSApp.terminate(nil) }
+        requestQuit(nil)
         return false
     }
 
+    // Keep the ordinary event loop running while the user reviews quit sheets.
+    // Only enter AppKit termination once asynchronous teardown is complete.
+    @objc func requestQuit(_ sender: Any?) {
+        let reply = beginQuit { approved in
+            if approved { NSApp.terminate(nil) }
+        }
+        if reply == .terminateNow { NSApp.terminate(nil) }
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if quitApproved { return .terminateNow }
+        return beginQuit { sender.reply(toApplicationShouldTerminate: $0) }
+    }
+
+    func beginQuit(reply: @escaping @MainActor (Bool) -> Void) -> NSApplication.TerminateReply {
         guard beginTransition() else { return .terminateCancel }
-        if !leasesStarted && session == nil && unsavedCount == 0 { return .terminateNow }
+        if !leasesStarted && session == nil && unsavedCount == 0 {
+            quitApproved = true
+            return .terminateNow
+        }
         Task {
             let approved = await approveTermination()
             if approved {
@@ -616,8 +633,9 @@ import ConductorCore
                 await shutDownProject()
                 detachMobile()
                 await projects.shutdown()
+                quitApproved = true
             } else { endTransition() }
-            sender.reply(toApplicationShouldTerminate: approved)
+            reply(approved)
         }
         return .terminateLater
     }
@@ -655,7 +673,7 @@ import ConductorCore
         add(app, "Global Settings…", .globalSettings, ",", [.command, .option])
         app.addItem(.separator())
         app.addItem(withTitle: "Hide Conductor", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
-        app.addItem(withTitle: "Quit Conductor", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        app.addItem(withTitle: "Quit Conductor", action: #selector(requestQuit(_:)), keyEquivalent: "q").target = self
         let file = submenu("File")
         add(file, "New Project…", .setup, "n", [.command, .shift])
         add(file, "Open Project…", .open, "o")
