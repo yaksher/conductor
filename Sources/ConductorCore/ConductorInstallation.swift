@@ -93,9 +93,12 @@ struct DaemonPair: Sendable {
     }
 
     func resolve(_ executable: URL, identifier: String?, family: ConductorInstallation.Family) -> DaemonPeer? {
+        // Security.framework may return /private/tmp or /private/var where
+        // Foundation uses /tmp or /var. Still reject symlinks into either slot.
+        let expected = bundle(family).appending(path: "Contents/MacOS").appending(path: executable.lastPathComponent)
         guard let peer = DaemonPeer.resolve(name: executable.lastPathComponent, identifier: identifier, family: family),
-              executable.path == bundle(family).appending(path: "Contents/MacOS").appending(path: executable.lastPathComponent).path,
-              executable.resolvingSymlinksInPath().path == executable.path else { return nil }
+              executable.standardizedFileURL.path == expected.path,
+              executable.resolvingSymlinksInPath().path == expected.path else { return nil }
         return peer
     }
 }

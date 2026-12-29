@@ -110,7 +110,7 @@ enum DaemonPeer: String, Sendable {
         var info: CFDictionary?
         guard SecCodeCopySelf(flags, &own) == errSecSuccess, let own,
               SecCodeCopyStaticCode(own, flags, &code) == errSecSuccess, let code,
-              SecCodeCopySigningInformation(code, flags, &info) == errSecSuccess else { return nil }
+              SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess else { return nil }
         guard let values = info as? [String: Any] else { return nil }
         return SigningInfo(team: values[kSecCodeInfoTeamIdentifier as String] as? String)
     }()
@@ -131,7 +131,7 @@ enum DaemonPeer: String, Sendable {
         guard SecCodeCopyGuestWithAttributes(nil, attributes, flags, &guest) == errSecSuccess, let guest,
               SecCodeCheckValidity(guest, flags, nil) == errSecSuccess,
               SecCodeCopyStaticCode(guest, flags, &code) == errSecSuccess, let code,
-              SecCodeCopySigningInformation(code, flags, &info) == errSecSuccess,
+              SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
               let values = info as? [String: Any],
               let executable = values[kSecCodeInfoMainExecutable as String] as? URL else {
             throw DaemonTransportError.untrustedPeer
