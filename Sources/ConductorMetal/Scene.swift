@@ -161,30 +161,34 @@ extension Surface {
         let mine = item.kind == .user
         let left = rect.minX + (mine ? floor(rect.width*0.15) : 8)
         let width = rect.maxX-left-(mine ? 34 : 12)
-        let parts = items.parts(item)
-        let sizes = parts.map { canvas.label($0,0,0,width,15,wrap:true,measure:true) }
-        let height = sizes.reduce(0) { $0 + $1.height }
-        let total = height+(mine ? 45 : 64)
+        guard let part = items.fragment else { return 0 }
+        let size = canvas.label(part.text,0,0,width,15,wrap:true,measure:true)
+        let above: CGFloat = part.first ? (mine ? 19 : 43) : 0
+        let below: CGFloat = part.last ? (mine ? 26 : 21) : 0
+        let total = above + size.height + below
         guard let y = top else { return total }
-        let start = mine ? rect.maxX-(sizes.map(\.width).max() ?? width)-19 : left
-        let r = Rect(x:mine ? start-14 : left,y:y+9,width:mine ? rect.maxX-start+10 : width,height:height+(mine ? 20 : 32))
-        hits.append((r.intersection(rect),.message(item)))
-        var ty = y+19
+        let start = mine ? rect.maxX-(part.first && part.last ? size.width : width)-19 : left
+        let ty = y+above
+        // Extend the rounded bubble beyond internal seams, then clip to this
+        // fragment. All hit targets still refer to the complete original row.
+        let clip = canvas.clip
+        canvas.clip = clip.intersection(Rect(x:rect.minX,y:y,width:rect.width,height:total))
+        defer { canvas.clip = clip }
+        let topEdge = part.first ? y+9 : y-14
+        let bottomEdge = ty+size.height+(part.last ? (mine ? 10 : 0) : 14)
+        let r = Rect(x:mine ? start-14 : left,y:topEdge,width:mine ? rect.maxX-start+10 : width,height:bottomEdge-topEdge)
+        hits.append((r.intersection(canvas.clip),.message(item)))
         if mine {
             canvas.box(r, r.contains(hover) ? 0x30464b : 0x223739,14)
-        } else {
+        } else if part.first {
             let title = item.author?.name ?? (item.kind == .assistant ? current.name : item.kind.rawValue.capitalized)
             let tint = item.failed || item.kind == .problem ? 0xff9587 : accent
-            wave(left,ty+8,0.64)
-            let size = canvas.label(title,left+24,ty,min(240,width/2),13,tint,bold:true)
-            canvas.label(item.streaming ? "Writing…" : clock.string(from:item.timestamp),left+size.width+35,ty+1,130,11,faint)
-            if r.contains(hover) { badge("ellipsis",rect.maxX-23,ty,14) }
-            ty += 24
+            wave(left,y+27,0.64)
+            let titleSize = canvas.label(title,left+24,y+19,min(240,width/2),13,tint,bold:true)
+            canvas.label(item.streaming ? "Writing…" : clock.string(from:item.timestamp),left+titleSize.width+35,y+20,130,11,faint)
+            if r.contains(hover) { badge("ellipsis",rect.maxX-23,y+19,14) }
         }
-        for (i,text) in parts.enumerated() {
-            canvas.label(text,start,ty,width,15,item.failed ? 0xffada2 : ink,wrap:true)
-            ty += sizes[i].height
-        }
+        canvas.label(part.text,start,ty,width,15,item.failed ? 0xffada2 : ink,wrap:true)
         return total
     }
 
