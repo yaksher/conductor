@@ -30,8 +30,6 @@ final class MobileTerminalPTY {
         defer { name.deallocate() }
         var size = size
         let limit = getdtablesize()
-        var mask = sigset_t()
-        sigemptyset(&mask)
         // Darwin needs login_tty (performed by forkpty) to acquire a controlling
         // terminal. Prepare every string and pointer before forking. The child
         // must not allocate, unwind, log, or run any Foundation code.
@@ -48,7 +46,7 @@ final class MobileTerminalPTY {
                                 close(fd)
                                 fd &+= 1
                             }
-                            sigprocmask(SIG_SETMASK, &mask, nil)
+                            if !restoreTerminalSignals() { _exit(127) }
                             if chdir(directory) == 0 {
                                 execve(executable, arguments, environment)
                             }
@@ -66,7 +64,7 @@ final class MobileTerminalPTY {
               fcntl(master, F_SETFL, O_NONBLOCK) == 0 else {
             kill(child, SIGKILL)
             close(master)
-            waitpid(child, nil, 0)
+            while waitpid(child, nil, 0) < 0 && errno == EINTR {}
             throw Failure.unavailable
         }
         self.master = master
@@ -93,18 +91,46 @@ final class MobileTerminalPTY {
         return (Data(bytes.prefix(count)), false)
     }
 
+    // A full buffer may be a partial result. Grow to the kernel's process
+    // limit, bounded even if jobs keep appearing during teardown.
+    private func jobs(matching type: UInt32, value: UInt32) -> [pid_t] {
+        let stride = MemoryLayout<pid_t>.stride
+        var capacity = 64
+        var limit: Int32 = 0
+        var length = MemoryLayout.size(ofValue: limit)
+        if sysctlbyname("kern.maxproc", &limit, &length, nil, 0) != 0 || limit <= 0 {
+            limit = 99999 // Darwin PID_MAX
+        }
+        while true {
+            var jobs = [pid_t](repeating: 0, count: capacity)
+            let size = Int32(capacity * stride)
+            var bytes: Int32
+            repeat {
+                bytes = proc_listpids(type, value, &jobs, size)
+            } while bytes < 0 && errno == EINTR
+            guard bytes > 0 else { return [] }
+            if bytes < size || capacity >= limit {
+                return Array(jobs.prefix(Int(bytes) / stride))
+            }
+            capacity = min(capacity * 2, Int(limit))
+        }
+    }
+
     deinit {
         // Job control can place foreground and background jobs in groups
         // distinct from the shell. Check session membership before signaling.
-        var jobs = [pid_t](repeating: 0, count: 1024)
-        let bytes = proc_listpids(UInt32(PROC_TTY_ONLY), UInt32(bitPattern: device),
-                                  &jobs, Int32(jobs.count * MemoryLayout<pid_t>.stride))
-        for job in jobs.prefix(max(0, Int(bytes)) / MemoryLayout<pid_t>.stride)
-            where job > 1 && getsid(job) == pid {
-            kill(job, SIGKILL)
-        }
+        // Keep the leader unreaped until all signal attempts have finished.
         let foreground = tcgetpgrp(master)
         if foreground > 1, getsid(foreground) == pid { kill(-foreground, SIGKILL) }
+        var attached = jobs(matching: UInt32(PROC_TTY_ONLY), value: UInt32(bitPattern: device))
+        if attached.isEmpty {
+            // If the tty lookup fails, limit fallback to the shell's own
+            // children. Never sweep arbitrary processes on the machine.
+            attached = jobs(matching: UInt32(PROC_PPID_ONLY), value: UInt32(pid))
+        }
+        for job in attached where job > 1 && job != pid && getsid(job) == pid {
+            kill(job, SIGKILL)
+        }
         kill(-pid, SIGKILL)
         kill(pid, SIGKILL)
         close(master)
@@ -113,4 +139,23 @@ final class MobileTerminalPTY {
             while waitpid(child, nil, 0) < 0 && errno == EINTR {}
         }
     }
+}
+
+/// Only async-signal-safe operations are allowed between forkpty and exec.
+/// Ignored signals (including DaemonRuntime's INT and TERM) survive exec.
+/// Restore dispositions before unblocking delivery.
+@inline(__always)
+func restoreTerminalSignals() -> Bool {
+    var disposition = sigaction()
+    disposition.__sigaction_u.__sa_handler = SIG_DFL
+    sigemptyset(&disposition.sa_mask)
+    var number: Int32 = 1
+    while number < NSIG {
+        if number != SIGKILL && number != SIGSTOP &&
+            sigaction(number, &disposition, nil) != 0 { return false }
+        number &+= 1
+    }
+    var mask = sigset_t()
+    sigemptyset(&mask)
+    return sigprocmask(SIG_SETMASK, &mask, nil) == 0
 }

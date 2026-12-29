@@ -48,15 +48,39 @@ struct TerminalView: View {
             if shell.phase == .running { _ = screen?.becomeFirstResponder() }
             if shell.phase == .ended { screen = nil }
         }
-        .alert("Paste into this shell?", isPresented: Binding(
-            get: { shell.paste != nil }, set: { if !$0 { shell.paste = nil } }
-        ), presenting: shell.paste) { text in
-            Button("Cancel", role: .cancel) {}
-            Button("Paste", role: .destructive) {
-                if shell.phase == .running { screen?.pasteText(text) }
+        .sheet(item: Binding(
+            get: { shell.paste },
+            set: { [review = shell.paste] value in
+                if value == nil, let review { shell.cancelPaste(review) }
             }
-        } message: { text in
-            Text("Line breaks or control characters may run commands immediately.\n\n\(text.prefix(300))\(text.count > 300 ? "…" : "")")
+        )) { review in
+            NavigationStack {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text("Line breaks or control characters may run commands immediately. Hidden characters are escaped and literal backslashes are doubled.")
+                            .foregroundStyle(.secondary)
+                        Text(verbatim: review.preview)
+                            .font(.system(.body, design: .monospaced))
+                            .lineLimit(nil)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .environment(\.layoutDirection, .leftToRight)
+                    }
+                    .padding()
+                }
+                .navigationTitle("Review Paste (\(review.byteCount) bytes)")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") { shell.cancelPaste(review) }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Paste", role: .destructive) {
+                            shell.confirmPaste(review) { screen?.pasteText($0) }
+                        }
+                    }
+                }
+            }
         }
         .alert("Paste too large", isPresented: Binding(
             get: { shell.notice != nil }, set: { if !$0 { shell.notice = nil } }
@@ -118,7 +142,7 @@ private final class TerminalScreen: SwiftTerm.TerminalView, TerminalViewDelegate
     }
 
     override func insertText(_ text: String) {
-        if text.utf8.count > 1 && text.rangeOfCharacter(from: .newlines.union(.controlCharacters)) != nil {
+        if text.utf8.count > 1 && TerminalPaste.requiresReview(text) {
             shell?.requestPaste(text) { pasteText($0) }
         } else {
             super.insertText(text)

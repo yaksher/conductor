@@ -52,14 +52,62 @@ final class TerminalTests: XCTestCase {
         XCTAssertEqual(calls, [.start, .close])
     }
 
+    func testCompleteEscapedPreviewAndSingleUseApproval() async throws {
+        let shell = TerminalSession()
+        let suffix = "\r\nsecond\\n\t\u{1B}\u{202E}\u{2066}\u{200B}\u{FE0F}\u{2028}last"
+        let prefix = String(repeating: "a", count: 4096 - suffix.utf8.count)
+        let text = prefix + suffix
+        var sent = [Data]()
+        shell.display = { _ in
+            shell.requestPaste(text) { _ in XCTFail("Automatic paste") }
+            guard let review = shell.paste else { return XCTFail("Missing review") }
+            XCTAssertEqual(review.byteCount, 4096)
+            XCTAssertEqual(review.preview, prefix + "\\r\\n\nsecond\\\\n\\t\\u{1B}\\u{202E}\\u{2066}\\u{200B}\\u{FE0F}\\u{2028}\nlast")
+            shell.confirmPaste(review) { sent.append(Data($0.utf8)) }
+            shell.confirmPaste(review) { _ in XCTFail("Duplicate approval") }
+            shell.stop()
+        }
+        shell.start { _ in MobileTerminalResponse(sessionID: UUID(), sequence: 1, offset: 1, output: Data([1])) }
+        try await finish(shell)
+        XCTAssertEqual(sent, [Data(text.utf8)])
+    }
+
+    func testCancelledAndPreviousShellApprovalsAreStale() async throws {
+        var old: TerminalPaste?
+        for _ in 0..<2 {
+            let shell = TerminalSession()
+            shell.display = { _ in
+                let text = "one\u{202E}two"
+                shell.requestPaste(text) { _ in XCTFail("Bidi control bypassed review") }
+                guard let first = shell.paste else { return XCTFail("Expected review") }
+                shell.cancelPaste(first)
+                shell.requestPaste(text) { _ in XCTFail("Unexpected paste") }
+                guard let current = shell.paste else { return XCTFail("Missing second review") }
+                shell.confirmPaste(first) { _ in XCTFail("Cancelled review sent") }
+                if let old {
+                    shell.confirmPaste(old) { _ in XCTFail("Approval crossed shells") }
+                    shell.cancelPaste(old)
+                }
+                XCTAssertTrue(shell.paste === current)
+                old = current
+                shell.stop()
+                shell.confirmPaste(current) { _ in XCTFail("Sent after stop") }
+            }
+            shell.start { _ in MobileTerminalResponse(sessionID: UUID(), sequence: 1, offset: 1, output: Data([1])) }
+            try await finish(shell)
+            XCTAssertNotNil(old)
+            XCTAssertNil(shell.paste)
+        }
+    }
+
     func testPasteGateAndNoReplayAfterLostWrite() async throws {
         let shell = TerminalSession()
         let id = UUID()
         var calls = [MobileTerminalRequest.Action]()
         shell.display = { _ in
             shell.requestPaste("first\rsecond") { _ in XCTFail("Unconfirmed paste") }
-            XCTAssertEqual(shell.paste, "first\rsecond")
-            shell.paste = nil
+            XCTAssertEqual(shell.paste?.preview, "first\\r\nsecond")
+            if let review = shell.paste { shell.cancelPaste(review) }
             shell.requestPaste(String(repeating: "a", count: 4097)) { _ in XCTFail("Oversize paste") }
             XCTAssertNotNil(shell.notice)
             shell.requestPaste("hello") { shell.input(Data($0.utf8)) }

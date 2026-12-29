@@ -82,6 +82,87 @@ final class MobileTerminalTests: XCTestCase {
         XCTAssertNil(state.error)
     }
 
+    func testDaemonSignalInheritanceAndAttachedJobs() async throws {
+        // Never alter signal dispositions in the shared XCTest runner.
+        let key = "CONDUCTOR_PTY_FIXTURE"
+        guard ProcessInfo.processInfo.environment[key] == "isolated-xctest" else {
+            let process = Process()
+            let file = home.appendingPathComponent("completed")
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+            process.arguments = ["xctest", "-XCTest",
+                                 "ConductorCoreTests.MobileTerminalTests/testDaemonSignalInheritanceAndAttachedJobs",
+                                 Bundle(for: Self.self).bundlePath]
+            process.environment = [key: "isolated-xctest", "PATH": "/usr/bin:/bin", "HOME": home.path,
+                                   "TMPDIR": home.path]
+            try process.run()
+            for _ in 0..<500 where process.isRunning { try await Task.sleep(for: .milliseconds(40)) }
+            if process.isRunning {
+                kill(process.processIdentifier, SIGKILL)
+                XCTFail("Timed out running isolated PTY test")
+            }
+            process.waitUntilExit()
+            XCTAssertEqual(process.terminationStatus, 0)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+            return
+        }
+
+        signal(SIGINT, SIG_IGN)
+        signal(SIGTERM, SIG_IGN)
+        try await testForegroundInterrupt()
+
+        let other = MobileTerminalSession(home: home)
+        defer { other.invalidate() }
+        let independent = try await call(other, start)
+        XCTAssertNotNil(independent.sessionID)
+
+        let session = MobileTerminalSession(home: home)
+        defer { session.invalidate() }
+        var state = try await call(session, start)
+        // Ignore hangup so merely closing the master cannot pass the test.
+        let command = """
+        sh -c 'kill -TERM $$; echo survived > ignored'
+        echo $$ > leader
+        sh -c 'trap "" HUP; echo $$ > background; exec sleep 30' &
+        sh -c 'trap "" HUP; echo $$ > foreground; exec sleep 30'
+
+        """
+        state = try await call(session, state.next(.input, Data(command.utf8)))
+        func readPID(_ name: String) -> pid_t? {
+            guard let text = try? String(contentsOf: home.appendingPathComponent(name)) else { return nil }
+            return pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        let files = ["leader", "background", "foreground"]
+        for _ in 0..<150 where files.compactMap(readPID).count < files.count {
+            try await Task.sleep(for: .milliseconds(20))
+            state = try await call(session, state.next(.poll))
+        }
+        let pids = try files.map { try XCTUnwrap(readPID($0)) }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: home.appendingPathComponent("ignored").path))
+        XCTAssertEqual(Set(pids.map { getpgid($0) }).count, 3)
+        for pid in pids { XCTAssertEqual(getsid(pid), pids[0]) }
+        session.invalidate()
+        for _ in 0..<150 where pids.contains(where: { kill($0, 0) == 0 }) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        for (file, pid) in zip(files, pids) {
+            XCTAssertEqual(kill(pid, 0), -1, "\(file) survived terminal invalidation")
+        }
+        let poll = try await call(other, independent.next(.poll))
+        XCTAssertNil(poll.error)
+        XCTAssertFalse(poll.closed)
+        other.invalidate()
+
+        // Interactive zsh can reset inherited handlers itself. Verify the
+        // pre-exec behavior independently in this disposable process.
+        XCTAssertTrue(restoreTerminalSignals())
+        for number in [SIGINT, SIGTERM] {
+            var action = sigaction()
+            XCTAssertEqual(sigaction(number, nil, &action), 0)
+            XCTAssertNil(action.__sigaction_u.__sa_handler)
+        }
+        try Data().write(to: FileManager.default.temporaryDirectory.appendingPathComponent("completed"))
+    }
+
     func testRevokeAndRestart() async throws {
         let first = MobileTerminalSession(home: home)
         let old = try await call(first, start)

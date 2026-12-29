@@ -3,6 +3,19 @@ import ConductorCore
 import Observation
 import SecurityInterface
 
+@MainActor
+protocol MacMobileService {
+    func status() async throws -> MobileStatus
+    func start(origin: String, port: UInt16, identity: SecIdentity?, approvals: Bool) async throws -> MobileStatus
+    func issuePairing(duration: MobileSessionDuration) async throws -> MobilePairing
+    func cancelPairing() async throws
+    func revoke(_ id: UUID) async throws
+    func setTerminal(_ enabled: Bool, for deviceID: UUID) async throws
+    func stop() async throws
+}
+
+extension MobileClient: MacMobileService {}
+
 struct MobileConsent {
     var allProjects = false
     var approvals = false
@@ -36,7 +49,10 @@ struct TerminalGrant: Identifiable {
 /// keeps a status view and, briefly, the code it requested for the pairing sheet.
 @MainActor @Observable
 final class MacMobileControl {
-    private let client: MobileClient
+    private let client: any MacMobileService
+    private let now: () -> Date
+    @ObservationIgnored private var expiry: Task<Void, Never>?
+    @ObservationIgnored private var issued: MobilePairing?
     private var status: MobileStatus?
     private var operationError: String?
     private var statusError: String?
@@ -44,7 +60,7 @@ final class MacMobileControl {
     @ObservationIgnored private var operation: Task<Void, Never>?
     @ObservationIgnored private var revision = 0
     @ObservationIgnored private var requestingCode = false
-    @ObservationIgnored private var cancellationPending = false
+    private(set) var cancellationPending = false
     @ObservationIgnored private var detached = false
     private(set) var starting = false
     private(set) var busy = false
@@ -58,14 +74,15 @@ final class MacMobileControl {
     var allowsApprovals: Bool { status?.allowsApprovals == true }
     var devices: [MobileDevice] { status?.devices ?? [] }
 
-    init(client: MobileClient) {
+    init(client: any MacMobileService, now: @escaping () -> Date = Date.init) {
+        self.now = now
         self.client = client
     }
 
-    deinit { monitor?.cancel() }
+    deinit { monitor?.cancel(); expiry?.cancel() }
 
     func start(address: String, proxyPort: String?, consent: MobileConsent) async {
-        guard consent.allProjects, !running, !busy, !starting, !detached else { return }
+        guard consent.allProjects, !running, !statusUnavailable, !cancellationPending, !busy, !starting, !detached else { return }
         starting = true
         operationError = nil
         defer { starting = false }
@@ -97,35 +114,77 @@ final class MacMobileControl {
     }
 
     func stop() async {
-        guard !busy, !detached else { return }
-        pairing = nil
+        guard !detached, !busy || requestingCode || issued != nil else { return }
+        hideCode()
         await perform { [self] in
-            try await client.stop()
-            status = nil
-            cancellationPending = false
+            do {
+                try await client.stop()
+                status = nil
+            } catch {
+                // A failed stop may leave the listener and its challenge active.
+                if cancellationPending { try await client.cancelPairing() }
+                throw error
+            }
         }.value
     }
 
     @discardableResult
     func beginPairing(duration: MobileSessionDuration = .sevenDays) -> Task<Void, Never>? {
-        guard running, !busy, !detached else { return nil }
+        guard running, !busy, !starting, !statusUnavailable, !cancellationPending,
+              pairing == nil, !detached else { return nil }
         requestingCode = true
         return perform { [self] in
+            guard requestingCode else { return }
             defer { requestingCode = false }
-            let code = try await client.issuePairing(duration: duration)
-            if requestingCode { pairing = code }
+            do {
+                let code = try await client.issuePairing(duration: duration)
+                // Only publish after a fresh status confirms the same challenge.
+                if requestingCode { issued = code }
+            } catch {
+                // The service may have issued the code before its reply was lost.
+                if requestingCode {
+                    hideCode()
+                    try await client.cancelPairing()
+                }
+                throw error
+            }
         }
     }
 
-    func cancelPairing() {
-        guard pairing != nil || requestingCode || (cancellationPending && !busy) else { return }
-        // Hide immediately and order revocation after any in-flight issuance.
+    func copyPairing(_ displayed: MobilePairing, to clipboard: PrivateClipboard) -> Bool {
+        guard !detached, !statusUnavailable, !cancellationPending, let pairing,
+              displayed.code == pairing.code, displayed.expiresAt == pairing.expiresAt,
+              pairing.expiresAt > now() else { return false }
+        return clipboard.copy(pairing.code)
+    }
+
+    private func hideCode() {
+        if pairing != nil || requestingCode || issued != nil { cancellationPending = true }
         requestingCode = false
+        issued = nil
         pairing = nil
-        cancellationPending = true
-        perform { [self] in
-            try await client.cancelPairing()
-            cancellationPending = false
+        expiry?.cancel()
+        expiry = nil
+    }
+
+    func cancelPairing() {
+        guard !detached, pairing != nil || issued != nil || requestingCode || (cancellationPending && !busy) else { return }
+        hideCode()
+        perform { [client] in try await client.cancelPairing() }
+    }
+
+    private func show(_ code: MobilePairing) {
+        issued = nil
+        pairing = code
+        expiry = Task { [weak self, deadline = code.expiresAt, now] in
+            while !Task.isCancelled {
+                let remaining = deadline.timeIntervalSince(now())
+                guard remaining > 0 else { break }
+                do { try await Task.sleep(for: .seconds(remaining)) }
+                catch { return }
+            }
+            guard !Task.isCancelled, self?.pairing?.expiresAt == deadline else { return }
+            self?.cancelPairing()
         }
     }
 
@@ -137,7 +196,12 @@ final class MacMobileControl {
     func allowTerminal(_ request: TerminalGrant) {
         guard !busy, !detached else { return }
         perform { [self] in
-            let fresh = try await client.status()
+            let fresh: MobileStatus
+            do { fresh = try await client.status() }
+            catch {
+                markStatusUnavailable()
+                throw error
+            }
             guard !detached, fresh.running, request.isCurrent(in: fresh.devices) else {
                 throw ConductorError("The pairing changed. Check the device ID and try again.")
             }
@@ -151,6 +215,7 @@ final class MacMobileControl {
     }
 
     func detach() {
+        cancelPairing()
         detached = true
         monitor?.cancel()
     }
@@ -165,24 +230,33 @@ final class MacMobileControl {
         let task = Task {
             await previous?.value
             do { try await action() }
-            catch { operationError = error.localizedDescription }
+            catch { if revision == version { operationError = error.localizedDescription } }
             guard revision == version else { return }
+            // Serialize writes, but never queue cancellation behind a stalled status read.
             operation = nil
+            await refresh(version: version)
+            guard revision == version else { return }
             busy = false
-            await refresh()
         }
         operation = task
         return task
     }
 
     func markStatusUnavailable() {
+        if !busy { revision &+= 1 }
         statusError = "Couldn’t verify mobile access. Check the management service."
+        cancelPairing()
+        updateMonitor()
     }
 
     func refresh() async {
         guard !busy, !detached else { return }
         revision &+= 1
-        let version = revision
+        await refresh(version: revision)
+    }
+
+    private func refresh(version: Int) async {
+        guard !detached else { return }
         do {
             let updated = try await client.status()
             guard version == revision, !detached else { return }
@@ -191,12 +265,28 @@ final class MacMobileControl {
             }
             status = updated
             statusError = nil
-            if updated.pairingExpiresAt != pairing?.expiresAt { pairing = nil }
-            if updated.pairingExpiresAt == nil { cancellationPending = false }
+            // Acknowledging cancel/stop is insufficient if status still reports a code.
+            if !updated.running || updated.pairingExpiresAt == nil {
+                hideCode()
+                cancellationPending = false
+            } else if let code = issued ?? pairing, code.expiresAt == updated.pairingExpiresAt,
+                      code.expiresAt > now(), !cancellationPending {
+                if issued != nil { show(code) }
+            } else if !cancellationPending {
+                // Expired, replaced, or left behind by a previous GUI.
+                hideCode()
+                cancellationPending = true
+                perform { [client] in try await client.cancelPairing() }
+            }
         } catch {
             guard version == revision, !detached else { return }
             statusError = error.localizedDescription
+            if pairing != nil || issued != nil { cancelPairing() }
         }
+        updateMonitor()
+    }
+
+    private func updateMonitor() {
         // A transport failure does not prove that the listener has stopped.
         if !running && !statusUnavailable {
             monitor?.cancel()
