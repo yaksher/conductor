@@ -129,7 +129,13 @@ actor CodexProvider: InferenceProvider {
     private var loaded: [String: (agentID: String, session: ThreadSession)] = [:]
     private var installedPrompts: [String: String] = [:]
 
-    init(transport: CodexTransport = CodexTransport()) {
+    private var observedTurns = [String: String]()
+    private var retiredThreads = Set<String>()
+    private var retirements = [String: Task<Bool, Never>]()
+    private let deliveryTimeout: TimeInterval
+
+    init(transport: CodexTransport = CodexTransport(), deliveryTimeout: TimeInterval = 60) {
+        self.deliveryTimeout = deliveryTimeout
         (events, sink) = AsyncStream.makeStream()
         self.transport = transport
     }
@@ -152,13 +158,21 @@ actor CodexProvider: InferenceProvider {
     private func accept(_ event: RPCEvent) async {
         switch event {
         case .request(let id, let method, let params):
+            if let thread = params["threadId"].string ?? params["conversationId"].string, retiredThreads.contains(thread) {
+                try? await transport.reject(id: id, message: "This thread has been retired.")
+                return
+            }
             if let request = decoder.request(id, method, params) {
                 sink.yield(request)
             } else {
                 try? await transport.reject(id: id, message: "Unsupported Conductor request: \(method)")
             }
         case .notification(let method, let params):
+            if let thread = params["threadId"].string, retiredThreads.contains(thread) { return }
             if let event = decoder.notification(method, params) {
+                if case .started(let thread, let turn) = event { observedTurns[thread] = turn }
+                if case .ended(let thread, let turn, _) = event, observedTurns[thread] == turn { observedTurns[thread] = nil }
+                if case .threadClosed(let thread) = event { observedTurns[thread] = nil }
                 if case .threadClosed(let id) = event, loaded.removeValue(forKey: id) != nil {
                     installedPrompts.removeValue(forKey: id)
                 }
@@ -304,6 +318,12 @@ actor CodexProvider: InferenceProvider {
 
     func open(_ config: ThreadConfiguration) async throws -> ThreadSession {
         let agent = config.agent
+        if let retirement = retirements[agent.id] {
+            guard await retirement.value else {
+                throw ConductorError("Codex could not confirm the previous thread stopped. Reconnect before resuming.")
+            }
+            retirements[agent.id] = nil
+        }
         if let id = agent.threadID, let existing = loaded[id] {
             guard existing.agentID == agent.id else { throw ConductorError("Codex thread belongs to another agent.") }
             return existing.session
@@ -315,7 +335,7 @@ actor CodexProvider: InferenceProvider {
         }
         let response = try await transport.call("thread/start", params: params, timeout: 120)
         guard response["modelProvider"] == "openai", let id = response["thread"]["id"].string,
-              !id.isEmpty, loaded[id] == nil else {
+              !id.isEmpty, loaded[id] == nil, !retiredThreads.contains(id) else {
             throw ConductorError("Codex did not open the expected OpenAI thread. No message was sent.")
         }
         if config.projectRoot != nil, response["thread"]["projectId"] != params["projectId"] {
@@ -386,6 +406,7 @@ actor CodexProvider: InferenceProvider {
     }
 
     func start(thread: String, message: DispatchMessage, prompt: String, config: ThreadConfiguration) async throws -> String {
+        guard !retiredThreads.contains(thread) else { throw UnconfirmedDelivery() }
         try await requireChatGPT()
         if let rolePrompt = config.systemPrompt, installedPrompts[thread] != rolePrompt {
             // A live thread keeps its original instructions. Deliver a replacement
@@ -395,17 +416,45 @@ actor CodexProvider: InferenceProvider {
         }
         let params = Self.turnParams(thread: thread, message: message, prompt: prompt, config: config,
                                      embedded: transport.isEmbedded)
-        let result = try await transport.call("turn/start", params: params)
+        let result = try await deliver("turn/start", thread: thread, params: params)
         guard let id = result["turn"]["id"].string else { throw ConductorError("Missing Codex turn ID.") }
         return id
     }
 
     func steer(thread: String, turn: String, message: DispatchMessage, prompt: String) async throws {
-        let response = try await transport.call("turn/steer", params: [
+        let response = try await deliver("turn/steer", thread: thread, params: [
             "threadId": .string(thread), "expectedTurnId": .string(turn), "clientUserMessageId": .string(message.id),
             "input": Self.input(message, prompt: prompt)
         ])
         guard response["turnId"].string == turn else { throw ConductorError("The target turn changed during delivery.") }
+    }
+
+    private func deliver(_ method: String, thread: String, params: JSONValue) async throws -> JSONValue {
+        guard !retiredThreads.contains(thread) else { throw UnconfirmedDelivery() }
+        do {
+            return try await transport.call(method, params: params, timeout: deliveryTimeout)
+        } catch is UnconfirmedDelivery {
+            // Detach immediately. The caller may already be cancelled, so let
+            // cleanup run independently and gate only this agent's next open.
+            if let owner = loaded.removeValue(forKey: thread) {
+                retiredThreads.insert(thread)
+                installedPrompts[thread] = nil
+                let observed = observedTurns.removeValue(forKey: thread)
+                // Codex accepts an empty turn ID for a startup interrupt.
+                let target = params["expectedTurnId"].string ?? observed ?? ""
+                retirements[owner.agentID] = Task { [transport] in
+                    let interrupt = try? await transport.call("turn/interrupt", params: [
+                        "threadId": .string(thread), "turnId": .string(target)
+                    ], timeout: 10)
+                    let release = try? await transport.call("thread/unsubscribe", params: [
+                        "threadId": .string(thread)
+                    ], timeout: 10)
+                    return release?["status"] == "notLoaded" ||
+                        (interrupt?.object?.isEmpty == true && release?["status"] == "unsubscribed")
+                }
+            }
+            throw UnconfirmedDelivery()
+        }
     }
 
     func interrupt(thread: String, turn: String) async throws {
@@ -418,6 +467,7 @@ actor CodexProvider: InferenceProvider {
     }
 
     func release(thread: String) async {
+        observedTurns[thread] = nil
         installedPrompts.removeValue(forKey: thread)
         guard loaded.removeValue(forKey: thread) != nil else { return }
         _ = try? await transport.call("thread/unsubscribe", params: ["threadId": .string(thread)], timeout: 10)

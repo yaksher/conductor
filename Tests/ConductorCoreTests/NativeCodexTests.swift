@@ -121,6 +121,81 @@ final class NativeCodexTests: XCTestCase {
         }
     }
 
+    func testLiveDeliveryQuarantine() async throws {
+        let library = try NativeCodexLibrary(executable: fixture(), environment: [:])
+        for mode in ["liveMalformed", "liveTimeout", "liveEarlyEnd", "liveSteer", "liveFailedInterrupt", "liveFailedRelease"] {
+            let project = try ProjectFixture()
+            let transport = CodexTransport(nativeLibrary: { library })
+            let provider = CodexProvider(transport: transport, deliveryTimeout: 0.25)
+            let engine = try ProjectEngine(location: project.location, provider: { provider })
+            addTeardownBlock {
+                await engine.shutdown()
+                withExtendedLifetime(project) {}
+            }
+            await engine.connect()
+            _ = try await transport.call("mode", params: .string(mode))
+            var other = ThreadConfiguration(agent: .main, directory: URL(fileURLWithPath: "/tmp"),
+                                            instructions: "", permissions: .init(), tools: [], environment: [:])
+            other.agent.id = "other"
+            other.agent.threadID = try await provider.open(other).id
+            try await engine.submit("Original input")
+            if mode == "liveSteer" {
+                try await eventually { await engine.snapshot().state.conductor.run?.turnID == "active" }
+                try await engine.submit("Ambiguous steer")
+            }
+            try await eventually { await engine.snapshot().state.conductor.failure != nil }
+            let paused = await engine.snapshot().state.conductor
+            XCTAssertTrue(paused.failure?.contains("delivery could be confirmed") == true)
+            XCTAssertNil(paused.threadID)
+            XCTAssertNil(paused.run)
+            XCTAssertTrue(paused.queue.isEmpty)
+            try await engine.control(Agent.mainID, .resume)
+            try await engine.submit("Fresh request")
+            if mode.hasPrefix("liveFailed") {
+                try await eventually { await engine.snapshot().state.conductor.failure?.contains("Reconnect") == true }
+            } else {
+                try await eventually { await engine.snapshot().state.conductor.run?.turnID == "fresh" }
+                _ = try await transport.call("late", params: [:])
+                try await eventually { try await transport.call("audit", params: [:])["rejected"] == true }
+                let resumed = await engine.snapshot().state.conductor
+                XCTAssertEqual(resumed.threadID, "thread-3")
+                XCTAssertEqual(resumed.run?.turnID, "fresh")
+            }
+            let session = try await provider.open(other)
+            XCTAssertEqual(session.id, "thread-1")
+            let audit = try await transport.call("audit", params: [:])
+            XCTAssertEqual(audit["target"].string, mode == "liveSteer" || mode == "liveTimeout" ? "active" : "")
+            XCTAssertEqual(audit["released"], "thread-2")
+            XCTAssertEqual(audit["starts"].int, mode.hasPrefix("liveFailed") ? 1 : 2)
+            XCTAssertEqual(audit["replayed"], false)
+        }
+    }
+
+    func testCancelledNativeStartStillRetiresThread() async throws {
+        let library = try NativeCodexLibrary(executable: fixture(), environment: [:])
+        let transport = CodexTransport(nativeLibrary: { library })
+        let provider = CodexProvider(transport: transport)
+        addTeardownBlock { await provider.stop() }
+        try await provider.connect()
+        _ = try await transport.call("mode", params: "liveTimeout")
+        var config = ThreadConfiguration(agent: .main, directory: URL(fileURLWithPath: "/tmp"),
+                                         instructions: "", permissions: .init(), tools: [], environment: [:])
+        let thread = try await provider.open(config).id
+        config.agent.threadID = thread
+        let pending = Task { [config] in
+            try await provider.start(thread: thread, message: DispatchMessage("First", origin: .user),
+                                     prompt: "First", config: config)
+        }
+        try await eventually { try await transport.call("audit", params: [:])["starts"] == 1 }
+        pending.cancel()
+        do { _ = try await pending.value; XCTFail() } catch is UnconfirmedDelivery {}
+        let fresh = try await provider.open(config)
+        XCTAssertNotEqual(fresh.id, thread)
+        let audit = try await transport.call("audit", params: [:])
+        XCTAssertEqual(audit["released"].string, thread)
+        XCTAssertNotEqual(audit["target"], "missing")
+    }
+
     func testDeliveryFailuresAndCancellation() async throws {
         let library = try NativeCodexLibrary(executable: fixture(), environment: [:])
         let transport = CodexTransport(nativeLibrary: { library })
@@ -167,7 +242,9 @@ final class NativeCodexTests: XCTestCase {
     static NSCondition *locks[32];
     static NSMutableArray *queues[32];
     static BOOL full[32], closed[32], initialized[32], approved[32];
-    static NSString *turn[32], *mode[32];
+    static NSString *turn[32], *mode[32], *target[32], *released[32];
+    static int threads[32], starts[32];
+    static BOOL rejected[32], replayed[32];
     uint32_t conductor_codex_abi_version(void) { return VERSION; }
     uint64_t conductor_codex_open(void) {
         unsigned i = atomic_fetch_add(&next, 1) + 1;
@@ -197,6 +274,7 @@ final class NativeCodexTests: XCTestCase {
         } else if ([m isEqual:@"initialized"]) { initialized[i] = YES; return 0; }
         else if (!initialized[i]) return -2;
         else if (!m) {
+            if ([r[@"id"] isEqual:@"late"]) rejected[i] = r[@"error"] != nil;
             approved[i] = [r[@"id"] isEqual:@"check"] && [r[@"result"][@"decision"] isEqual:@"accept"];
             return 0;
         } else if ([m isEqual:@"echo"]) result = p;
@@ -206,14 +284,47 @@ final class NativeCodexTests: XCTestCase {
         else if ([m isEqual:@"mode"]) mode[i] = p;
         else if ([m isEqual:@"project/list"]) result = @{@"data":@[]};
         else if ([m isEqual:@"project/create"]) result = @{@"project":@{@"id":@"project", @"roots":p[@"roots"]}};
-        else if ([m isEqual:@"thread/start"]) {
+        else if ([m isEqual:@"lastMode"]) result = mode[i];
+        else if ([m isEqual:@"audit"]) {
+            result = @{@"target":target[i] ?: @"missing", @"released":released[i] ?: @"missing",
+                       @"starts":@(starts[i]), @"rejected":@(rejected[i]), @"replayed":@(replayed[i])};
+        } else if ([m isEqual:@"late"]) {
+            NSDictionary *old = @{@"threadId":@"thread-2", @"turnId":@"active", @"tool":@"project_agents"};
+            emit(i, @{@"method":@"turn/started", @"params":old});
+            emit(i, @{@"method":@"turn/completed", @"params":old});
+            emit(i, @{@"method":@"item/tool/call", @"params":old, @"id":@"late"});
+        } else if ([m isEqual:@"turn/interrupt"]) {
+            target[i] = p[@"turnId"];
+            if ([mode[i] isEqual:@"liveFailedInterrupt"]) {
+                emit(i, @{@"id":r[@"id"], @"error":@{@"code":@(-32000), @"message":@"failed"}}); return 0;
+            }
+        } else if ([m isEqual:@"thread/unsubscribe"]) {
+            released[i] = p[@"threadId"];
+            if ([mode[i] isEqual:@"extraRoot"]) mode[i] = @"unsubscribed";
+            if (![mode[i] isEqual:@"liveFailedRelease"]) result = @{@"status":@"unsubscribed"};
+        } else if ([m isEqual:@"thread/start"]) {
+            NSString *thread = [mode[i] hasPrefix:@"live"] ? [NSString stringWithFormat:@"thread-%d", ++threads[i]] : @"thread";
             NSArray *roots = [mode[i] isEqual:@"extraRoot"] ? @[p[@"cwd"], @"/"] : p[@"runtimeWorkspaceRoots"];
             result = @{@"modelProvider":@"openai", @"cwd":p[@"cwd"], @"runtimeWorkspaceRoots":roots ?: @[],
                        @"sandbox":@{@"type":@"workspaceWrite", @"writableRoots":@[]},
-                       @"thread":@{@"id":@"thread", @"ephemeral":@YES, @"projectId":@"project"}};
-        } else if ([m isEqual:@"thread/unsubscribe"]) mode[i] = @"unsubscribed";
-        else if ([m isEqual:@"lastMode"]) result = mode[i];
-        else if (mode[i] && [m isEqual:@"turn/start"]) {
+                       @"thread":@{@"id":thread, @"ephemeral":@YES, @"projectId":@"project"}};
+        } else if ([mode[i] hasPrefix:@"live"] && [m isEqual:@"turn/start"]) {
+            if (++starts[i] > 1) {
+                NSString *text = p[@"input"][0][@"text"];
+                replayed[i] = [text containsString:@"Original input"] || [text containsString:@"Ambiguous steer"]
+                    || ![text containsString:@"Fresh request"] || ![released[i] isEqual:@"thread-2"];
+                result = @{@"turn":@{@"id":@"fresh"}};
+            } else if ([mode[i] isEqual:@"liveEarlyEnd"]) {
+                emit(i, @{@"method":@"turn/completed", @"params":@{@"threadId":p[@"threadId"],
+                          @"turn":@{@"id":@"active", @"status":@"completed"}}});
+                return 0;
+            } else if ([mode[i] isEqual:@"liveTimeout"]) {
+                emit(i, @{@"method":@"turn/started", @"params":@{@"threadId":p[@"threadId"], @"turnId":@"active"}});
+                return 0;
+            } else if ([mode[i] isEqual:@"liveSteer"]) result = @{@"turn":@{@"id":@"active"}};
+        } else if ([mode[i] isEqual:@"liveSteer"] && [m isEqual:@"turn/steer"]) {
+            result = @{@"turnId":@"wrong"};
+        } else if (mode[i] && [m isEqual:@"turn/start"]) {
             if ([mode[i] isEqual:@"start"]) return conductor_codex_close(i);
             result = @{@"turn":@{@"id":@"active"}};
         } else if (mode[i] && [m isEqual:@"turn/steer"]) {
