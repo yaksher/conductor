@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T17:32:22.953Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Verify upstream account/updated workspaceRoutingReady semantics. Ignore only that same-owner reason in CodexEvents.swift. Test late routing readiness followed by genuine, unknown and missing reasons retaining invalidation. Offline only.",
+  "id" : "rust-routing",
+  "labels" : [
+
+  ],
+  "parentID" : "rust-agents",
+  "status" : "todo",
+  "title" : "Keep delegated agents running on same-owner routing discovery",
+  "updatedAt" : "2026-12-29T17:32:22.954Z"
+}
