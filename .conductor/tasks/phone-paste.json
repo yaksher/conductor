@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-2d16dc00-450",
   "createdAt" : "2026-12-29T19:14:49.317Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "phone-global",
   "status" : "todo",
   "title" : "Show complete terminal paste and bind confirmation to the shell",
-  "updatedAt" : "2026-12-29T19:14:49.318Z"
+  "updatedAt" : "2026-12-29T19:14:49.490Z"
 }
