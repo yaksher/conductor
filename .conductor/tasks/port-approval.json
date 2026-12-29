@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T18:24:03.651Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Match ApprovalCard.swift inline review and controls in Metal. Own MetalChat.swift, MetalChatActions.swift, Dialogs.swift and new MetalApproval* files/tests only. Preserve exact selected agent, lifetime/session, stale and destructive safeguards. Reuse sheet for expanded detail/forms where needed. Coordinate shell builds. Offline fixtures only.",
+  "id" : "port-approval",
+  "labels" : [
+
+  ],
+  "parentID" : "metal-full",
+  "status" : "todo",
+  "title" : "Inline thread approval card parity",
+  "updatedAt" : "2026-12-29T18:24:03.652Z"
+}

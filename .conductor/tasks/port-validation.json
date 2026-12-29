@@ -17,7 +17,8 @@
     "port-side",
     "port-inspect",
     "port-project",
-    "port-appearance"
+    "port-appearance",
+    "port-approval"
   ],
   "details" : "P0. Cross-check SwiftUI workflows, usage and all attached sheets, real fixture screenshots, lifecycle, controls, security, performance, documentation, tests and signed releases. Correct remaining gaps. Include prompt editor user interactions, cancel unsaved edits, restore/delete confirmation, combined preview copy with isolated pasteboard where possible. Verify anchored gauge placement, refresh, old-session dismissal, both plots; mobile device count/warnings, pre-detach pairing cleanup and parked listeners via fixtures; multiplayer routing/clipboard; side chat draft protection and editor/scroll; human switching; settings shortcuts; media previews, widget and command review. Test light/dark. No live pairing, account, or real project.",
   "id" : "port-validation",
@@ -27,5 +28,5 @@
   "parentID" : "metal-full",
   "status" : "todo",
   "title" : "Audit and verify the full Metal port",
-  "updatedAt" : "2026-12-29T18:23:02.221Z"
+  "updatedAt" : "2026-12-29T18:24:03.652Z"
 }
