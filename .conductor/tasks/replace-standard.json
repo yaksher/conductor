@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T22:37:25.751Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Verify combined Standard release and signatures in isolation.",
+  "id" : "replace-standard",
+  "labels" : [
+
+  ],
+  "parentID" : "replace-check",
+  "status" : "todo",
+  "title" : "P1 Stage Standard with popup and link fixes",
+  "updatedAt" : "2026-12-29T22:37:25.752Z"
+}
