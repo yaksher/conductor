@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T20:49:58.052Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Bounded authenticated host activity boolean, no grants, both UIs including empty, fail safe on errors. Add tests.",
+  "id" : "quit-activity",
+  "labels" : [
+
+  ],
+  "parentID" : "restore-apps",
+  "status" : "todo",
+  "title" : "P0 Warn before quitting with unseen paired host activity",
+  "updatedAt" : "2026-12-29T20:49:58.053Z"
+}
