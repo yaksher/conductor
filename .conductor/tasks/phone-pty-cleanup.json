@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T19:14:02.040Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Harden inherited ignored signals and cleanup boundaries. Add isolated regression tests for foreground and background child jobs.",
+  "id" : "phone-pty-cleanup",
+  "labels" : [
+
+  ],
+  "parentID" : "phone-global",
+  "status" : "todo",
+  "title" : "Restore terminal signal defaults and verify attached job cleanup under daemon conditions",
+  "updatedAt" : "2026-12-29T19:14:02.042Z"
+}
