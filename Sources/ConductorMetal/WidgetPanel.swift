@@ -44,7 +44,8 @@ extension Desktop {
     }
 
     private func presentWidget(_ widget: ProjectWidget, file: URL?, review: Bool) {
-        guard let engine, engine.location == location, view.localWidgets, window.attachedSheet == nil,
+        guard !view.loading, widgetPanel == nil, window.attachedSheet == nil,
+              let engine, engine.location == location, view.localWidgets,
               view.snapshot.state.widgets?.contains(widget) == true else {
             notify("Reopen the current widget in its local project.")
             return
@@ -56,9 +57,9 @@ extension Desktop {
             return
         }
         let panel = WidgetPanel(widget: widget, file: file, engine: engine)
-        view.cancelWidget = { [weak panel] in panel?.dismiss() }
+        widgetPanel = panel
         panel.show(in: window, review: review) { [weak self] in
-            guard let self, self.engine === engine, self.location == engine.location, self.view.localWidgets else { return false }
+            guard let self, self.engine === engine, self.location == engine.location, !self.view.loading, self.view.localWidgets else { return false }
             let state = self.view.snapshot.state
             return state.widgets?.contains(widget) == true && !state.paused && !state.conductor.paused
         }
@@ -66,7 +67,7 @@ extension Desktop {
 }
 
 /// AppKit provides native selection and scrolling for the script and the bounded output.
-@MainActor private final class WidgetPanel: NSObject {
+@MainActor final class WidgetPanel: NSObject {
     let widget: ProjectWidget
     let file: URL?
     let engine: ProjectEngine
@@ -182,7 +183,14 @@ extension Desktop {
         job.cancel()
     }
 
-    func dismiss() {
+    func cancelAndWait() async {
+        available = nil
+        let running = job
+        dismiss()
+        await running?.value
+    }
+
+    private func dismiss() {
         job?.cancel()
         panel.sheetParent?.endSheet(panel)
     }

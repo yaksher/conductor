@@ -22,6 +22,7 @@ let package = Package(
         .executableTarget(name: "ConductorHost", dependencies: ["ConductorCore"]),
         .executableTarget(name: "ConductorManagement", dependencies: ["ConductorCore"]),
         .executableTarget(name: "ConductorCLI", dependencies: ["ConductorCore"]),
+        .testTarget(name: "ConductorMetalTests", dependencies: ["ConductorMetal", "ConductorCore"]),
         .testTarget(name: "ConductorCoreTests", dependencies: ["ConductorCore"]),
         .testTarget(name: "ConductorKitTests", dependencies: ["ConductorKit", "ConductorCore"])
     ]

@@ -44,3 +44,9 @@ Replace the example path with the folder of an existing project. Choose one mode
 Use a trusted test repository for live work. The in-process engine does not hand work off to a daemon when you quit. Finish or stop active work before quitting.
 
 macOS may request access to protected folders such as Desktop, Documents or Downloads. Grant access only for folders you intend to use. Live agent work requires Git, a local Codex CLI or supported desktop installation, ChatGPT sign-in and network access. Commands can change files according to the configured permissions. Review command and folder access requests before approving them. Demo and benchmark runs need no Codex login or model calls.
+
+## Verification and limits
+
+Run `swift test --filter ConductorMetalTests` in a graphical macOS session. The tests use disposable project storage. They exercise the demo, read-only pagination and filtering, writer ownership, agent creation during quit, and cancellation of a local widget script. They leave the provider disconnected. The benchmark also checks scrolling and resizing a very long message, including rendering its last line. Its offscreen frame times include waiting for GPU completion and exclude display presentation.
+
+History is a read-only snapshot. Refresh to see changes made by the writer. If another process owns the project, opening it in live mode falls back to history. Wait for agent creation to finish before switching projects or quitting. Either transition cancels a running widget and waits for its cleanup. Widget scripts execute locally with your Mac permissions and can change files. Review scripts before running them.

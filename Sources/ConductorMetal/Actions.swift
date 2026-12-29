@@ -360,7 +360,8 @@ private extension Desktop {
                                     workspaceID: workspaces.indices.contains(index) ? workspaces[index].id : nil,
                                     ticketID: ticket?.id, model: model)
         let selected = view.selected
-        run { [self] in
+        guard self.engine === engine, !view.loading else { return }
+        run(creatingAgent: true) { [self] in
             let agent = try await engine.delegate(assignment)
             guard self.engine === engine, view.selected == selected else { return }
             showThread(agent.id)

@@ -43,7 +43,6 @@ final class Input: NSTextView {
     var action: ((Action) -> Void)?
     var didDraw: (() -> Void)?
     var widgetMenu: ((ProjectWidget) -> Void)?
-    var cancelWidget: (() -> Void)?
     var widgetProjectID: String? {
         didSet {
             guard oldValue != widgetProjectID else { return }

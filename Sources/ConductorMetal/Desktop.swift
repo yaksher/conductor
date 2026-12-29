@@ -25,6 +25,9 @@ import ConductorCore
         }
     }
 
+    // The sheet and its running task each retain the panel. Keep tracking it
+    // after dismissal until the task has stopped the child and revoked access.
+    weak var widgetPanel: WidgetPanel?
     private var session: Session?
     var engine: ProjectEngine? { session?.engine }
     var reader: HistoryReader? { session?.reader }
@@ -134,9 +137,16 @@ import ConductorCore
         }
     }
 
-    func run(_ operation: @escaping @MainActor () async throws -> Void) {
+    private var pendingCreations = 0
+
+    func run(creatingAgent: Bool = false, _ operation: @escaping @MainActor () async throws -> Void) {
+        // Worktree creation starts before the new agent appears in a snapshot.
+        // Reserve the transition guard synchronously, even before Task runs.
+        if creatingAgent { pendingCreations += 1 }
         Task { [weak self, session] in
-            guard let self, self.session === session, !self.view.loading else { return }
+            guard let self else { return }
+            defer { if creatingAgent { self.pendingCreations -= 1 } }
+            guard self.session === session, !self.view.loading else { return }
             do { try await operation() }
             catch is CancellationError {}
             catch { if self.session === session { self.notify(error.localizedDescription) } }
@@ -194,8 +204,7 @@ import ConductorCore
                     return
                 }
                 saveDraft()
-                view.cancelWidget?()
-                await session?.shutdown()
+                await shutDownProject()
                 session = candidate
                 view.widgetProjectID = next?.id
                 view.sideScroll = 0
@@ -318,8 +327,15 @@ import ConductorCore
 
     // The in-process engine owns the writer lock and cannot hand off a turn
     // to a background host on project switch or termination.
+    func shutDownProject() async {
+        await widgetPanel?.cancelAndWait()
+        await session?.shutdown()
+        session = nil
+    }
+
     private func beginTransition() -> Bool {
         guard !view.loading else { return false }
+        guard pendingCreations == 0 else { notify("Wait for agent creation to finish."); return false }
         guard !submitting else { notify("Wait for the message to finish sending."); return false }
         view.loading = true
         view.input.isEditable = false
@@ -370,9 +386,7 @@ import ConductorCore
         Task {
             let approved = confirmLeaving(quitting: true, active: await hasActiveWork())
             if approved {
-                view.cancelWidget?()
-                await session?.shutdown()
-                session = nil
+                await shutDownProject()
             } else { endTransition() }
             sender.reply(toApplicationShouldTerminate: approved)
         }
