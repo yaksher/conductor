@@ -10,7 +10,7 @@
 
   ],
   "parentID" : "rust-agents",
-  "status" : "inProgress",
+  "status" : "review",
   "title" : "Keep delegated agents running on same-owner routing discovery",
-  "updatedAt" : "2026-12-29T17:32:29.094Z"
+  "updatedAt" : "2026-12-29T17:34:18.505Z"
 }
