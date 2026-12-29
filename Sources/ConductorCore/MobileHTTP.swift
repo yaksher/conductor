@@ -68,12 +68,7 @@ struct MobileHTTPRequest {
                 guard boundary.upperBound <= Self.headerLimit else { throw MobileHTTPError.tooLarge }
                 let raw = String(decoding: bytes[..<boundary.lowerBound], as: UTF8.self)
                 let lines = raw.components(separatedBy: "\r\n")
-                var request = lines[0].components(separatedBy: " ")
-                // Only the landing page accepts a QR query. GET never redeems a code.
-                if request.count == 3, request[0] == "GET",
-                   request[1].wholeMatch(of: #/\/\?code=[0-9A-HJKMNP-TV-Z]{26}/#) != nil {
-                    request[1] = "/"
-                }
+                let request = lines[0].components(separatedBy: " ")
                 guard lines.count <= 65, request.count == 3,
                       ["GET", "POST"].contains(request[0]), request[2] == "HTTP/1.1",
                       request[1].hasPrefix("/"), request[1].utf8.count <= 128,
@@ -92,13 +87,13 @@ struct MobileHTTPRequest {
                 let size = headers["content-length"] ?? "0"
                 guard headers["transfer-encoding"] == nil, headers["content-encoding"] == nil,
                       headers["expect"] == nil, headers["upgrade"] == nil,
-                      size.allSatisfy(\.isNumber), let length = Int(size),
+                      size.allSatisfy(\.isNumber), let length = Int(size), String(length) == size,
                       request[0] == "POST" ? length > 0 : length == 0 else { throw MobileHTTPError.invalid }
                 if request[0] == "POST", request[1] == MobileHTTPRequest.imagePath {
                     guard length <= MobileImageDecoder.bodyLimit else { throw MobileHTTPError.tooLarge }
                     // Authenticate before buffering a large body, then check again on receipt.
                     try authorizeImages(MobileHTTPRequest(method: request[0], path: request[1], headers: headers, body: Data()))
-                } else if length > Self.bodyLimit { throw MobileHTTPError.tooLarge }
+                } else if length > (["/api", "/terminal"].contains(request[1]) ? Self.bodyLimit : 1024) { throw MobileHTTPError.tooLarge }
                 head = (request[0], request[1], headers, length)
                 bytes = Data(bytes[boundary.upperBound...])
             }
@@ -113,21 +108,58 @@ struct MobileHTTPRequest {
               !proxy || headers["x-forwarded-proto"] == "https",
               headers["origin"] == nil || headers["origin"] == origin.value
         else { throw MobileHTTPError.forbidden }
-        if method == "POST" {
-            guard headers["origin"] == origin.value,
-                  headers["sec-fetch-site"] == nil || headers["sec-fetch-site"] == "same-origin",
-                  headers["content-type"]?.lowercased() == "application/json",
-                  requestID != nil else { throw MobileHTTPError.forbidden }
+        guard method == "POST" else {
+            guard method == "GET", headers["authorization"] == nil, headers["x-mobile-client"] == nil
+            else { throw MobileHTTPError.forbidden }
+            return
         }
+        guard headers["origin"] == origin.value,
+              headers["sec-fetch-site"] == nil || headers["sec-fetch-site"] == "same-origin",
+              headers["content-type"]?.lowercased() == "application/json",
+              requestID != nil else { throw MobileHTTPError.forbidden }
+        if isNative {
+            // Browser fetch can opt out of cookies. Reject browser metadata
+            // as well as mixed credentials, even on the initial pairing POST.
+            guard !headers.keys.contains(where: { $0.hasPrefix("sec-fetch-") }),
+                  headers["cookie"] == nil, path != "/session",
+                  path != "/pair" || headers["authorization"] == nil else { throw MobileHTTPError.forbidden }
+        } else {
+            guard path != "/terminal", headers["x-mobile-client"] == nil, headers["authorization"] == nil
+            else { throw MobileHTTPError.forbidden }
+        }
+        let scoped = path == "/api" || path == Self.imagePath
+        guard scoped ? projectID != nil : headers["x-mobile-project"] == nil,
+              path == "/pair" ? headers["x-mobile-device"] == nil :
+                (deviceID != nil || (path == "/session" && headers["x-mobile-device"] == nil))
+        else { throw MobileHTTPError.forbidden }
     }
 
-    var requestID: UUID? {
-        guard let id = headers["x-request-id"], id.count == 36 else { return nil }
+    private func uuid(_ header: String) -> UUID? {
+        guard let id = headers[header], id.utf8.count == 36 else { return nil }
         return UUID(uuidString: id)
     }
 
-    var token: String? {
-        let prefix = MobileHTTPResponse.cookie + "="
+    var requestID: UUID? { uuid("x-request-id") }
+    var deviceID: UUID? { uuid("x-mobile-device") }
+    var projectID: UUID? { uuid("x-mobile-project") }
+    var isNative: Bool { headers["x-mobile-client"] == "ios" }
+
+    var token: String? { isNative ? bearer : cookie(MobileHTTPResponse.cookie) }
+    var refreshToken: String? { isNative ? bearer : cookie(MobileHTTPResponse.refreshCookie) }
+
+    // Malformed or missing credentials go through the same rate gate as invalid tokens.
+    private var bearer: String? {
+        guard headers["cookie"] == nil, let value = headers["authorization"],
+              value.prefix(7).lowercased() == "bearer " else { return nil }
+        let token = value.dropFirst(7).drop(while: { $0 == " " })
+        guard (1...128).contains(token.utf8.count),
+              token.wholeMatch(of: #/[A-Za-z0-9._~+\/-]+=*/#) != nil else { return nil }
+        return String(token)
+    }
+
+    private func cookie(_ name: String) -> String? {
+        guard headers["authorization"] == nil else { return nil }
+        let prefix = name + "="
         let cookies = headers["cookie"]?.components(separatedBy: ";")
             .map { $0.trimmingCharacters(in: .whitespaces) }.filter { $0.hasPrefix(prefix) }
         guard cookies?.count == 1, let value = cookies?.first else { return nil }
@@ -159,10 +191,12 @@ enum MobileHTTPError: Int, Error {
 
 struct MobileHTTPResponse {
     static let cookie = "__Host-ConductorMobile"
+    static let refreshCookie = "__Host-ConductorRefresh"
     var body: Data
     var contentType = "application/json"
     var error: MobileHTTPError?
     var setCookie: String?
+    var setRefreshCookie: String?
 
     static func asset(_ path: String) throws -> Self {
         let type: String
@@ -186,6 +220,9 @@ struct MobileHTTPResponse {
             "Referrer-Policy: no-referrer", "Cross-Origin-Resource-Policy: same-origin",
             "Content-Security-Policy: default-src 'self'; img-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
         ]
+        if error == .unauthorized { lines.append("WWW-Authenticate: Bearer") }
+        if error == .limited { lines.append("Retry-After: 1") }
+        if let setRefreshCookie { lines.append("Set-Cookie: \(setRefreshCookie)") }
         if let setCookie { lines.append("Set-Cookie: \(setCookie)") }
         return Data((lines.joined(separator: "\r\n") + "\r\n\r\n").utf8) + body
     }
