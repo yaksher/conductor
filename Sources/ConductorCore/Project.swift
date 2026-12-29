@@ -284,7 +284,7 @@ public struct Run: Codable, Hashable, Sendable {
 public struct Agent: Identifiable, Hashable, Codable, Sendable {
     public static let mainID = "main"
     // Codex persists the dynamic tools registered at thread creation.
-    static let currentToolset = 7
+    static let currentToolset = 8
     var multiplayerSession: String?
     var multiplayerJob: MultiplayerJob?
     public var id: String

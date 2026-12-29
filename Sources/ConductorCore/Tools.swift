@@ -29,6 +29,9 @@ enum ProjectTools {
             ], ["action"])
         }
         var tools = [
+            ToolDefinition(name: "project_frontend_design", description: """
+                Read frontend design guidance for the current model. Call only for frontend work.
+                """, schema: schema([:])),
             ToolDefinition(name: "project_tasks", description: """
                 Query shared Git tickets with list, ready or show. Use 'save' and edits to create or patch many tickets \
                 in one atomic commit. Each edit has a short unique slug id, title (required for new tickets), optional \
@@ -197,8 +200,10 @@ extension ProjectEngine {
 
             """ : ""
         let instructions = """
-        You are \(agent.role.title) at \(agent.path) in the local Conductor app.
-        \(taskScope)\(contact)\(coordinatorPolicy)Use only project_dispatch for spawning and project_tasks for ticket writes. It owns the canonical ticket files \
+        You are the \(agent.role.title) in the local Conductor app. Your path is \(agent.path).
+        \(taskScope)\(contact)\(coordinatorPolicy)\(RolePolicy.instructions(for: agent.role))
+        Only for frontend work, call project_frontend_design with no arguments when available before starting.
+        Use project_tasks for ticket writes. It owns the canonical ticket files \
         in the primary checkout, even if your local checkout has older copies. Do not edit .conductor manually.
         Prefer batching tool calls and backgrounding independent work. Use project_batch for multiple project tools \
         (parallel=true for independent calls, ordered for dependencies). Put related ticket edits in one save. \
@@ -222,7 +227,8 @@ extension ProjectEngine {
         return ThreadConfiguration(agent: resolved, directory: cwd, instructions: instructions, permissions: state.settings.permissions,
                                    tools: ProjectTools.definitions(for: agent),
                                    environment: mailbox.environment(location: location, agentID: agent.id),
-                                   systemPrompt: state.settings.systemPrompt(for: agent.role), projectRoot: location.root)
+                                   systemPrompt: RolePolicy.systemPrompt(for: resolved, settings: state.settings, catalog: catalog),
+                                   projectRoot: location.root)
     }
 }
 
@@ -271,6 +277,9 @@ extension ProjectEngine {
         }
         let args = call.arguments
         switch call.name {
+        case "project_frontend_design":
+            guard args.object?.isEmpty == true else { throw ConductorError("This tool takes no arguments.") }
+            return ConductorPromptCatalog.frontend(model: agent.actualModel ?? agent.model.model)
         case "project_batch":
             return try await performBatch(args, caller: call, agent: agent, widgetRun: widgetRun)
         case "project_message_conductor":
