@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-0f1fb35d-b44",
   "createdAt" : "2026-12-29T18:23:02.220Z",
   "dependencies" : [
     "port-rich",
@@ -14,5 +15,5 @@
   "parentID" : "metal-full",
   "status" : "todo",
   "title" : "Apply system, light and dark appearance across Metal and attached sheets",
-  "updatedAt" : "2026-12-29T18:23:02.221Z"
+  "updatedAt" : "2026-12-29T18:37:44.390Z"
 }
