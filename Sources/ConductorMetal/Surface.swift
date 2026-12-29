@@ -5,7 +5,7 @@ import ConductorCore
 enum Action {
     case open, browse, recent(String), sample, projects, thread(String), stream, pause, stop, control, latest
     case model, send, attach, search, message(TranscriptItem), addAgent, review, usage, retry, tickets, board, more
-    case queue, removeFile, sidebar
+    case queue, removeFile, sidebar, widget(ProjectWidget, URL?)
 }
 
 final class Input: NSTextView {
@@ -41,6 +41,17 @@ final class Input: NSTextView {
     var files = [URL]()
     var status = ""
     var action: ((Action) -> Void)?
+    var didDraw: (() -> Void)?
+    var widgetMenu: ((ProjectWidget) -> Void)?
+    var cancelWidget: (() -> Void)?
+    var widgetProjectID: String? {
+        didSet {
+            guard oldValue != widgetProjectID else { return }
+            rail = WidgetRail(projectID: widgetProjectID)
+            refresh()
+        }
+    }
+    var rail = WidgetRail(projectID: nil)
     var earlier: (() -> Void)?
     var send: ((Bool) -> Void)?
     var hover = CGPoint(x:-10,y:-10)
@@ -88,6 +99,7 @@ final class Input: NSTextView {
         input.send = { [weak self] steer in self?.send?(steer) }
         scroll.documentView = input
         addSubview(scroll)
+        registerForDraggedTypes([.fileURL])
         appearance = NSAppearance(named: .darkAqua)
     }
     required init(coder: NSCoder) { fatalError() }
@@ -104,6 +116,7 @@ final class Input: NSTextView {
             input.minSize = inputRect.size
         }
         if items.needsEarlier { earlier?() }
+        didDraw?()
     }
 
     override func updateTrackingAreas() {
@@ -115,24 +128,67 @@ final class Input: NSTextView {
         area = next
     }
     func target(_ p: CGPoint) -> Int? { hits.lastIndex { $0.0.contains(p) } }
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        if !rail.frame.isEmpty { addCursorRect(rail.divider,cursor:.resizeLeftRight) }
+    }
     override func mouseMoved(with event: NSEvent) {
-        let old = target(hover)
+        let old = target(hover), previous = hover
         hover = convert(event.locationInWindow, from:nil)
-        if old != target(hover) { refresh() }
+        if old != target(hover) || rail.control(at: previous) != rail.control(at: hover) {
+            switch rail.control(at: hover) {
+            case .divider: toolTip = "Drag to resize widgets"
+            case .layout: toolTip = "Widget layout"
+            case .toggle: toolTip = rail.mode == .closed ? "Show widgets" : "Change widget width"
+            case nil: toolTip = widget(at: hover).map { $0.name + " · Click to run or drop a file" }
+            }
+            refresh()
+        }
     }
     override func mouseExited(with event: NSEvent) { hover = .init(x:-1,y:-1); refresh() }
     override func mouseDown(with event: NSEvent) {
         let p = convert(event.locationInWindow, from:nil)
+        if railMouseDown(p, event: event) { return }
         if let i = target(p) { action?(hits[i].1) }
         else if editable { window?.makeFirstResponder(input) }
     }
+    override func mouseDragged(with event: NSEvent) {
+        guard let start = rail.dragStart else { return }
+        hover = convert(event.locationInWindow,from:nil)
+        rail.requested = .snap(start-hover.x)
+        refresh()
+    }
+    override func mouseUp(with event: NSEvent) {
+        guard rail.dragStart != nil else { return }
+        rail.dragStart = nil
+        rail.choose(rail.requested)
+        refresh()
+    }
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { draggingUpdated(sender) }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let widget = widgetDrop(sender)?.0
+        if rail.drop != widget { rail.drop = widget; refresh() }
+        return widget == nil ? [] : .copy
+    }
+    override func draggingExited(_ sender: NSDraggingInfo?) { rail.drop = nil; refresh() }
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        defer { rail.drop = nil; refresh() }
+        guard let (widget,url) = widgetDrop(sender), let action else { return false }
+        action(.widget(widget,url))
+        return true
+    }
     override func rightMouseDown(with event: NSEvent) {
         let p = convert(event.locationInWindow, from:nil)
+        if let widget = widget(at: p) { widgetMenu?(widget); return }
+        if rail.frame.contains(p) { widgetLayoutMenu(event); return }
         if let i = target(p), case .message = hits[i].1 { action?(hits[i].1) }
     }
     override func scrollWheel(with event: NSEvent) {
         let d = event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 1 : 30)
-        if convert(event.locationInWindow,from:nil).x < sideWidth {
+        let point = convert(event.locationInWindow,from:nil)
+        if rail.frame.contains(point) {
+            rail.offset = min(rail.limit,max(0,rail.offset-d))
+        } else if point.x < sideWidth {
             sideScroll = min(sideLimit,max(0,sideScroll-d))
         } else { items.scroll(d) }
         refresh()

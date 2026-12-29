@@ -68,7 +68,7 @@ extension ProjectEngine {
         return item.description(source: false).compact
     }
 
-    func removeWidget(_ widget: ProjectWidget) throws {
+    package func removeWidget(_ widget: ProjectWidget) throws {
         try checkWidgetAccess()
         guard let index = state.widgets?.firstIndex(of: widget) else { throw ConductorError("Widget changed. Reopen it.") }
         state.widgets?.remove(at: index)
@@ -76,7 +76,7 @@ extension ProjectEngine {
     }
 
     // Only the authenticated desktop receives this capability. It never enters the shell or journal.
-    func beginWidget(_ widget: ProjectWidget) throws -> UUID {
+    package func beginWidget(_ widget: ProjectWidget) throws -> UUID {
         try checkWidgetAccess()
         guard state.widgets?.contains(widget) == true, !state.paused, !state.conductor.paused else {
             throw ConductorError("The project is paused or the widget changed. Review the current version.")
@@ -87,9 +87,9 @@ extension ProjectEngine {
         return run
     }
 
-    func endWidget(_ run: UUID) { widgetRuns[run] = nil }
+    package func endWidget(_ run: UUID) { widgetRuns[run] = nil }
 
-    func widgetCall(_ run: UUID, name: String, args: JSONValue) async throws -> String {
+    package func widgetCall(_ run: UUID, name: String, args: JSONValue) async throws -> String {
         try checkWidgetAccess()
         try Task.checkCancellation()
         guard let grant = widgetRuns[run], grant.expires > .now,
@@ -146,7 +146,7 @@ extension ProjectWidget {
 }
 
 extension ProjectEngine {
-    func installAppWidget() throws {
+    package func installAppWidget() throws {
         _ = try widgetTool(["action": "install", "name": "Install App", "icon": "square.and.arrow.down",
                             "script": .string(ProjectWidget.appInstaller)], agent: state.conductor)
     }

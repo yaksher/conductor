@@ -1,15 +1,21 @@
 import Foundation
 import Darwin
 
-struct LocalCommand: Identifiable, Sendable {
-    let id = UUID()
-    let source: String
-    let directory: URL
-    let agentID: String?
+package struct LocalCommand: Identifiable, Sendable {
+    package let id = UUID()
+    package let source: String
+    package let directory: URL
+    package let agentID: String?
+
+    package init(source: String, directory: URL, agentID: String?) {
+        self.source = source
+        self.directory = directory
+        self.agentID = agentID
+    }
 
     // Never present a visually reordered script or let an embedded NUL
     // truncate the argument that reaches the shell.
-    static func reviewable(_ text: String) -> Bool {
+    package static func reviewable(_ text: String) -> Bool {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
         !text.unicodeScalars.contains {
             $0.properties.isBidiControl || ($0.properties.generalCategory == .control && $0 != "\n" && $0 != "\t")
@@ -27,10 +33,12 @@ struct LocalCommand: Identifiable, Sendable {
         return child
     }
 
-    struct Output: Sendable {
-        static let limit = 64 * 1024
-        private(set) var bytes = Data()
-        private(set) var truncated = false
+    package struct Output: Sendable {
+        package static let limit = 64 * 1024
+        package private(set) var bytes = Data()
+        package private(set) var truncated = false
+
+        package init() {}
 
         mutating func append(_ data: Data) {
             let space = Self.limit - bytes.count
@@ -41,7 +49,7 @@ struct LocalCommand: Identifiable, Sendable {
 
     // Poll on a background task so neither a silent command nor a descendant
     // holding a pipe open can prevent cancellation or keep the sheet alive.
-    func execute(bridge: WidgetBridge? = nil, progress: @Sendable (Output) async -> Void) async throws -> Int32 {
+    package func execute(bridge: WidgetBridge? = nil, progress: @Sendable (Output) async -> Void) async throws -> Int32 {
         let child = process()
         let pipe = Pipe()
         child.standardOutput = pipe

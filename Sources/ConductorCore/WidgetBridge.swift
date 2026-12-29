@@ -1,10 +1,9 @@
-import ConductorCore
 import Darwin
 import Foundation
 
 /// Anonymous pipes exist only for the lifetime of an explicitly launched widget.
 /// Ordinary output goes to stderr. The grant stays in the desktop process.
-final class WidgetBridge: @unchecked Sendable {
+package final class WidgetBridge: @unchecked Sendable {
     typealias Invoke = @Sendable (String, JSONValue) async throws -> String
     let invoke: Invoke
     let file: URL?
@@ -83,7 +82,19 @@ final class WidgetBridge: @unchecked Sendable {
     }
 }
 
-extension ProjectClient {
+// Both the hosted desktop and the in-process desktop run the same reviewed
+// command. Only the host that issued the grant can service calls or revoke it.
+package protocol WidgetHost: Sendable {
+    var location: ProjectLocation { get }
+    func beginWidget(_ widget: ProjectWidget) async throws -> UUID
+    func widgetCall(_ run: UUID, name: String, args: JSONValue) async throws -> String
+    func endWidget(_ run: UUID) async throws
+}
+
+extension ProjectClient: WidgetHost {}
+extension ProjectEngine: WidgetHost {}
+
+package extension WidgetHost {
     func executeWidget(_ widget: ProjectWidget, file: URL?, command: LocalCommand,
                        progress: @Sendable (LocalCommand.Output) async -> Void) async throws -> Int32 {
         guard command.directory == location.root, command.source == widget.script,

@@ -11,16 +11,25 @@ private let clock: DateFormatter = {
 }()
 
 extension Surface {
+    private func displayed(_ agent: Agent) -> Agent {
+        guard agent.id == Agent.mainID && filtered else { return agent }
+        var result = agent
+        result.queue.removeAll { !$0.isForUser }
+        if result.run?.isForUser == false { result.run = nil }
+        return result
+    }
+
     private func badge(_ icon: String, _ x: CGFloat, _ y: CGFloat, _ size: CGFloat = 16, _ color: Int = muted) {
         canvas.label(icon,x,y,size,size,color,icon:true)
     }
 
-    private func button(_ r: Rect, _ a: Action, _ title: String, _ icon: String = "",
+    private func button(_ r: Rect, _ a: Action?, _ title: String, _ icon: String = "",
                         fill: Int = 0, tint: Int = ink, weight: Bool = false) {
         guard canvas.clip.intersects(r) else { return }
-        hits.append((r.intersection(canvas.clip),a))
-        if r.contains(hover) || fill != 0 {
-            canvas.box(r,r.contains(hover) ? (fill == accent ? 0x98f2d3 : 0x323b49) : fill, 8)
+        if let a { hits.append((r.intersection(canvas.clip),a)) }
+        let hovered = a != nil && r.contains(hover)
+        if hovered || fill != 0 {
+            canvas.box(r,hovered ? (fill == accent ? 0x98f2d3 : 0x323b49) : fill, 8)
         }
         if !icon.isEmpty { badge(icon,title.isEmpty ? r.midX-8 : r.minX+10,r.midY-8,16,tint) }
         if !title.isEmpty {
@@ -61,21 +70,23 @@ extension Surface {
     func paint() {
         hits.removeAll(keepingCapacity: true)
         showEditor = false
-        let w = canvas.size.width, h = canvas.size.height
+        let width = canvas.size.width, h = canvas.size.height
         defer {
             if !status.isEmpty {
-                let r = Rect(x: w/2-min(275,w/2-20),y:66,width:min(w-40,550),height:38)
+                let r = Rect(x: width/2-min(275,width/2-20),y:66,width:min(width-40,550),height:38)
                 canvas.box(r,0x383e4c,9)
                 canvas.label(status,r.minX+14,r.minY+10,r.width-28,13)
             }
         }
+        sideWidth = !projectName.isEmpty && sidebar && width >= 770 ? min(275,max(222,floor(width*0.224))) : 0
+        let w = width - drawWidgetRail()
         guard !projectName.isEmpty else { welcome(w,h); return }
-        sideWidth = sidebar && w >= 770 ? min(275,max(222,floor(w*0.224))) : 0
         let l = sideWidth
         if l > 0 { drawSidebar(l,h) }
         canvas.box(Rect(x:l,y:55,width:w-l,height:1),line)
         button(Rect(x:l+12,y:12,width:32,height:32), l > 0 ? .sidebar : .projects,"",l > 0 ? "sidebar.left" : "folder")
-        canvas.label(current.name,l+54,17,max(65,w-l-393),16,ink,bold:true)
+        let titleWidth = w-l-(selected == Agent.mainID && !sample ? 374 : 190)
+        if titleWidth >= 24 { canvas.label(current.name,l+54,17,titleWidth,16,ink,bold:true) }
         let right = w-14
         button(Rect(x:right-32,y:12,width:32,height:32),.more,"","ellipsis")
         button(Rect(x:right-70,y:12,width:32,height:32),.search,"","magnifyingglass")
@@ -85,8 +96,8 @@ extension Surface {
         if selected == Agent.mainID && !sample {
             let x = right-299
             canvas.box(Rect(x:x,y:12,width:182,height:32),backplate,8)
-            button(Rect(x:x+3,y:15,width:78,height:26),.stream,"For You",fill:filtered ? 0x354052 : 0,tint:filtered ? ink : muted)
-            button(Rect(x:x+83,y:15,width:96,height:26),.stream,"Full Stream",fill:filtered ? 0 : 0x354052,tint:filtered ? muted : ink)
+            button(Rect(x:x+3,y:15,width:78,height:26),filtered ? nil : .stream,"For You",fill:filtered ? 0x354052 : 0,tint:filtered ? ink : muted)
+            button(Rect(x:x+83,y:15,width:96,height:26),filtered ? .stream : nil,"Full Stream",fill:filtered ? 0 : 0x354052,tint:filtered ? muted : ink)
         }
         let gutter = max(22,(w-l-800)/2)
         let x = l+gutter, space = w-l-2*gutter
@@ -127,16 +138,17 @@ extension Surface {
             if let approval = snapshot.approvals.first { alerts.append(("Review request  ·  " + approval.request.title,.review)) }
             if current.paused { alerts.append(("Resume thread  ·  " + (current.failure ?? "Paused"),.control)) }
             else if snapshot.state.paused { alerts.append(("Project paused  ·  Resume",.pause)) }
-            if !current.queue.isEmpty { alerts.append(("\(current.queue.count) queued  ·  " + (current.queue.first?.text ?? ""),.queue)) }
+            let visible = displayed(current)
+            if let first = visible.queue.first { alerts.append(("\(visible.queue.count) queued  ·  " + first.text.prefix(160),.queue)) }
             if snapshot.connection != .ready { alerts.append((connectionInfo + "  ·  Account and connection",.retry)) }
             for (title,a) in alerts {
                 bottom -= 37
                 button(Rect(x:x,y:bottom,width:space,height:32),a,title,"chevron.right",fill:0x332c24,tint:0xf3c583)
             }
-            if current.run != nil {
+            if visible.run != nil {
                 bottom -= 28
                 wave(x+4,bottom+13,0.65)
-                canvas.label(current.status,x+31,bottom+5,space-40,12,accent)
+                canvas.label(visible.status,x+31,bottom+5,space-40,12,accent)
             }
         }
         let rect = Rect(x:x,y:63,width:space,height:max(1,bottom-71))
@@ -233,8 +245,9 @@ extension Surface {
             let symbol = agent.role == .conductor ? "waveform" : (agent.role == .coordinator ? "square.stack.3d.up" : "arrow.triangle.branch")
             badge(symbol,21,y+13,17,active ? accent : muted)
             canvas.label(agent.name,49,y+5,width-76,13,ink,bold:active)
-            canvas.label(sample ? "Scroll benchmark" : (preview ? "History" : agent.status),49,y+24,width-76,11,muted)
-            if agent.hasUnread || agent.run != nil { canvas.box(Rect(x:width-28,y:y+20,width:6,height:6),accent,3) }
+            let visible = displayed(agent)
+            canvas.label(sample ? "Scroll benchmark" : (preview ? "History" : visible.status),49,y+24,width-76,11,muted)
+            if visible.hasUnread || visible.run != nil { canvas.box(Rect(x:width-28,y:y+20,width:6,height:6),accent,3) }
         }
         canvas.clip = Rect(origin:.zero,size:canvas.size)
         canvas.box(Rect(x:16,y:h-80,width:width-32,height:1),line)

@@ -97,4 +97,50 @@ final class WidgetRailTests: XCTestCase {
         let grants = await engine.widgetRuns
         XCTAssertTrue(grants.isEmpty)
     }
+
+    func testDirectEngineWidgetRevokesGrantOnCancellation() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let location = ProjectLocation(root: folder.appendingPathComponent("checkout"), storage: folder.appendingPathComponent("state"))
+        try FileManager.default.createDirectory(at: location.root, withIntermediateDirectories: true)
+        try location.requiredSetup()?.initialize()
+        let engine = try await ProjectEngine.open(location)
+        addTeardownBlock {
+            await engine.shutdown()
+            try FileManager.default.removeItem(at: folder)
+        }
+        let script = #"""
+        set -e
+        conductor project_memory '{"action":"read"}'
+        print -r -- "$WIDGET_FILE"
+        exec /bin/sleep 30
+        """#
+        _ = try await engine.widgetTool(["action": "install", "name": "Wait", "icon": "clock", "script": .string(script)], agent: .main)
+        let snapshot = await engine.snapshot()
+        let widget = try XCTUnwrap(snapshot.state.widgets?.first)
+        let command = LocalCommand(source: script, directory: location.root, agentID: nil)
+        let file = folder.appendingPathComponent("Build $(echo bad).app")
+        let log = WidgetLog()
+        let job = Task { try await engine.executeWidget(widget, file: file, command: command) { await log.accept($0) } }
+        defer { job.cancel() }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while ContinuousClock.now < deadline {
+            if await log.text.contains(file.path) { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let output = await log.text
+        XCTAssertTrue(output.contains(file.path), output)
+        let active = await engine.widgetRuns
+        let grant = try XCTUnwrap(active.keys.first)
+        job.cancel()
+        do {
+            _ = try await job.value
+            XCTFail("The widget should be cancelled")
+        } catch is CancellationError {}
+        let remaining = await engine.widgetRuns
+        XCTAssertTrue(remaining.isEmpty)
+        do {
+            _ = try await engine.widgetCall(grant, name: "project_memory", args: ["action": "read"])
+            XCTFail("A cancelled widget must lose tool access")
+        } catch is ConductorError {}
+    }
 }

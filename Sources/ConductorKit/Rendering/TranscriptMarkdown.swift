@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import ConductorCore
 
 /// Transcript text stays native, with selectable prose and code, even when a
 /// nearby message is using an interactive HTML preview.
