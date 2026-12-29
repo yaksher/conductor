@@ -56,7 +56,7 @@ extension Surface {
                      x,y+128,460,16,muted,wrap:true)
         button(Rect(x:x,y:y+207,width:155,height:40),.open,"Open Project…","folder",fill:accent,tint:dark,weight:true)
         button(Rect(x:x+166,y:y+207,width:167,height:40),.browse,"Browse History…","clock",fill:backplate)
-        button(Rect(x:x+344,y:y+207,width:132,height:40),.sample,"Stress Test","waveform.path.ecg",fill:backplate)
+        button(Rect(x:x+344,y:y+207,width:140,height:40),.setup,"New Project…","plus",fill:backplate)
         if !recent.isEmpty {
             canvas.label("RECENT PROJECTS",x,y+282,300,11,faint,bold:true)
             for (i,path) in recent.prefix(4).enumerated() {
@@ -68,6 +68,8 @@ extension Surface {
     }
 
     func paint() {
+        human.beginFrame(self)
+        defer { finishRichFrame(); human.endFrame(self); layoutUsagePopup() }
         hits.removeAll(keepingCapacity: true)
         showEditor = false
         let width = canvas.size.width, h = canvas.size.height
@@ -81,7 +83,7 @@ extension Surface {
         let full = Rect(origin: .zero, size: canvas.size)
         let preferred = min(floor(width * 0.34), sidebarWidth)
         let oldWidth = sideWidth
-        sideWidth = sidebar && !projectName.isEmpty && (!sideChatVisible || width-preferred >= 860) ? preferred : 0
+        sideWidth = sidebar && !projectName.isEmpty && (!(sideChatVisible || human.split != nil) || width-preferred >= 860) ? preferred : 0
         if sideWidth != oldWidth { window?.invalidateCursorRects(for: self) }
         inspectorFrame = .zero
         inspectorOverlay = false
@@ -90,9 +92,32 @@ extension Surface {
         guard !projectName.isEmpty else { welcome(width,h); return }
         if sideWidth > 0 { drawSidebar(sideWidth,h) }
         let available = width - sideWidth
-        let panel = sideChatVisible ? min(420, floor(available * 0.38)) : 0
+        let panel = sideChatVisible ? min(420, floor(available * 0.38)) : (human.split != nil ? floor(available * 0.47) : 0)
         let main = Rect(x: sideWidth, y: 0, width: available-panel, height: h)
         canvas.clip = main
+        if page == .human {
+            hidePageControls()
+            _ = drawWidgetRail(in: main)
+            drawHuman(main, split: false)
+        } else {
+            drawWorkspace(main, h)
+        }
+        if sideChatVisible {
+            sideChatFrame = Rect(x: main.maxX, y: 0, width: panel, height: h)
+            canvas.clip = sideChatFrame
+            drawSideChat(sideChatFrame)
+        } else {
+            hideSideChatControls()
+            if human.split != nil {
+                let split = Rect(x: main.maxX, y: 0, width: panel, height: h)
+                canvas.clip = split
+                drawHuman(split, split: true)
+            }
+        }
+        canvas.clip = full
+    }
+
+    private func drawWorkspace(_ main: Rect, _ h: CGFloat) {
         drawHeader(main)
         var body = Rect(x: main.minX, y: 49, width: main.width, height: h-49)
         if snapshot.state.paused {
@@ -106,7 +131,8 @@ extension Surface {
         }
         if page == .thread {
             hidePageControls()
-            if inspectorVisible {
+            let showInspector = inspectorVisible && !sideChatVisible && human.split == nil && !remoteMode
+            if showInspector {
                 inspectorOverlay = main.width < 790
                 let width: CGFloat = inspectorOverlay ? 285 : 284
                 inspectorFrame = Rect(x: main.maxX-width, y: body.minY, width: width, height: body.height)
@@ -117,7 +143,7 @@ extension Surface {
             chatFrame = body
             canvas.clip = body
             drawChat(body)
-            if inspectorVisible {
+            if showInspector {
                 // A native NSTextView is above the drawable, even when Metal paints
                 // an opaque overlay. Don't leave an invisible editor capturing keys.
                 if inspectorOverlay && showEditor && inputRect.intersects(inspectorFrame) {
@@ -145,12 +171,6 @@ extension Surface {
             canvas.clip = body
             drawPage(body)
         }
-        if sideChatVisible {
-            sideChatFrame = Rect(x: main.maxX, y: 0, width: panel, height: h)
-            canvas.clip = sideChatFrame
-            drawSideChat(sideChatFrame)
-        } else { hideSideChatControls() }
-        canvas.clip = full
     }
 
     private func drawHeader(_ rect: Rect) {
@@ -176,13 +196,25 @@ extension Surface {
             if let id = current.parentID, threads.contains(where: { $0.id == id }) {
                 leading(.thread(id), "chevron.left")
             }
-            trailing(.inspector, "sidebar.right", tint: inspectorVisible ? accent : muted)
-            if !narrow && !sample { trailing(.inspect(.changes), "doc.text.magnifyingglass") }
+            if !remoteMode { trailing(.inspector, "sidebar.right", tint: inspectorVisible && !sideChatVisible ? accent : muted) }
+            if !narrow && !sample && !remoteMode { trailing(.inspect(.changes), "doc.text.magnifyingglass") }
         } else if !sample { trailing(.page(.refresh), "arrow.clockwise") }
         if live {
-            trailing(.pause, snapshot.state.paused ? "play" : "pause")
+            if !remoteMode {
+                if let mobile = mobileControl, mobile.running {
+                    let tint = mobile.allowsApprovals ? 0xe7a33d : accent
+                    if compact { trailing(.mobile, "iphone", tint: tint) }
+                    else {
+                        right -= 60
+                        button(Rect(x: right, y: 10, width: 60, height: 29), .mobile,
+                               String(mobile.devices.count), "iphone", tint: tint)
+                        right -= gap
+                    }
+                }
+                trailing(.pause, snapshot.state.paused ? "play" : "pause")
+            }
             trailing(.sideChat(.toggle), "bubble.left.and.bubble.right", tint: sideChatVisible ? accent : muted)
-            if snapshot.sideChats.contains(where: \.isRunning) {
+            if snapshot.visibleSideChats.contains(where: \.isRunning) {
                 canvas.box(Rect(x: right+gap+21, y: 11, width: 6, height: 6), accent, 3)
             }
             if snapshot.activeCount > 0 {
@@ -194,16 +226,16 @@ extension Surface {
                 if !narrow { canvas.label(label, right+18, 17, size-18, 12, muted) }
                 right -= gap
             }
-            if compact { trailing(.network, "network") }
+            if compact { trailing(.network, "network", tint: remoteMode ? accent : muted) }
             else {
                 let status = snapshot.multiplayer
-                let title = status.isRemote ? "Remote" : status.mode == .hosting ? "Hosting" : "Multiplayer"
+                let title = status.mode == .solo ? "Multiplayer" : status.displayMode
                 right -= 116
                 button(Rect(x: right, y: 10, width: 116, height: 29), .network, title, "network", tint: muted)
                 right -= gap
             }
         }
-        if mainThread && !sample {
+        if mainThread && !sample && !remoteMode && right-left >= 202 {
             right -= 168
             canvas.box(Rect(x:right,y:12,width:168,height:25),backplate,6)
             button(Rect(x:right+2,y:13,width:70,height:23),filtered ? nil : .stream,"For You",
@@ -218,6 +250,7 @@ extension Surface {
             case .thread: title = current.name
             case .overview: title = "Overview"
             case .tickets: title = "Tickets"
+            case .human: title = "Chat"
             case .board: title = "Message board"
             }
             let room = max(0, right-left-(page == .thread ? 32 : 0))
@@ -227,7 +260,7 @@ extension Surface {
         if page == .thread {
             leading(.more, narrow ? "ellipsis" : "chevron.down")
             let branch = snapshot.state.workspace(for: current)?.git.branch ?? inspectorState.branch
-            if !compact && !branch.isEmpty && right-left > 68 {
+            if !remoteMode && !compact && !branch.isEmpty && right-left > 68 {
                 button(Rect(x:left,y:10,width:min(190,right-left),height:29),.inspect(.changes),branch,
                        "arrow.triangle.branch",tint:muted)
             }
@@ -235,6 +268,7 @@ extension Surface {
     }
 
     var connectionInfo: String {
+        if reconnecting { return "Reconnecting…" }
         if sample { return "Local preview" }
         if preview { return "Saved history" }
         switch snapshot.connection {
@@ -252,7 +286,7 @@ extension Surface {
 extension Surface {
     private func drawSidebar(_ width: CGFloat, _ h: CGFloat) {
         let state = snapshot.state
-        let writable = live && !snapshot.multiplayer.isRemote
+        let writable = live && !remoteMode && !reconnecting
         canvas.box(Rect(x:0,y:0,width:width,height:h),0x171a21)
         let resizing = sidebarDrag != nil || sidebarDivider.contains(hover)
         canvas.box(Rect(x:width-1,y:0,width:resizing ? 2 : 1,height:h),resizing ? accent : line)
@@ -305,7 +339,8 @@ extension Surface {
                 canvas.box(Rect(x:width-31,y:mid-3,width:7,height:7),visible.run != nil ? 0x4cba84 : accent,3.5)
             } else if !visible.queue.isEmpty { badge("clock",width-34,mid-7,14) }
         }
-        agentRow(state.conductor)
+        if !remoteMode { agentRow(state.conductor) }
+        drawHumanSidebar(width, &y)
         for agent in threads where agent.role == .coordinator && !agent.retired { agentRow(agent) }
         if writable {
             button(row(y,31),.coordinator,"Add coordinator","plus",tint:muted)
@@ -317,14 +352,14 @@ extension Surface {
         canvas.label("Worktrees",20,y+6,75,12,muted,bold:true)
         let long = width >= 268
         canvas.label("\(running)" + (long ? " workers running" : " running"),99,y+7,width-140,11,running > 0 ? 0x4cba84 : muted)
-        if writable { button(Rect(x:width-41,y:y,width:27,height:27),.worker(nil),"","plus",tint:muted) }
+        if writable { button(Rect(x:width-41,y:y,width:27,height:27),.worktrees,"","plus",tint:muted) }
         y += 30
         let groups = Dictionary(grouping: workers, by: \.workspaceID)
         if state.workspaces.isEmpty && workers.isEmpty {
             canvas.label("Delegated work will appear here.",20,y+4,width-40,12,faint)
             y += 26
         }
-        for tree in state.workspaces {
+        for tree in state.workspaces where !remoteMode || groups[tree.id] != nil {
             let closed = collapsedTrees.contains(tree.id)
             button(Rect(x:10,y:y,width:width-49,height:29),.tree(tree.id),"")
             badge(closed ? "chevron.right" : "chevron.down",16,y+10,9)
@@ -351,10 +386,9 @@ extension Surface {
             button(row(end+5,36),.thread(approval.agentID),"\(snapshot.approvals.count) awaiting review","hand.raised",
                    fill:0x352f27,tint:0xe7a33d)
         }
-        let usage = snapshot.account?.limitingWindow(at:Date())?.remaining
-        let title = usage.map { "\($0)% remaining" } ?? connectionInfo
-        button(Rect(x:10,y:h-42,width:width-52,height:30),sample ? .projects : (preview ? .retry : .usage),
-               title,"circle.fill",tint:usage == nil ? muted : accent)
+        let gauge = Rect(x:10,y:h-42,width:width-52,height:30)
+        if live { drawUsageGauge(gauge) }
+        else { button(gauge, sample ? .projects : .retry, connectionInfo, "circle.fill", tint: muted) }
         button(Rect(x:width-41,y:h-42,width:30,height:30),.settings,"","gearshape",tint:muted)
     }
 }
