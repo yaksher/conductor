@@ -45,6 +45,29 @@ Use a trusted test repository for live work. The in-process engine does not hand
 
 macOS may request access to protected folders such as Desktop, Documents or Downloads. Grant access only for folders you intend to use. Live agent work requires Git, a local Codex CLI or supported desktop installation, ChatGPT sign-in and network access. Commands can change files according to the configured permissions. Review command and folder access requests before approving them. Demo and benchmark runs need no Codex login or model calls.
 
+## Navigate a project
+
+Drag the sidebar divider to resize the worktree list. Choose a thread or open Overview, Tickets or Message board. Switching pages preserves the current draft and reading position. In Tickets, expand a parent to see its children, filter by status or text, and use the row menu for actions. The board supports searching and loading older posts. Everyone in the project can read board messages, including directed ones.
+
+The thread inspector shows artifacts and open tickets. At less than 790 points of available main pane width, the inspector covers part of the thread. Close it or click the exposed thread to resume editing. Opening a side chat temporarily hides the inspector and may hide the sidebar. Each side chat keeps its own draft. Side chats can read thread messages and checkout text files, including uncommitted edits.
+
+| Shortcut | Action |
+| --- | --- |
+| ⌘O / ⇧⌘O | Open a project live / browse saved history |
+| ⌘1 / ⌘2 / ⌘3 / ⌘4 | Conductor / Overview / Tickets / Message board |
+| ⌘[ / ⌘] | Previous / next thread |
+| ⌃⌘S / ⌥⌘I | Toggle sidebar / inspector |
+| ⌘J / ⌥⌘J | Toggle side chats / start a side chat |
+| ⌘K / ⌘F | Search project / thread |
+| ⇧⌘F / ⇧⌘L | Switch For You and Full Stream / jump to latest |
+| ⌘L / ⌘U | Focus message / attach files |
+| Return / ⌘Return | Send or steer / queue a message |
+| Shift-Return / ↑ in an empty composer | Insert a line break / edit the last message |
+| ⌘N / ⌘T | New worker / new ticket |
+| ⇧⌘P / ⌘, | Pause or resume the project / project settings |
+
+The demo and saved history have no editable composer. Live controls depend on the thread, connection and project permissions. The Metal transcript supports common Markdown such as headings, emphasis and code blocks. Rich formatting can differ from the standard app. Use a message’s copy action to get the original text.
+
 ## Verification and limits
 
 Run `swift test --filter ConductorMetalTests` in a graphical macOS session. The tests use disposable project storage. They exercise the demo, read-only pagination and filtering, writer ownership, agent creation during quit, and cancellation of a local widget script. They leave the provider disconnected. The benchmark also checks scrolling and resizing a very long message, including rendering its last line. Its offscreen frame times include waiting for GPU completion and exclude display presentation.

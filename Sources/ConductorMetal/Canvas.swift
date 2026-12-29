@@ -37,6 +37,7 @@ private struct LabelKey: Hashable {
     var text: String
     var width, size: CGFloat
     var bold, wrap, icon: Bool
+    var lineSpacing: CGFloat
     var style: MetalChatMarkdown.Style
     var scale: CGFloat
 }
@@ -146,9 +147,10 @@ private final class Tile {
     @discardableResult
     func label(_ text: String, _ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ pt: CGFloat = 14,
                _ color: Int = 0xe9ebf2, bold: Bool = false, wrap: Bool = false,
-               icon: Bool = false, measure: Bool = false, style: MetalChatMarkdown.Style = .plain) -> CGSize {
+               icon: Bool = false, measure: Bool = false, style: MetalChatMarkdown.Style = .plain,
+               lineSpacing: CGFloat = 3) -> CGSize {
         guard width > 0, !text.isEmpty else { return .zero }
-        let key = LabelKey(text: text, width: floor(width), size: pt, bold: bold, wrap: wrap, icon: icon, style: style, scale: scale)
+        let key = LabelKey(text: text, width: floor(width), size: pt, bold: bold, wrap: wrap, icon: icon, lineSpacing: lineSpacing, style: style, scale: scale)
         let size: CGSize
         if let cached = metrics[key] {
             size = cached
@@ -189,7 +191,7 @@ private final class Tile {
     private func attributedString(_ key: LabelKey) -> NSAttributedString {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = key.wrap ? .byWordWrapping : .byTruncatingTail
-        paragraph.lineSpacing = key.wrap ? 3 : 0
+        paragraph.lineSpacing = key.wrap ? key.lineSpacing : 0
         if key.style != .plain {
             if let cached = richText[key] { return cached }
             let text = MetalChatMarkdown.render(key.text,style:key.style,size:key.size,paragraph:paragraph)

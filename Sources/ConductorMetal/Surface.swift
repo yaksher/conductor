@@ -139,6 +139,12 @@ final class Input: NSTextView {
     func draw(in view: MTKView) {
         guard let drawable = currentDrawable, bounds.width > 0 else { return }
         canvas.render(drawable.texture, scale: CGFloat(drawable.texture.width)/bounds.width, drawable: drawable) { paint() }
+        layoutEditor()
+        if page == .thread && items.needsEarlier { earlier?() }
+        didDraw?()
+    }
+
+    func layoutEditor() {
         if !showEditor && window?.firstResponder === input { window?.makeFirstResponder(nil) }
         scroll.isHidden = !showEditor
         if showEditor && scroll.frame != inputRect {
@@ -147,8 +153,6 @@ final class Input: NSTextView {
             input.frame.size = CGSize(width: inputRect.width, height: max(input.frame.height, inputRect.height))
             input.minSize = inputRect.size
         }
-        if page == .thread && items.needsEarlier { earlier?() }
-        didDraw?()
     }
 
     override func updateTrackingAreas() {

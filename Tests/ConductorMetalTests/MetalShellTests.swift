@@ -28,6 +28,55 @@ final class MetalShellTests: XCTestCase {
         let command = try XCTUnwrap(view.canvas.render(texture, scale: 1) { view.paint() })
         command.waitUntilCompleted()
         XCTAssertNil(command.error)
+        view.layoutEditor()
+    }
+
+    @MainActor func testEditableComposerResizesAndSurvivesOverlay() async throws {
+        let desktop = try fixture()
+        let view = try XCTUnwrap(desktop.view)
+        view.snapshot.state.widgets = []
+        view.input.string = ""
+        try render(view, width: 1440)
+        XCTAssertEqual(view.scroll.frame.width, 704 - 34)
+        XCTAssertFalse(view.scroll.isHidden)
+        XCTAssertEqual(view.hits.filter { if case .chat(.starter) = $0.1 { return true }; return false }.count, 3)
+        XCTAssertFalse(view.hits.contains { if case .send = $0.1 { return true }; return false })
+
+        view.input.string = "Single line"
+        try render(view, width: 1440)
+        XCTAssertEqual(view.scroll.frame.height, 45)
+        XCTAssertTrue(view.hits.contains { if case .send = $0.1 { return true }; return false })
+
+        var submissions = [Bool]()
+        view.send = { submissions.append($0) }
+        for modifiers in [NSEvent.ModifierFlags(), .command] {
+            let key = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
+                timestamp: 0, windowNumber: 0, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
+                isARepeat: false, keyCode: 36))
+            view.input.keyDown(with: key)
+        }
+        XCTAssertEqual(submissions, [true, false])
+
+        view.items.reset([TranscriptItem(agentID: Agent.mainID, kind: .assistant, text: "Reply")])
+        let draft = "One\nTwo\nThree\nFour\nFive\nThanks!"
+        view.input.string = draft
+        try render(view, width: 1440)
+        XCTAssertEqual(view.scroll.frame.width, 770 - 34)
+        XCTAssertGreaterThan(view.scroll.frame.height, 100)
+        try render(view, width: 650)
+        XCTAssertTrue(view.scroll.isHidden)
+        view.inspectorVisible = false
+        try render(view, width: 650)
+        XCTAssertFalse(view.scroll.isHidden)
+        XCTAssertEqual(view.input.string, draft)
+        XCTAssertEqual(view.scroll.frame, view.inputRect)
+        XCTAssertTrue(view.chatFrame.contains(view.scroll.frame))
+        view.input.string = String(repeating: "Line\n", count: 40)
+        try render(view, width: 650)
+        XCTAssertEqual(view.scroll.frame.height, 200)
+        view.input.string = ""
+        try render(view, width: 650)
+        XCTAssertEqual(view.scroll.frame.height, 45)
     }
 
     @MainActor func testInspectorBreakpointAndWidgetGeometry() async throws {

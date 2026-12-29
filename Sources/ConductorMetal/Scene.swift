@@ -122,9 +122,17 @@ extension Surface {
                 // an opaque overlay. Don't leave an invisible editor capturing keys.
                 if inspectorOverlay && showEditor && inputRect.intersects(inspectorFrame) {
                     showEditor = false
-                    canvas.clip = inputRect
-                    canvas.label(String(input.string.prefix(4096)),inputRect.minX+5,inputRect.minY,
-                                 inputRect.width-10,15,ink,wrap:true)
+                    // Match the native editor's insets and leading. Leave partial
+                    // lines out when the draft exceeds the editor height cap.
+                    let inset = input.textContainerInset
+                    var preview = inputRect.insetBy(dx: inset.width, dy: inset.height)
+                    if let layout = input.layoutManager, let font = input.font {
+                        let height = layout.defaultLineHeight(for: font)
+                        preview.size.height = floor(preview.height / height) * height
+                    }
+                    canvas.clip = preview
+                    canvas.label(String(input.string.prefix(4096)), preview.minX, preview.minY,
+                                 preview.width, 15, ink, wrap: true, lineSpacing: 0)
                 }
                 canvas.clip = inspectorFrame
                 hits.append((inspectorFrame, .ignore))
