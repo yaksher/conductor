@@ -4,13 +4,13 @@
   "dependencies" : [
 
   ],
-  "details" : "P1. Show ready chat immediately or plain chat background during pending loads. Preserve real empty states. Test rapid switches and delayed loads.",
+  "details" : "Commit 9e6052b gates Metal welcome on resolved history, clears stale hits and jumps, and tests GPU first frame, delayed/out-of-order reads, empty and failed loads. Standard already checks conversation.loaded. All 29 focused tests passed. Reconciled patch for scroll 59c58b7 at /tmp/chat-switch-on-59c58b7.patch. Broader Metal run had one unrelated settings appearance failure (expected Dark, got System).",
   "id" : "desktop-switch",
   "labels" : [
 
   ],
   "parentID" : "desktop-polish",
-  "status" : "inProgress",
+  "status" : "review",
   "title" : "Prevent centered title flash when switching chats",
-  "updatedAt" : "2026-12-29T21:24:02.217Z"
+  "updatedAt" : "2026-12-29T21:29:20.880Z"
 }
