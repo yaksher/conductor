@@ -5,7 +5,7 @@
     "prompt-catalog",
     "prompt-tools"
   ],
-  "details" : "P0. Own Provider.swift openParams integration, disable competing native delegation on both paths via supported config, preserve existing user instructions. Verify model switches and management paths, frontend tool delivery, tests, regression and docs.",
+  "details" : "P0. Own Provider.swift openParams integration, disable competing native delegation on both paths via supported config, preserve existing user instructions. Verify model switches and management paths, frontend tool delivery, tests, regression and docs. Pinned base is session-scoped. Test changing model slug during idle and async open, preserve context and user prompts, avoid replacing on effort, speed, active steer or role updates. Consult architecture. Coordinate overlapping Provider/Dispatcher edits with quarantine and avoid regressions. Confirm currentToolset bump and stdio/native wire payloads.",
   "id" : "prompt-verify",
   "labels" : [
 
@@ -13,5 +13,5 @@
   "parentID" : "prompt-refresh",
   "status" : "todo",
   "title" : "Wire model template overrides and verify role prompts",
-  "updatedAt" : "2026-12-29T17:37:42.822Z"
+  "updatedAt" : "2026-12-29T17:39:49.702Z"
 }
