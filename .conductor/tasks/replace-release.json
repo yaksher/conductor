@@ -1,0 +1,17 @@
+{
+  "createdAt" : "2026-12-29T22:33:25.375Z",
+  "dependencies" : [
+    "replace-popup",
+    "replace-ui",
+    "replace-peer"
+  ],
+  "details" : "Build from verified chat-controls release with accepted fixes. Verify isolated UI, restart, signatures and widget behavior. Stage without changing installation.",
+  "id" : "replace-release",
+  "labels" : [
+
+  ],
+  "parentID" : "replace-check",
+  "status" : "todo",
+  "title" : "P0 Integrate and verify corrected Metal release and widget",
+  "updatedAt" : "2026-12-29T22:33:25.376Z"
+}
