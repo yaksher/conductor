@@ -83,7 +83,7 @@ final class MobileSessions {
         var checking = false
     }
 
-    private final class Session {
+    fileprivate final class Session {
         var device: MobileDevice
         let control: any MobileAuthority
         var terminal: (any MobileTerminalGrant)?
@@ -264,6 +264,12 @@ final class MobileSessions {
         return .init(body: Data(data.utf8))
     }
 
+    private static func disconnected() -> MobileHTTPResponse {
+        MobileHTTPResponse(body: Data("{}".utf8),
+                           setCookie: cookie(MobileHTTPResponse.cookie, "", seconds: 0),
+                           setRefreshCookie: cookie(MobileHTTPResponse.refreshCookie, "", seconds: 0))
+    }
+
     private static func cookie(_ name: String, _ token: String, seconds: Int) -> String {
         "\(name)=\(token); Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=\(seconds)"
     }
@@ -272,28 +278,51 @@ final class MobileSessions {
         session.access == digest && session.accessExpiry > now() && session.accessDeadline > limiter.now()
     }
 
-    private func authenticated(_ request: MobileHTTPRequest) throws -> Session {
-        let access = request.token.map(MobileTokenGrant.digest)
-        // The browser needs the device ID to renew after a page reload. A
-        // refresh cookie alone authorizes only this metadata, never an API.
+    // The caller checks the edition-wide gate before any credential work.
+    // Keep check, comparison and debit on MainActor with no suspension.
+    private func authenticated(_ request: MobileHTTPRequest) throws -> (session: Session, access: Bool) {
         let bootstrap = request.path == "/session" && !request.isNative
-        let refresh = bootstrap ? request.refreshToken.map(MobileTokenGrant.digest) : nil
-        guard let session = sessions.values.first(where: {
-            $0.device.isNative == request.isNative &&
-            (request.deviceID == $0.device.id || (bootstrap && request.headers["x-mobile-device"] == nil)) &&
-            (hasAccess($0, access) || ($0.refresh == refresh && !$0.spent.contains($0.refresh)))
-        }) else {
-            try limiter.attempt()
+        let deviceID = request.deviceID
+        func matches(_ session: Session) -> Bool {
+            session.device.isNative == request.isNative &&
+            (deviceID == session.device.id || (bootstrap && request.headers["x-mobile-device"] == nil))
+        }
+        let access = request.token.map(MobileTokenGrant.digest)
+        if let access, let session = sessions.values.first(where: { matches($0) && hasAccess($0, access) }) {
+            return (session, true)
+        }
+        // Missing/invalid access and refresh-only bootstrap share a single
+        // debit. A valid access cookie never probes an accompanying refresh.
+        try limiter.attempt()
+        guard bootstrap, let refresh = request.refreshToken.map(MobileTokenGrant.digest) else {
             throw MobileHTTPError.unauthorized
         }
-        guard let id = request.requestID else { throw MobileHTTPError.invalid }
-        guard !session.requests.contains(id) else { throw MobileHTTPError.replay }
-        return session
+        // A reloaded browser may have no device ID yet. Detect reuse before
+        // returning any metadata, including while a rotation awaits the host.
+        if let owner = sessions.values.first(where: { matches($0) && $0.spent.contains(refresh) }) {
+            revoke(owner.device.id)
+            throw MobileHTTPError.unauthorized
+        }
+        guard let session = sessions.values.first(where: { matches($0) && $0.refresh == refresh })
+        else { throw MobileHTTPError.unauthorized }
+        return (session, false)
     }
 
-    func authorizeImages(_ request: MobileHTTPRequest) throws {
+    // Issued only to the reader that validated the immutable image headers.
+    // Binding the access epoch prevents a pending body crossing rotation.
+    struct ImageAdmission {
+        fileprivate let session: Session
+        fileprivate let epoch: SHA256.Digest
+        fileprivate let headers: [String: String]
+    }
+
+    func authorizeImages(_ request: MobileHTTPRequest) throws -> ImageAdmission {
+        try limiter.check()
         expire()
-        _ = try authenticated(request)
+        guard request.path == MobileHTTPRequest.imagePath, let id = request.requestID else { throw MobileHTTPError.invalid }
+        let session = try authenticated(request).session
+        guard !session.requests.contains(id) else { throw MobileHTTPError.replay }
+        return ImageAdmission(session: session, epoch: session.access, headers: request.headers)
     }
 
     private func renew(_ request: MobileHTTPRequest) async throws -> MobileHTTPResponse {
@@ -342,12 +371,16 @@ final class MobileSessions {
     }
 
     func respond(_ request: MobileHTTPRequest) async throws -> MobileHTTPResponse {
+        // This browser-only endpoint clears local HttpOnly cookies. It
+        // evaluates no credentials and never changes server-side authority.
+        if request.path == "/forget", !request.isNative { return Self.disconnected() }
+        let images = request.path == MobileHTTPRequest.imagePath
+        if !images || request.imageAdmission == nil { try limiter.check() }
         expire()
         if request.path == "/pair" {
             try limiter.attempt()
             return try await pair(request)
         }
-        let images = request.path == MobileHTTPRequest.imagePath
         guard images || ["/session", "/renew", "/logout", "/projects", "/api", "/terminal"].contains(request.path)
         else { throw MobileHTTPError.missing }
         if request.path == "/renew" { try limiter.attempt() }
@@ -356,19 +389,25 @@ final class MobileSessions {
                   fields.isEmpty else { throw MobileHTTPError.invalid }
         }
         if request.path == "/renew" { return try await renew(request) }
-        let session = try authenticated(request)
+        let session: Session
+        let access: Bool
+        if images {
+            guard let admitted = request.imageAdmission, admitted.headers == request.headers,
+                  sessions[admitted.session.device.id] === admitted.session,
+                  hasAccess(admitted.session, admitted.epoch) else { throw MobileHTTPError.unauthorized }
+            session = admitted.session
+            access = true
+        } else {
+            (session, access) = try authenticated(request)
+        }
+        let epoch = session.access
         try record(request, session)
         switch request.path {
         case "/logout":
             revoke(session.device.id)
-            var response = MobileHTTPResponse(body: Data("{}".utf8))
-            if !session.device.isNative {
-                response.setCookie = Self.cookie(MobileHTTPResponse.cookie, "", seconds: 0)
-                response.setRefreshCookie = Self.cookie(MobileHTTPResponse.refreshCookie, "", seconds: 0)
-            }
-            return response
+            return session.device.isNative ? MobileHTTPResponse(body: Data("{}".utf8)) : Self.disconnected()
         case "/session":
-            let remaining = hasAccess(session, request.token.map(MobileTokenGrant.digest))
+            let remaining = access
                 ? min(Int(session.accessExpiry.timeIntervalSince(now())),
                       Int(limiter.now().duration(to: session.accessDeadline).components.seconds)) : 0
             return Self.info(session.device, remaining: max(0, remaining))
@@ -387,7 +426,7 @@ final class MobileSessions {
             }
             expire()
             guard sessions[session.device.id] === session, !Task.isCancelled,
-                  hasAccess(session, request.token.map(MobileTokenGrant.digest)) else { throw MobileHTTPError.unauthorized }
+                  hasAccess(session, epoch) else { throw MobileHTTPError.unauthorized }
             guard !body.isEmpty else { throw MobileHTTPError.forbidden }
             guard body.count <= 256 * 1024 else { throw MobileHTTPError.tooLarge }
             return .init(body: body)

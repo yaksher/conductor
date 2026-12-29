@@ -55,6 +55,17 @@ const bytes = text => encoder.encode(text).length;
 const title = text => text === "todo" ? "To do" : text.charAt(0).toUpperCase() + text.slice(1).replace(/([a-z])([A-Z])/g, "$1 $2");
 const dateTime = time => new Date(time * 1000).toLocaleString([], {dateStyle:"short", timeStyle:"short"});
 const sessionLock = "conductor-mobile-session";
+const unconfirmed = "Couldn’t confirm revocation. Revoke this device on the Mac.";
+const disconnectMarker = "conductor-mobile-disconnected";
+function disconnected() {
+  try { return localStorage.getItem(disconnectMarker) === "1"; } catch { return false; }
+}
+function markDisconnected(value) {
+  try {
+    if (value) localStorage.setItem(disconnectMarker, "1");
+    else localStorage.removeItem(disconnectMarker);
+  } catch { /* Private browsing may disable persistent storage. */ }
+}
 let projectID, projectSuffix, listedProjects, accessUntil, renewal, nextAttempt = 0;
 let deviceID, durationHours, snapshot, expiresAt, selected, reviewed, pollTimer, expiryTimer, latestPage;
 let tab = "Chats", audience = "forYou", entries = [], before, connected = false, busy = false;
@@ -83,9 +94,15 @@ function notice(message) {
 
 // Each HTTP request gets a fresh nonce. Mutations are never retried automatically.
 class Rejected extends Error {}
-const browserRoutes = new Set(["/pair", "/session", "/renew", "/logout", "/projects", "/api", "/api/images"]);
-async function post(path, data = {}, project) {
+const browserRoutes = new Set(["/pair", "/session", "/renew", "/logout", "/forget", "/projects", "/api", "/api/images"]);
+async function post(path, data = {}, project, device = deviceID) {
   if (!browserRoutes.has(path)) throw new Rejected("Unavailable in the browser.");
+  const current = generation;
+  if (path !== "/forget") await waitForAttempt();
+  if (generation !== current) throw new Error("Navigation changed");
+  if (path !== "/pair" && path !== "/forget" && disconnected()) {
+    throw Object.assign(new Rejected(unconfirmed), {status:401});
+  }
   const body = JSON.stringify(data);
   if (bytes(body) > (path === "/api/images" ? 6 * 1024 * 1024 : 16384)) throw new Rejected("Shorten this message before sending.");
   const controller = new AbortController();
@@ -95,7 +112,7 @@ async function post(path, data = {}, project) {
       method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error",
       headers: { "Content-Type": "application/json", "X-Request-ID": crypto.randomUUID(),
         ...(project ? {"X-Mobile-Project": project} : {}),
-        ...(deviceID ? {"X-Mobile-Device": deviceID} : {}) },
+        ...(device ? {"X-Mobile-Device": device} : {}) },
       body, signal: controller.signal
     });
     if (!response.ok) {
@@ -104,10 +121,27 @@ async function post(path, data = {}, project) {
         : response.status === 401 ? "This pairing has ended. Get a new code in Conductor."
         : "Conductor refused the request. Check Mobile Control and try again.");
       error.status = response.status;
-      if ([401, 429].includes(error.status)) nextAttempt = Date.now() + 1050;
+      if ([401, 429].includes(error.status)) {
+        const seconds = Math.min(3600, Math.max(1, Number(response.headers.get("Retry-After")) || 1));
+        nextAttempt = Math.max(nextAttempt, performance.now() + seconds * 1000);
+      }
       throw error;
     }
-    return await response.json();
+    const result = await response.json();
+    if (["/pair", "/session", "/renew"].includes(path) &&
+        (!result || typeof result.deviceID !== "string" || !result.deviceID ||
+         !Number.isFinite(result.expiresAt) || !Number.isFinite(result.expires_in) ||
+         !(result.durationHours > 0) || result.expires_in < 0 || (path !== "/session" && result.expires_in === 0))) {
+      throw new Rejected("Invalid session response.");
+    }
+    if (path === "/pair") markDisconnected(false);
+    if (path === "/pair" || path === "/renew" || (path === "/session" && result.expires_in === 0)) {
+      // Stay inside the exclusive Web Lock until another tab can safely
+      // present these cookies. A valid access bootstrap has no charge.
+      nextAttempt = Math.max(nextAttempt, performance.now() + 1000);
+      await waitForAttempt();
+    }
+    return result;
   } finally {
     clearTimeout(timeout);
   }
@@ -195,11 +229,16 @@ async function connect(pairing = false, scannedCode = "") {
   $("pair-button").disabled = true;
   $("connecting").textContent = "Connecting to Conductor…";
   try {
-    if (pairing) await waitForAttempt();
-    if (generation !== current) return;
-    const response = await navigator.locks.request(sessionLock, () => {
+    const response = await navigator.locks.request(sessionLock, async () => {
       if (generation !== current) throw new Error("Navigation changed");
-      return pairing ? post("/pair", {name, code}) : post("/session");
+      if (pairing) return post("/pair", {name, code});
+      const session = await post("/session");
+      if (generation !== current || session.expires_in > 60) return session;
+      // We already hold the lock. Renew directly without a second
+      // refresh-only bootstrap, which would consume another second.
+      if (deviceID && session.deviceID !== deviceID) throw new Rejected("Pairing changed.");
+      deviceID = session.deviceID;
+      return post("/renew");
     });
     if (generation !== current) return;
     if (deviceID && response.deviceID !== deviceID) return showPair("Pairing changed. Reload to reconnect.");
@@ -212,6 +251,8 @@ async function connect(pairing = false, scannedCode = "") {
     if (generation !== current) return;
     $("pair-button").disabled = false;
     if (error.status === 401 && !pairing) {
+      if (deviceID) return forgetPairing();
+      if (disconnected()) return showPair(unconfirmed);
       showPair();
       if (scannedCode) {
         $("code").value = scannedCode;
@@ -219,7 +260,7 @@ async function connect(pairing = false, scannedCode = "") {
       }
       return;
     }
-    if (error.status === 429) return showPair(error.message);
+    if (error.status === 429 && pairing) return showPair(error.message);
     const reason = error instanceof Rejected ? error.message : "Can’t reach Conductor on your Mac. Check that it’s awake and Mobile Control is on.";
     if (pairing) {
       pairError(error.status === 401 ? "That code is invalid or expired. Get a new code in Conductor." : reason);
@@ -229,6 +270,19 @@ async function connect(pairing = false, scannedCode = "") {
     }
   }
 }
+function forgetPairing() {
+  // HttpOnly cookies cannot be cleared by JavaScript. Suppress automatic
+  // restore even offline, and ask the origin to expire both cookies without
+  // repeating logout or attempting another credential check.
+  const previous = deviceID;
+  markDisconnected(true);
+  showPair(unconfirmed);
+  const current = generation;
+  navigator.locks.request(sessionLock, async () => {
+    if (current !== generation || !previous) return;
+    await post("/forget", {}, undefined, previous);
+  }).catch(() => {});
+}
 async function signOut() {
   if (busy) return;
   busy = true;
@@ -236,16 +290,13 @@ async function signOut() {
   dismiss();
   updateComposer();
   try {
-    await authorizedPost("/logout");
+    const response = await authorizedPost("/logout");
+    if (!response || Array.isArray(response) || typeof response !== "object" || Object.keys(response).length) {
+      throw new Error("Missing logout confirmation");
+    }
     if (current === generation) showPair("Disconnected. Use a new code to pair again.");
-  } catch (error) {
-    if (current !== generation) return;
-    if (error.status === 401) return showPair();
-    busy = false;
-    const warning = "Couldn’t confirm sign-out. Revoke this phone in Conductor or try again.";
-    if (!snapshot) return offline(new Rejected(warning));
-    notice(warning);
-    refresh();
+  } catch {
+    if (current === generation) forgetPairing();
   }
 }
 function setExpiry(response) {
@@ -257,8 +308,10 @@ function setExpiry(response) {
   expiryTimer = setTimeout(() => showPair("Pairing expired. Get a new code in Conductor."),
     expiresAt * 1000 - Date.now());
 }
-function waitForAttempt() {
-  return new Promise(resolve => setTimeout(resolve, Math.max(0, nextAttempt - Date.now())));
+async function waitForAttempt() {
+  while (performance.now() < nextAttempt) {
+    await new Promise(resolve => setTimeout(resolve, Math.ceil(nextAttempt - performance.now())));
+  }
 }
 
 // Cookies are shared across tabs. Recheck inside the origin-wide lock so a
@@ -273,11 +326,9 @@ async function ensureAccess(manual = false) {
     if (device !== deviceID) return;
     if (session.deviceID !== device) return showPair("Pairing changed. Reload to reconnect.");
     if (!manual && session.expires_in > 60) return setExpiry(session);
-    await waitForAttempt();
-    if (device !== deviceID) return;
     const response = await post("/renew");
     if (device !== deviceID) return;
-    if (response.deviceID !== device) return showPair("Pairing changed. Reload to reconnect.");
+    if (response.deviceID !== device) return forgetPairing();
     setExpiry(response);
   };
   const pending = renewal = navigator.locks.request(sessionLock, rotate);
@@ -300,7 +351,7 @@ async function renewSession() {
     notice("Session renewed until " + dateTime(expiresAt) + ".");
   } catch (error) {
     if (current !== generation) return;
-    if (error.status === 401) return showPair(error.message);
+    if (error.status === 401) return forgetPairing();
     notice("Couldn’t confirm renewal. Check your connection and try again before expiry.");
   } finally {
     if (current === generation) {
@@ -368,7 +419,7 @@ function schedule() {
 }
 function offline(error) {
   if (error.status === 403 && projectID) return chooseProject();
-  if (error.status === 401) return showPair(error.message);
+  if (error.status === 401) return forgetPairing();
   connected = false;
   failures++;
   if (reviewed) dismiss();
@@ -711,7 +762,7 @@ async function perform(action, agent, fields = {}) {
     }
   } catch (error) {
     if (current !== generation) return;
-    if (error.status === 401) return showPair(error.message);
+    if (error.status === 401) return forgetPairing();
     if (error.status === 403) {
       busy = false;
       return chooseProject();
@@ -966,6 +1017,7 @@ window.addEventListener("pagehide", reset);
 window.addEventListener("pageshow", event => { if (event.persisted) start(); });
 function start() {
   const scanned = takePairingCode();
+  if (disconnected()) return showPair(unconfirmed);
   if (location.protocol === "https:" && window.isSecureContext && crypto.randomUUID && navigator.locks) connect(false, scanned);
   else $("connecting").textContent = "Open the HTTPS address shown on your Mac in a current version of Safari or Chrome.";
 }

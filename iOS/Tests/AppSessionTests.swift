@@ -5,9 +5,9 @@ import XCTest
 private actor AppFixture: PhoneAPI {
     let project = PhoneProject(id: UUID().uuidString, name: "Field Notes", ready: true)
     private var connection: PhoneConnection?
-    private var revocationFails = false
+    private var revocationFailure: PhoneClientError?
 
-    func failRevocation() { revocationFails = true }
+    func failRevocation(_ error: PhoneClientError) { revocationFailure = error }
     func restore() -> String? { connection?.origin }
     func info() -> PhoneConnection? { connection }
     func pair(origin: String, code: String, name: String) {
@@ -39,7 +39,7 @@ private actor AppFixture: PhoneAPI {
         return result
     }
     func logout() throws {
-        if revocationFails { throw PhoneClientError.offline }
+        if let revocationFailure { throw revocationFailure }
         disconnect()
     }
     func disconnect() { connection = nil }
@@ -49,29 +49,26 @@ private actor AppFixture: PhoneAPI {
 
 final class AppSessionTests: XCTestCase {
     @MainActor
-    func testFailedRevocationPreservesAuthenticatedStateUntilLocalDisconnect() async throws {
-        let api = AppFixture()
-        let session = AppSession(client: api)
-        await session.restore()
-        XCTAssertTrue(session.restored)
-        XCTAssertNil(session.connection)
-        try await session.pair(XCTUnwrap(URL(string: "https://studio.example")), "fixture", "Tablet")
-        await session.store.refresh()
-        session.store.selectProject(api.project.id)
-        await session.store.refresh()
-        XCTAssertEqual(session.store.snapshot?.project, api.project.name)
-        await api.failRevocation()
-        do {
-            try await session.revoke()
-            XCTFail("Expected offline revocation to fail")
-        } catch PhoneClientError.offline {}
-        XCTAssertNotNil(session.connection)
-        XCTAssertEqual(session.store.projectID, api.project.id)
-        await session.disconnect()
-        XCTAssertNil(session.connection)
-        XCTAssertNil(session.store.snapshot)
-        XCTAssertNil(session.store.projectID)
-        XCTAssertTrue(session.store.projects.isEmpty)
+    func testFailedRevocationClearsLocalStateAndPreservesWarning() async throws {
+        for failure in [PhoneClientError.offline, .rateLimited(1), .unauthorized, .invalidResponse] {
+            let api = AppFixture()
+            let session = AppSession(client: api)
+            await session.restore()
+            try await session.pair(XCTUnwrap(URL(string: "https://studio.example")), "fixture", "Tablet")
+            await session.store.refresh()
+            session.store.selectProject(api.project.id)
+            await session.store.refresh()
+            XCTAssertEqual(session.store.snapshot?.project, api.project.name)
+            await api.failRevocation(failure)
+            do { try await session.revoke(); XCTFail("Expected failed revocation") }
+            catch { XCTAssertEqual(error as? PhoneClientError, failure) }
+            XCTAssertNil(session.connection)
+            XCTAssertNil(session.store.snapshot)
+            XCTAssertNil(session.store.projectID)
+            XCTAssertTrue(session.store.projects.isEmpty)
+            session.store.reset()
+            XCTAssertEqual(session.pairingNotice, "Couldn’t confirm revocation. Revoke this device on the Mac.")
+        }
     }
 
     @MainActor

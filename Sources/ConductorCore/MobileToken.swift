@@ -13,6 +13,10 @@ final class MobileTokenLimiter {
         self.now = now
     }
 
+    func check() throws {
+        if let next, now() < next { throw MobileHTTPError.limited }
+    }
+
     func attempt() throws {
         let instant = now()
         if let next, instant < next { throw MobileHTTPError.limited }

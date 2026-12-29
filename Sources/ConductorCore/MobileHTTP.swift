@@ -50,14 +50,17 @@ struct MobileHTTPRequest {
     let headers: [String: String]
     let body: Data
 
+    var imageAdmission: MobileSessions.ImageAdmission?
+
     struct Reader {
+        private var imageAdmission: MobileSessions.ImageAdmission?
         private var bytes = Data()
         private var head: (method: String, path: String, headers: [String: String], length: Int)?
         private static let separator = Data("\r\n\r\n".utf8)
         private static let headerLimit = 8192
         private static let bodyLimit = 16384
 
-        mutating func append(_ chunk: Data, authorizeImages: (MobileHTTPRequest) throws -> Void = { _ in
+        mutating func append(_ chunk: Data, authorizeImages: (MobileHTTPRequest) throws -> MobileSessions.ImageAdmission = { _ in
             throw MobileHTTPError.unauthorized
         }) throws -> MobileHTTPRequest? {
             let start = max(0, bytes.count - 3)
@@ -94,14 +97,14 @@ struct MobileHTTPRequest {
                 if request[0] == "POST", request[1] == MobileHTTPRequest.imagePath {
                     guard length <= MobileImageDecoder.bodyLimit else { throw MobileHTTPError.tooLarge }
                     // Authenticate before buffering a large body, then check again on receipt.
-                    try authorizeImages(MobileHTTPRequest(method: request[0], path: request[1], headers: headers, body: Data()))
+                    imageAdmission = try authorizeImages(MobileHTTPRequest(method: request[0], path: request[1], headers: headers, body: Data()))
                 } else if length > (["/api", "/terminal"].contains(request[1]) ? Self.bodyLimit : 1024) { throw MobileHTTPError.tooLarge }
                 head = (request[0], request[1], headers, length)
                 bytes = Data(bytes[boundary.upperBound...])
             }
             guard let head, bytes.count >= head.length else { return nil }
             guard bytes.count == head.length else { throw MobileHTTPError.invalid }
-            return MobileHTTPRequest(method: head.method, path: head.path, headers: head.headers, body: bytes)
+            return MobileHTTPRequest(method: head.method, path: head.path, headers: head.headers, body: bytes, imageAdmission: imageAdmission)
         }
     }
 
@@ -123,7 +126,7 @@ struct MobileHTTPRequest {
             // Browser fetch can opt out of cookies. Reject browser metadata
             // as well as mixed credentials, even on the initial pairing POST.
             guard !headers.keys.contains(where: { $0.hasPrefix("sec-fetch-") }),
-                  headers["cookie"] == nil, path != "/session",
+                  headers["cookie"] == nil, path != "/session", path != "/forget",
                   path != "/pair" || headers["authorization"] == nil else { throw MobileHTTPError.forbidden }
         } else {
             guard path != "/terminal", headers["x-mobile-client"] == nil, headers["authorization"] == nil

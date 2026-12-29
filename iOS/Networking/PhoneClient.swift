@@ -112,6 +112,7 @@ actor PhoneClient: PhoneAPI, PhoneTerminalAPI {
     // private until Keychain is writable again, never spend the old token twice.
     private static let rotating = Data("renewal-in-progress".utf8)
     private var pendingRotation: Grant?
+    private var removalPending = false
     private var generation = UUID()
     private var renewal: Task<Void, Error>?
     private var outstanding = 0
@@ -119,9 +120,15 @@ actor PhoneClient: PhoneAPI, PhoneTerminalAPI {
     private var timer: Task<Void, Never>?
     private var active = false
     private var retryAfter: Date?
+    // A successful credential exchange starts an edition-wide quiet period.
+    // All callers join one monotonic wait, including terminal traffic.
+    private var accessReady: Task<Void, Never>?
+    private let cooldown: @Sendable () async -> Void
 
     init(vault: any PhoneVault = PhoneKeychain(), transport: any PhoneTransport = PhoneTLS(),
-         now: @escaping @Sendable () -> Date = { Date() }) {
+         now: @escaping @Sendable () -> Date = { Date() },
+         cooldown: @escaping @Sendable () async -> Void = { try? await Task.sleep(for: .seconds(1)) }) {
+        self.cooldown = cooldown
         self.vault = vault
         self.transport = transport
         self.now = now
@@ -130,10 +137,14 @@ actor PhoneClient: PhoneAPI, PhoneTerminalAPI {
     func info() -> PhoneConnection? { grant?.info }
 
     func restore() throws -> String? {
+        if removalPending {
+            try disconnect()
+            return nil
+        }
         try finishRotation()
         if grant == nil, let data = try vault.read() {
             if data == Self.rotating {
-                try vault.clear()
+                try disconnect()
                 return nil
             }
             guard let saved = try? JSONDecoder().decode(Grant.self, from: data),
@@ -151,6 +162,7 @@ actor PhoneClient: PhoneAPI, PhoneTerminalAPI {
 
     func pair(origin: String, code: String, name: String) async throws {
         let host = try PhoneOrigin(origin)
+        if removalPending { try disconnect() }
         guard grant == nil else { throw PhoneClientError.rejected(409) }
         generation = UUID()
         let epoch = generation
@@ -191,7 +203,6 @@ actor PhoneClient: PhoneAPI, PhoneTerminalAPI {
     }
 
     func disconnect() throws {
-        try vault.clear()
         generation = UUID()
         outstanding = 0
         drain?.resume()
@@ -200,8 +211,12 @@ actor PhoneClient: PhoneAPI, PhoneTerminalAPI {
         pendingRotation = nil
         renewal = nil
         retryAfter = nil
+        accessReady = nil
         timer?.cancel()
         timer = nil
+        removalPending = true
+        try vault.clear()
+        removalPending = false
     }
 
     func logout() async throws {
@@ -306,11 +321,7 @@ actor PhoneClient: PhoneAPI, PhoneTerminalAPI {
                 throw error
             default:
                 // Keep the durable marker if deletion fails while locked.
-                generation = UUID()
-                grant = nil
-                renewal = nil
-                timer?.cancel()
-                try? vault.clear()
+                try? disconnect()
                 throw PhoneClientError.unauthorized
             }
         }
@@ -363,6 +374,10 @@ actor PhoneClient: PhoneAPI, PhoneTerminalAPI {
                       project: UUID? = nil, body: Data = Data("{}".utf8)) async throws -> Data {
         let limit = path == "/api/images" ? 6 * 1024 * 1024 : (["/api", "/terminal"].contains(path) ? 16384 : 1024)
         guard body.count <= limit else { throw PhoneClientError.rejected(413) }
+        let epoch = generation
+        await accessReady?.value
+        try Task.checkCancellation()
+        guard generation == epoch else { throw CancellationError() }
         if let retryAfter, retryAfter > now() {
             throw PhoneClientError.rateLimited(max(1, Int(ceil(retryAfter.timeIntervalSince(now())))))
         }
@@ -377,7 +392,6 @@ actor PhoneClient: PhoneAPI, PhoneTerminalAPI {
         request.setValue(device?.uuidString, forHTTPHeaderField: "X-Mobile-Device")
         request.setValue(project?.uuidString, forHTTPHeaderField: "X-Mobile-Project")
         if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
-        let epoch = generation
         let result: (Data, URLResponse)
         do { result = try await transport.perform(request) }
         catch let error as URLError where path == "/renew" &&
@@ -394,7 +408,15 @@ actor PhoneClient: PhoneAPI, PhoneTerminalAPI {
             throw PhoneClientError.invalidResponse
         }
         switch response.statusCode {
-        case 200, 204: return result.0
+        case 200, 204:
+            if path == "/pair" || path == "/renew" {
+                accessReady = Task { [cooldown] in await cooldown() }
+            }
+            if path == "/logout", response.statusCode != 204 {
+                guard let acknowledgement = try? JSONDecoder().decode([String: String].self, from: result.0),
+                      acknowledgement.isEmpty else { throw PhoneClientError.invalidResponse }
+            }
+            return result.0
         case 401: throw PhoneClientError.unauthorized
         case 429:
             let seconds = min(3600, max(1, Int(response.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 1))

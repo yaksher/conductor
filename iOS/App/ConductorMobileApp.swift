@@ -22,6 +22,7 @@ final class AppSession {
     private(set) var recoveryMessage: String?
     var settingsOpen = false
     var pairingNotice: String?
+    private static let unconfirmed = "Couldn’t confirm revocation. Revoke this device on the Mac."
 
     init(client: any PhoneAPI) {
         self.client = client
@@ -62,8 +63,13 @@ final class AppSession {
         do {
             try await client.logout()
             clearSession(expired: false)
-        } catch PhoneClientError.unauthorized {
+        } catch {
+            // An expired access token or a lost renewal does not prove that
+            // the Mac revoked the pairing. Clear this device in either case.
             await disconnect(expired: true)
+            pairingNotice = Self.unconfirmed
+            if recoveryMessage != nil { recoveryMessage = Self.unconfirmed + " " + PhoneClientError.storage.localizedDescription }
+            throw error
         }
     }
 
@@ -71,7 +77,7 @@ final class AppSession {
         settingsOpen = false
         connection = nil
         store.reset()
-        if expired { pairingNotice = PhoneClientError.unauthorized.localizedDescription }
+        if expired { pairingNotice = Self.unconfirmed }
     }
 
     func updateConnection() async {
