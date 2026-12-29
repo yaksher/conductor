@@ -25,7 +25,7 @@ public enum CodexTransportError: LocalizedError, Sendable {
     }
 }
 
-/// One app-server subprocess per connection. The app server owns authentication,
+/// One app-server session per connection. The app server owns authentication,
 /// permissions and model execution. Neither credentials nor stderr are logged.
 public actor CodexTransport {
     public nonisolated let events: AsyncStream<RPCEvent>
@@ -34,7 +34,9 @@ public actor CodexTransport {
     private let arguments: [String]
     private enum State { case idle, connecting, ready, closed }
     private var state = State.idle
-    private var server: StdioServer?
+    private var server: (any CodexServer)?
+    private nonisolated let nativeLibrary: (@Sendable () throws -> NativeCodexLibrary)?
+    nonisolated var isEmbedded: Bool { nativeLibrary != nil }
     private var reader: Task<Void, Never>?
     private var frame = Data()
     private var nextID = 0
@@ -45,9 +47,13 @@ public actor CodexTransport {
         let result: CheckedContinuation<JSONValue, Error>
         let timer: Task<Void, Never>
         let expectsReply: Bool
+        let deliveryThread: String?
+        let confirmsDelivery: ((JSONValue) -> Bool)?
+        var cancelWrite: (@Sendable () -> Void)?
         var written = false
     }
     private var pending: [Int: Pending] = [:]
+    private(set) var ambiguousDeliveries = Set<String>()
 
     public init(executable: URL? = nil, arguments: [String] = ["app-server", "--stdio"],
                 validatingInitialAccount: Bool = false) {
@@ -55,6 +61,21 @@ public actor CodexTransport {
         (events, output) = AsyncStream.makeStream()
         self.executable = executable
         self.arguments = arguments
+        nativeLibrary = Self.usesEmbedded(executable: executable, arguments: arguments,
+                                          environment: ProcessInfo.processInfo.environment)
+            ? { @Sendable in try NativeCodexLibrary.bundled.get() } : nil
+    }
+
+    static func usesEmbedded(executable: URL?, arguments: [String], environment: [String: String]) -> Bool {
+        executable == nil && arguments == ["app-server", "--stdio"] && environment["CONDUCTOR_CODEX_BACKEND"] == "embedded"
+    }
+
+    init(nativeLibrary: @escaping @Sendable () throws -> NativeCodexLibrary) {
+        (events, output) = AsyncStream.makeStream()
+        executable = nil
+        arguments = []
+        awaitingInitialAccount = false
+        self.nativeLibrary = nativeLibrary
     }
 
     deinit {
@@ -84,13 +105,14 @@ public actor CodexTransport {
 
     /// Avoid command-line overrides of OAuth and managed-account selection.
     /// The session layer still checks account/read before requesting a turn.
+    static let credentialOverrides: Set<String> = [
+        "OPENAI_API_KEY", "CODEX_API_KEY", "AZURE_OPENAI_API_KEY", "OPENAI_BASE_URL",
+        "CODEX_ACCESS_TOKEN", "OPENAI_FEDERATION_RULE_ID", "OPENAI_IDENTITY_TOKEN_FILE",
+        "OPENAI_WORKLOAD_IDENTITY_CONTEXT"
+    ]
+
     static func launchEnvironment(_ inherited: [String: String]) -> [String: String] {
-        let credentials: Set<String> = [
-            "OPENAI_API_KEY", "CODEX_API_KEY", "AZURE_OPENAI_API_KEY", "OPENAI_BASE_URL",
-            "CODEX_ACCESS_TOKEN", "OPENAI_FEDERATION_RULE_ID", "OPENAI_IDENTITY_TOKEN_FILE",
-            "OPENAI_WORKLOAD_IDENTITY_CONTEXT"
-        ]
-        var environment = inherited.filter { !credentials.contains($0.key) }
+        var environment = inherited.filter { !credentialOverrides.contains($0.key) }
         var path = ["/usr/bin", "/bin", "/usr/sbin", "/sbin", "/opt/homebrew/bin", "/usr/local/bin"]
         for part in (inherited["PATH"] ?? "").split(separator: ":") where part.hasPrefix("/") {
             let directory = String(part)
@@ -105,8 +127,13 @@ public actor CodexTransport {
         state = .connecting
         do {
             try Task.checkCancellation()
-            guard let url = executable ?? Self.findExecutable() else { throw CodexTransportError.notInstalled }
-            let process = try StdioServer(executable: url, arguments: arguments)
+            let process: any CodexServer
+            if let nativeLibrary {
+                process = NativeCodexServer(library: try nativeLibrary())
+            } else {
+                guard let url = executable ?? Self.findExecutable() else { throw CodexTransportError.notInstalled }
+                process = try StdioServer(executable: url, arguments: arguments)
+            }
             server = process
             // A single ordered consumer keeps terminal events behind all
             // preceding deltas, even when the process exits immediately.
@@ -184,8 +211,23 @@ public actor CodexTransport {
                     do { try await Task.sleep(for: .seconds(timeout)) } catch { return }
                     await self?.timeout(id: id, method: method)
                 }
-                pending[id] = Pending(result: continuation, timer: timer, expectsReply: expectsReply)
-                server.write(line) { [weak self] code in
+                let confirms: ((JSONValue) -> Bool)?
+                switch (nativeLibrary != nil, method) {
+                case (true, "turn/start"):
+                    confirms = { $0["turn"]["id"].string?.isEmpty == false }
+                case (true, "turn/steer"):
+                    let expected = envelope["params"]["expectedTurnId"].string
+                    confirms = { expected?.isEmpty == false && $0["turnId"].string == expected }
+                default: confirms = nil
+                }
+                let thread = envelope["params"]["threadId"].string
+                if let thread, confirms != nil || method == "thread/unsubscribe" {
+                    ambiguousDeliveries.remove(thread)
+                }
+                pending[id] = Pending(result: continuation, timer: timer, expectsReply: expectsReply,
+                                      deliveryThread: confirms == nil ? nil : thread,
+                                      confirmsDelivery: confirms)
+                pending[id]?.cancelWrite = server.write(line) { [weak self] code in
                     Task { await self?.didWrite(id: id, errorCode: code) }
                 }
             }
@@ -216,6 +258,21 @@ public actor CodexTransport {
     private func resolve(_ id: Int, _ result: Result<JSONValue, Error>) {
         guard let request = pending.removeValue(forKey: id) else { return }
         request.timer.cancel()
+        request.cancelWrite?()
+        // Once queued, even cancellation can race acceptance. Only a matching
+        // acknowledgment or an explicit RPC rejection permits normal recovery.
+        if let confirms = request.confirmsDelivery {
+            switch result {
+            case .success(let value) where confirms(value): break
+            case .failure(CodexTransportError.rpc): break
+            default:
+                // EOF can follow a malformed reply before the caller resumes.
+                // Keep this thread marked until it is released or used again.
+                if let thread = request.deliveryThread { ambiguousDeliveries.insert(thread) }
+                request.result.resume(throwing: UnconfirmedDelivery())
+                return
+            }
+        }
         request.result.resume(with: result)
     }
 
@@ -225,6 +282,8 @@ public actor CodexTransport {
         reader?.cancel()
         server?.close()
         let error = reason.map(CodexTransportError.disconnected) ?? .notRunning
+        // The provider's event relay can outrun the resumed RPC caller.
+        // Preserve the same ambiguity on both paths before publishing EOF.
         for id in pending.keys { resolve(id, .failure(error)) }
         if let reason { output.yield(.disconnected(reason)) }
         output.finish()
@@ -233,7 +292,9 @@ public actor CodexTransport {
 
     private func endOfFile() {
         if !frame.isEmpty { receiveFrame() }
-        close(reason: "Codex app-server exited. Check the Codex installation and its configuration.")
+        close(reason: nativeLibrary == nil
+              ? "Codex app-server exited. Check the Codex installation and its configuration."
+              : "The embedded Codex session closed unexpectedly.")
     }
 
     /// Frame bytes before decoding so even split UTF-8 sequences survive. Each
@@ -300,9 +361,16 @@ public actor CodexTransport {
     }
 }
 
+protocol CodexServer: AnyObject {
+    var chunks: AsyncStream<Data> { get }
+    func write(_ line: Data, completion: @escaping @Sendable (Int32) -> Void) -> (@Sendable () -> Void)?
+    func close()
+    func waitForExit() async
+}
+
 /// DispatchIO serializes stream writes and handles partial writes without
 /// blocking an actor, including when the child stops reading its stdin.
-private final class StdioServer {
+private final class StdioServer: CodexServer {
     let chunks: AsyncStream<Data>
     private let process = Process()
     private let queue = DispatchQueue(label: "conductor.codex.stdio")
@@ -371,11 +439,12 @@ private final class StdioServer {
         return kill(-pid, signal) == 0
     }
 
-    func write(_ line: Data, completion: @escaping @Sendable (Int32) -> Void) {
+    func write(_ line: Data, completion: @escaping @Sendable (Int32) -> Void) -> (@Sendable () -> Void)? {
         let bytes = line.withUnsafeBytes { DispatchData(bytes: $0) }
         input.write(offset: 0, data: bytes, queue: queue) { done, _, code in
             if done { completion(code) }
         }
+        return nil
     }
 
     func close() {

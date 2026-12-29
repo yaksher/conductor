@@ -59,7 +59,7 @@ enum TurnOutcome: Codable, Equatable, Sendable { case success, interrupted, fail
 /// Transport failure after dispatch is different from an explicit rejection.
 struct UnconfirmedDelivery: LocalizedError {
     var errorDescription: String? {
-        "Management disconnected before delivery could be confirmed. Check the thread and worktree before resuming. The input will not be resent."
+        "The request ended before delivery could be confirmed. Check the thread and worktree before resuming. The input will not be resent."
     }
 }
 
@@ -166,6 +166,8 @@ actor CodexProvider: InferenceProvider {
                 sink.yield(event)
             }
         case .disconnected(let reason):
+            let ambiguous = await transport.ambiguousDeliveries
+            if !ambiguous.isEmpty { sink.yield(.unconfirmed(Array(ambiguous))) }
             sink.yield(.disconnected(reason))
             sink.finish()
         }
@@ -242,7 +244,7 @@ actor CodexProvider: InferenceProvider {
         self.loginID = nil
     }
 
-    static func openParams(_ config: ThreadConfiguration) -> JSONValue {
+    static func openParams(_ config: ThreadConfiguration, embedded: Bool = false) -> JSONValue {
         let agent = config.agent
         let settings = config.permissions
         var params: JSONValue = [
@@ -258,6 +260,10 @@ actor CodexProvider: InferenceProvider {
                 "shell_environment_policy": ["set": .object(config.environment.mapValues(JSONValue.string))]
             ]
         ]
+        if embedded {
+            params["config"]["agents"] = ["enabled": false]
+            params["config"]["features"]["multi_agent_v2"] = false
+        }
         if let model = agent.model.model { params["model"] = .string(model) }
         params["ephemeral"] = true
         params["dynamicTools"] = .array(config.tools.map {
@@ -274,7 +280,7 @@ actor CodexProvider: InferenceProvider {
             return existing.session
         }
         try await requireChatGPT()
-        var params = Self.openParams(config)
+        var params = Self.openParams(config, embedded: transport.isEmbedded)
         if let root = config.projectRoot {
             params["projectId"] = .string(try await CodexProject.resolve(root, transport: transport))
         }

@@ -265,7 +265,12 @@ actor HostProviderRouter: InferenceProvider {
         guard !stopped else { return }
         if case .management(let id) = source, remote?.id != id { return }
         switch event {
-        case .unconfirmed: return // only the host router can synthesize this
+        case .unconfirmed(let ids):
+            // A management endpoint cannot invalidate host-owned threads.
+            guard source == .host else { return }
+            let affected = ids.filter { threads[$0]?.source == .host }
+            if !affected.isEmpty { sink.yield(.unconfirmed(affected)) }
+            return
         case .disconnected:
             if case .management(let id) = source { disconnected(id); return }
         case .accountChanged, .loginEnded:
