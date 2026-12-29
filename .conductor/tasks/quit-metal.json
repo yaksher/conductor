@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-b9af9ca6-b73",
   "createdAt" : "2026-12-29T20:43:27.613Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "restore-apps",
   "status" : "todo",
   "title" : "P0 Fix Metal quit dialog and async termination including cancel and close. Verify.",
-  "updatedAt" : "2026-12-29T20:43:27.614Z"
+  "updatedAt" : "2026-12-29T20:43:36.376Z"
 }
