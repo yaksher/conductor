@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T20:43:27.613Z",
+  "dependencies" : [
+
+  ],
+  "details" : "",
+  "id" : "codehost",
+  "labels" : [
+
+  ],
+  "parentID" : "restore-apps",
+  "status" : "todo",
+  "title" : "P0 Build, sign and resolve pinned codex-code-mode-host in both apps. Verify actual host startup.",
+  "updatedAt" : "2026-12-29T20:43:27.614Z"
+}

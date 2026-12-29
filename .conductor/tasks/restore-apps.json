@@ -1,0 +1,14 @@
+{
+  "createdAt" : "2026-12-29T20:43:27.613Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Both editions run code mode, Metal opens live projects and quits reliably.",
+  "id" : "restore-apps",
+  "labels" : [
+
+  ],
+  "status" : "todo",
+  "title" : "P0 Restore working Conductor bundles and shared project access",
+  "updatedAt" : "2026-12-29T20:43:27.614Z"
+}

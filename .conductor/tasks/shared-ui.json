@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T20:43:27.613Z",
+  "dependencies" : [
+
+  ],
+  "details" : "",
+  "id" : "shared-ui",
+  "labels" : [
+
+  ],
+  "parentID" : "restore-apps",
+  "status" : "todo",
+  "title" : "P0 Use Standard preferences and project list in Metal continuously. Preserve Metal-only data and explicit history browsing. Test.",
+  "updatedAt" : "2026-12-29T20:43:27.614Z"
+}
