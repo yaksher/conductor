@@ -46,7 +46,7 @@ actor InspectorMedia {
         return result
     }
 
-    private func thumbnail(_ source: CGImageSource, pixels: Int) throws -> CGImage {
+    func thumbnail(_ source: CGImageSource, pixels: Int) throws -> CGImage {
         guard let type = CGImageSourceGetType(source) as String?,
               ["public.png", "public.jpeg", "public.heic", "public.heif", "public.tiff", "public.avif",
                "com.compuserve.gif", "com.microsoft.bmp", "org.webmproject.webp"].contains(type),

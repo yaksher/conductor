@@ -75,7 +75,26 @@ enum DaemonPeer: String, Sendable {
     case host = "ConductorHost"
     case management = "ConductorManagement"
 
-    var url: URL { ConductorInstallation.executable(rawValue) }
+    var url: URL { self == .app ? ConductorInstallation.appExecutable : ConductorInstallation.executable(rawValue) }
+
+    // The signing identifier supplements the audit token, code validity and
+    // exact sibling path checks. Never accept both app names in one install.
+    static func resolve(name: String, identifier: String?, family: ConductorInstallation.Family?) -> Self? {
+        let peer: Self
+        if name == (family ?? .desktop).appName { peer = .app }
+        else if name == Self.host.rawValue { peer = .host }
+        else if name == Self.management.rawValue { peer = .management }
+        else { return nil }
+        if let family {
+            let suffix = switch peer {
+            case .app: ""
+            case .host: ".host"
+            case .management: ".management"
+            }
+            guard identifier == family.rawValue + suffix else { return nil }
+        }
+        return peer
+    }
 
     static func authenticate(_ fd: Int32) throws -> DaemonIdentity {
         var uid = uid_t(), gid = gid_t(), token = audit_token_t()
@@ -94,8 +113,11 @@ enum DaemonPeer: String, Sendable {
               SecCodeCheckValidity(guest, flags, nil) == errSecSuccess,
               SecCodeCopyStaticCode(guest, flags, &code) == errSecSuccess, let code,
               SecCodeCopySigningInformation(code, flags, &info) == errSecSuccess,
-              let executable = (info as? [String: Any])?[kSecCodeInfoMainExecutable as String] as? URL,
-              let peer = DaemonPeer(rawValue: executable.lastPathComponent),
+              let values = info as? [String: Any],
+              let executable = values[kSecCodeInfoMainExecutable as String] as? URL,
+              let peer = resolve(name: executable.lastPathComponent,
+                                 identifier: values[kSecCodeInfoIdentifier as String] as? String,
+                                 family: ConductorInstallation.family),
               executable.resolvingSymlinksInPath().path == peer.url.path else {
             throw DaemonTransportError.untrustedPeer
         }
@@ -119,16 +141,31 @@ struct DaemonEndpoint: Sendable {
 
     init(_ role: DaemonRole, support: URL = .applicationSupportDirectory) throws {
         self.role = role
-        // sockaddr_un has only 104 path bytes. Namespace short sockets by the
-        // account and its data directory, independently of an app's location.
-        let hash = SHA256.hash(data: Data(support.standardizedFileURL.path.utf8))
-        let key = hash.prefix(12).map { String(format: "%02x", $0) }.joined()
-        let directory = "/private/tmp/local.conductor.\(geteuid()).\(key)"
+        let app = ConductorInstallation.appURL
+        let family = ConductorInstallation.family
+        // An unpackaged Metal executable has no authenticated helper family.
+        // Do not let it probe the standard app's sockets or launch its peers.
+        guard !ConductorInstallation.unbundledMetal, app == nil || family != nil else {
+            throw DaemonTransportError.untrustedPeer
+        }
+        let directory = Self.socketDirectory(support: support, metalApp: family == .metal ? app : nil)
         guard mkdir(directory, 0o700) == 0 || errno == EEXIST else { throw DaemonTransportError.unsafeEndpoint }
         var st = stat()
         guard lstat(directory, &st) == 0, st.st_mode & S_IFMT == S_IFDIR,
               st.st_uid == geteuid(), st.st_mode & 0o777 == 0o700 else { throw DaemonTransportError.unsafeEndpoint }
         path = directory + "/" + role.rawValue + ".sock"
+    }
+
+    // Preserve the existing desktop socket key. Each Metal install has its
+    // own short namespace, including its menu lock. Project locks stay shared.
+    static func socketDirectory(support: URL, metalApp: URL?) -> String {
+        var seed = support.standardizedFileURL.path
+        if let metalApp {
+            seed += "\0\(ConductorInstallation.Family.metal.rawValue)\0" + metalApp.resolvingSymlinksInPath().path
+        }
+        let hash = SHA256.hash(data: Data(seed.utf8))
+        let key = hash.prefix(12).map { String(format: "%02x", $0) }.joined()
+        return "/private/tmp/local.conductor.\(geteuid()).\(key)"
     }
 
     private func address(_ body: (UnsafePointer<sockaddr>, socklen_t) -> Int32) throws -> Int32 {

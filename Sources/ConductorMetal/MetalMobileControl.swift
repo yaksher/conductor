@@ -1,0 +1,236 @@
+import AppKit
+import ConductorCore
+import SecurityInterface
+
+@MainActor
+protocol MetalMobileService {
+    func status() async throws -> MobileStatus
+    func start(origin: String, port: UInt16, identity: SecIdentity?, approvals: Bool) async throws -> MobileStatus
+    func issuePairing(duration: MobileSessionDuration) async throws -> MobilePairing
+    func cancelPairing() async throws
+    func revoke(_ id: UUID) async throws
+    func stop() async throws
+}
+
+extension MobileClient: MetalMobileService {}
+
+/// Only the management service owns the listener and paired sessions. A window
+/// keeps a status view and, briefly, the code it requested for the pairing sheet.
+@MainActor
+final class MetalMobileControl: NSObject {
+    private let client: any MetalMobileService
+    var onUpdate: (() -> Void)?
+    var onSheetUpdate: (() -> Void)?
+    var dismissSheet: (() -> Void)?
+    private func update() {
+        onUpdate?()
+        onSheetUpdate?()
+    }
+    private var status: MobileStatus?
+    private var operationError: String?
+    private var statusError: String?
+    private var monitor: Task<Void, Never>?
+    private var operation: Task<Void, Never>?
+    private var revision = 0
+    private var requestingCode = false
+    private(set) var cancellationPending = false
+    private var detached = false
+    private(set) var starting = false
+    private(set) var busy = false
+    private(set) var pairing: MobilePairing?
+    var error: String? { operationError ?? statusError }
+    var statusUnavailable: Bool { statusError != nil }
+    var readyToDetach: Bool { !busy && !starting && pairing == nil && !cancellationPending }
+    var running: Bool { status?.running == true }
+    var origin: String { status?.origin ?? "" }
+    var localPort: UInt16? { status?.localPort }
+    var allowsApprovals: Bool { status?.allowsApprovals == true }
+    var devices: [MobileDevice] { status?.devices ?? [] }
+
+    init(client: any MetalMobileService, notifications: NotificationCenter = .default) {
+        self.client = client
+        super.init()
+        notifications.addObserver(self, selector: #selector(resigning(_:)),
+            name: NSApplication.willResignActiveNotification, object: nil)
+    }
+
+    deinit { monitor?.cancel() }
+
+    func start(address: String, proxyPort: String?, approvals: Bool) async {
+        guard !running, !statusUnavailable, !busy, !starting, !detached else { return }
+        starting = true
+        operationError = nil
+        update()
+        defer { starting = false; update() }
+        do {
+            let origin = try MobileClient.normalizedOrigin(address.trimmingCharacters(in: .whitespacesAndNewlines))
+            let port: UInt16
+            let identity: SecIdentity?
+            if let proxyPort {
+                guard let number = UInt16(proxyPort), number > 0 else {
+                    throw ConductorError("Enter a local port between 1 and 65535.")
+                }
+                port = number
+                identity = nil
+            } else {
+                guard let url = URL(string: origin), let host = url.host(percentEncoded: false),
+                      let number = UInt16(exactly: url.port ?? 443), number > 0 else {
+                    throw ConductorError("Enter an HTTPS address with a valid port.")
+                }
+                port = number
+                guard let selected = try Self.chooseIdentity(host: host) else { return }
+                identity = selected
+            }
+            await perform { [self] in
+                status = try await client.start(origin: origin, port: port, identity: identity, approvals: approvals)
+            }.value
+        } catch {
+            operationError = error.localizedDescription
+        }
+    }
+
+    func stop() async {
+        guard !busy, !starting, !detached else { return }
+        if pairing != nil { cancellationPending = true }
+        pairing = nil
+        await perform { [self] in
+            try await client.stop()
+            status = nil
+            cancellationPending = false
+        }.value
+    }
+
+    @discardableResult
+    func beginPairing(duration: MobileSessionDuration = .twelveHours) -> Task<Void, Never>? {
+        guard running, !busy, !statusUnavailable, !starting, !cancellationPending, pairing == nil, !detached else { return nil }
+        requestingCode = true
+        return perform { [self] in
+            defer { requestingCode = false }
+            let code = try await client.issuePairing(duration: duration)
+            if requestingCode { pairing = code }
+        }
+    }
+
+    @objc private func resigning(_ notification: Notification) { cancelPairing() }
+
+    func cancelPairing() {
+        guard pairing != nil || requestingCode || (cancellationPending && !busy) else { return }
+        // Hide immediately and order revocation after any in-flight issuance.
+        requestingCode = false
+        pairing = nil
+        cancellationPending = true
+        perform { [self] in
+            try await client.cancelPairing()
+            cancellationPending = false
+        }
+    }
+
+    func revoke(_ id: UUID) {
+        guard running, !busy, !starting, !statusUnavailable, !detached else { return }
+        perform { [client] in try await client.revoke(id) }
+    }
+
+    func prepareToDetach(timeout: Duration = .seconds(3)) async -> Bool {
+        cancelPairing()
+        let deadline = ContinuousClock.now + timeout
+        while busy || starting {
+            guard ContinuousClock.now < deadline else { return false }
+            do { try await Task.sleep(for: .milliseconds(25)) }
+            catch { return false }
+        }
+        return readyToDetach
+    }
+
+    func detach() {
+        dismissSheet?()
+        cancelPairing()
+        onUpdate = nil
+        onSheetUpdate = nil
+        detached = true
+        monitor?.cancel()
+    }
+
+    @discardableResult
+    private func perform(_ action: @escaping @MainActor () async throws -> Void) -> Task<Void, Never> {
+        let previous = operation
+        revision &+= 1
+        let version = revision
+        busy = true
+        operationError = nil
+        let task = Task {
+            await previous?.value
+            do { try await action() }
+            catch { operationError = error.localizedDescription }
+            guard revision == version else { return }
+            operation = nil
+            busy = false
+            update()
+            await refresh()
+        }
+        operation = task
+        update()
+        return task
+    }
+
+    func refresh() async {
+        guard !busy, !detached else { return }
+        revision &+= 1
+        let version = revision
+        let previous = status
+        let previousError = statusError
+        let previousPairing = pairing?.expiresAt
+        let pending = cancellationPending
+        do {
+            let updated = try await client.status()
+            guard version == revision, !detached else { return }
+            if running, !updated.running, operationError == nil {
+                operationError = "The mobile listener stopped. Check the project connection and start mobile control again."
+            }
+            status = updated
+            statusError = nil
+            if updated.pairingExpiresAt != pairing?.expiresAt { pairing = nil }
+            if updated.pairingExpiresAt == nil { cancellationPending = false }
+        } catch {
+            guard version == revision, !detached else { return }
+            statusError = error.localizedDescription
+            if pairing != nil { cancelPairing() }
+        }
+        if let code = pairing, code.expiresAt <= Date() { pairing = nil }
+        // Preserve focus, selections and scroll position during unchanged status polls.
+        if previous?.running != status?.running || previous?.origin != status?.origin ||
+            previous?.localPort != status?.localPort || previous?.allowsApprovals != status?.allowsApprovals ||
+            previous?.devices != status?.devices || previousError != statusError ||
+            previousPairing != pairing?.expiresAt || pending != cancellationPending {
+            update()
+        }
+        // A transport failure does not prove that the listener has stopped.
+        if !running && !statusUnavailable {
+            monitor?.cancel()
+            monitor = nil
+        } else if monitor == nil {
+            monitor = Task { [weak self] in
+                while !Task.isCancelled, self != nil {
+                    try? await Task.sleep(for: .seconds(self?.statusUnavailable == true ? 5 : 1))
+                    guard !Task.isCancelled else { return }
+                    await self?.refresh()
+                }
+            }
+        }
+    }
+
+    /// Read identity references only on explicit direct-TLS startup. Never export a private key.
+    private static func chooseIdentity(host: String) throws -> SecIdentity? {
+        let query: [CFString: Any] = [kSecClass: kSecClassIdentity, kSecReturnRef: true,
+                                      kSecMatchLimit: kSecMatchLimitAll]
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+              let identities = result as? [SecIdentity], !identities.isEmpty,
+              let panel = SFChooseIdentityPanel.shared() else {
+            throw ConductorError("Add a server certificate and its private key to Keychain, or use an HTTPS proxy.")
+        }
+        panel.setPolicies(SecPolicyCreateSSL(true, host as CFString))
+        guard panel.runModal(forIdentities: identities, message: "Choose the TLS server identity for \(host).")
+                == NSApplication.ModalResponse.OK.rawValue else { return nil }
+        return panel.identity()?.takeUnretainedValue()
+    }
+}

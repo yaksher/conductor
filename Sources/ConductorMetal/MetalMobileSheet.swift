@@ -1,0 +1,338 @@
+import AppKit
+import ConductorCore
+import CoreImage.CIFilterBuiltins
+
+extension Desktop {
+    func attachMobile() {
+        detachMobile()
+        guard let client = engine?.client else { return }
+        let control = MetalMobileControl(client: MobileClient(projectID: client.location.id))
+        mobileControl = control
+        view.mobileControl = control
+        control.onUpdate = { [weak self] in self?.view.refresh() }
+        Task { await control.refresh() }
+    }
+
+    func refreshMobile() {
+        guard let mobileControl else { return }
+        mobileControl.cancelPairing()
+        Task { await mobileControl.refresh() }
+    }
+
+    func prepareMobileDetach() async -> Bool {
+        await mobileControl?.prepareToDetach() ?? true
+    }
+
+    func detachMobile() {
+        mobileControl?.detach()
+        mobileControl = nil
+        view.mobileControl = nil
+    }
+
+    func showMobile() {
+        guard let mobileControl, let location else {
+            notify("Mobile control requires a connected project.")
+            return
+        }
+        guard window.attachedSheet == nil else { return }
+        MetalMobileSheet(control: mobileControl).present(parent: window, path: location.root.path)
+    }
+}
+
+@MainActor
+final class MetalMobileSheet: NSView, NSTextFieldDelegate {
+    override var isFlipped: Bool { true }
+    private final class Devices: NSView { override var isFlipped: Bool { true } }
+    private let control: MetalMobileControl
+    private let address = NSTextField()
+    private let port = NSTextField(string: "8787")
+    private let start = NSButton()
+    private let devices = NSScrollView()
+    private var direct = false
+    private var approvals = false
+    private var duration = MobileSessionDuration.twelveHours
+    private var includeCode = false
+    private var copied = false
+    private var confirmingStop = false
+    private var displayedExpiry: Date?
+    private weak var countdown: NSTextField?
+    private var expiryTimer: Task<Void, Never>?
+    private var qrImage: NSImage?
+    private var qrOrigin = ""
+    private var busy: Bool { control.busy || control.starting }
+    private var enabled: Bool { !busy && !control.statusUnavailable }
+
+    init(control: MetalMobileControl) {
+        self.control = control
+        super.init(frame: NSRect(x: 0, y: 0, width: 530, height: 348))
+        address.placeholderString = "https://mac.example.ts.net"
+        address.setAccessibilityLabel("HTTPS address on the phone")
+        address.delegate = self
+        port.setAccessibilityLabel("Local port")
+        devices.hasVerticalScroller = true
+        devices.drawsBackground = false
+        devices.documentView = Devices()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func present(parent: NSWindow, path: String) {
+        let dialog = Dialog("Mobile control", path, icon: "iphone", width: bounds.width)
+        dialog.custom(self, height: bounds.height)
+        dialog.shouldClose = { [weak control] _ in
+            guard control?.starting != true else { return false }
+            control?.cancelPairing()
+            return true
+        }
+        control.onSheetUpdate = { [weak self, weak dialog] in
+            guard let self else { return }
+            dialog?.busy = control.starting
+            dialog?.problem(control.error ?? "")
+            render()
+        }
+        dialog.problem(control.error ?? "")
+        control.dismissSheet = { [weak dialog] in dialog?.dismiss() }
+        render()
+        if !control.running { dialog.focus = address }
+        dialog.present([], close: "Done", parent: parent) { [self] _ in
+            control.onSheetUpdate = nil
+            control.dismissSheet = nil
+            control.cancelPairing()
+            expiryTimer?.cancel()
+            qrImage = nil
+            subviews = []
+        }
+        Task { await control.refresh() }
+    }
+
+    private func place(_ view: NSView, _ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat) {
+        view.frame = NSRect(x: x, y: y, width: width, height: height)
+        addSubview(view)
+    }
+
+    @discardableResult
+    private func label(_ text: String, _ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat,
+                       _ color: NSColor = .secondaryLabelColor, bold: Bool = false) -> NSTextField {
+        let field = NSTextField(wrappingLabelWithString: text)
+        field.font = .systemFont(ofSize: 12, weight: bold ? .semibold : .regular)
+        field.textColor = color
+        place(field, x, y, width, height)
+        return field
+    }
+
+    @discardableResult
+    private func button(_ title: String, _ action: Selector, _ x: CGFloat, _ y: CGFloat,
+                        _ width: CGFloat, destructive: Bool = false) -> NSButton {
+        let button = NSButton(title: title, target: self, action: action)
+        button.hasDestructiveAction = destructive
+        button.isEnabled = enabled
+        place(button, x, y, width, 30)
+        return button
+    }
+
+    private func toggle(_ title: String, _ action: Selector, _ on: Bool, _ y: CGFloat) {
+        let check = NSButton(checkboxWithTitle: title, target: self, action: action)
+        check.state = on ? .on : .off
+        check.isEnabled = enabled
+        place(check, 1, y, 525, 20)
+    }
+
+    private func render() {
+        subviews = []
+        let running = control.running
+        let unavailable = control.statusUnavailable
+        let state = unavailable ? "Unavailable" : running ? "On" : control.starting ? "Starting…" : "Off"
+        label(state, 0, 1, 110, 20, unavailable ? .systemOrange : running ? .systemGreen : .secondaryLabelColor, bold: true)
+        if displayedExpiry != control.pairing?.expiresAt || qrOrigin != control.origin {
+            displayedExpiry = control.pairing?.expiresAt
+            qrOrigin = control.origin
+            copied = false
+            includeCode = false
+            qrImage = nil
+            expiryTimer?.cancel()
+            if let expiry = displayedExpiry {
+                expiryTimer = Task { [weak self] in
+                    while expiry > Date() {
+                        self?.countdown?.stringValue = Self.remaining(expiry)
+                        do { try await Task.sleep(for: .seconds(min(1, max(0, expiry.timeIntervalSinceNow)))) }
+                        catch { return }
+                    }
+                    self?.control.cancelPairing()
+                }
+            }
+        }
+        if running { sessions() }
+        else { confirmingStop = false; setup() }
+    }
+
+    private func setup() {
+        label("Pair a trusted phone to read project chats, tickets and board posts. It can send instructions, steer agents and interrupt work using your Mac’s account and permissions.", 0, 28, 530, 49, .labelColor)
+        let tabs = NSSegmentedControl(labels: ["HTTPS proxy", "Direct TLS"], trackingMode: .selectOne,
+                                      target: self, action: #selector(changeConnectionMode))
+        tabs.selectedSegment = direct ? 1 : 0
+        tabs.isEnabled = enabled
+        place(tabs, 0, 79, 530, 28)
+        label("HTTPS address on the phone", 0, 118, 400, 19, .labelColor, bold: true)
+        address.isEnabled = enabled
+        place(address, 0, 139, direct ? 530 : 420, 25)
+        if !direct {
+            label("Local port", 434, 118, 96, 19, .labelColor, bold: true)
+            port.isEnabled = enabled
+            place(port, 434, 139, 96, 25)
+        }
+        label(direct
+              ? "Listens on all interfaces at the address’s port (443 by default). Restrict access with a firewall. Choose a Keychain identity matching the name or IP and trusted by your phone."
+              : "Use Tailscale Serve or another trusted HTTPS proxy on this Mac. Forward the entire site to 127.0.0.1 on the local port. Preserve Host and set X-Forwarded-Proto to https.",
+              0, 173, 530, 57, direct ? .systemOrange : .secondaryLabelColor)
+        toggle("Allow command approvals from paired phones", #selector(changeApprovals), approvals, 235)
+        label("Every paired phone could authorize commands on this Mac. Keep this off to review commands here.",
+              0, 263, 530, 37, approvals ? .systemOrange : .secondaryLabelColor)
+        start.title = direct ? "Choose Identity & Start…" : "Start Mobile Control"
+        start.bezelStyle = .rounded
+        start.bezelColor = Dialog.color(accent)
+        start.contentTintColor = Dialog.color(dark)
+        start.target = self
+        start.action = #selector(begin)
+        place(start, 308, 308, 222, 30)
+        updateStart()
+    }
+
+    func controlTextDidChange(_ obj: Notification) { updateStart() }
+    private func updateStart() {
+        start.isEnabled = enabled && !address.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    @objc private func changeConnectionMode(_ sender: NSSegmentedControl) { direct = sender.selectedSegment == 1; render() }
+    @objc private func changeApprovals(_ sender: NSButton) { approvals = sender.state == .on; render() }
+    @objc private func begin() {
+        let origin = address.stringValue
+        let proxy = direct ? nil : port.stringValue
+        let allow = approvals
+        approvals = false
+        Task { await control.start(address: origin, proxyPort: proxy, approvals: allow) }
+    }
+
+    static func qrAddress(origin: String, pairing: MobilePairing?, includeCode: Bool) -> String {
+        guard includeCode, let pairing, pairing.expiresAt > Date() else { return origin }
+        return origin + "/?code=" + pairing.code.replacingOccurrences(of: "-", with: "")
+    }
+
+    private static func remaining(_ expiry: Date) -> String {
+        let seconds = max(0, Int(ceil(expiry.timeIntervalSinceNow)))
+        return String(format: "Single use · %d:%02d left", seconds / 60, seconds % 60)
+    }
+
+    private func sessions() {
+        label("Open on your phone", 136, 0, 370, 18, .labelColor, bold: true)
+        let origin = label(control.origin, 136, 21, 390, 32, Dialog.color(accent))
+        origin.isSelectable = true
+        origin.toolTip = control.origin
+        let target = control.localPort.map { "Proxy target · http://127.0.0.1:\($0)" }
+        label(target ?? "Direct TLS · All interfaces", 136, 57, 390, 17, target == nil ? .systemOrange : .secondaryLabelColor)
+        label(control.allowsApprovals ? "Phone command approvals enabled" : "Review commands on this Mac",
+              136, 77, 390, 18, control.allowsApprovals ? .systemOrange : .secondaryLabelColor)
+        if qrImage == nil {
+            let filter = CIFilter.qrCodeGenerator()
+            filter.message = Data(Self.qrAddress(origin: control.origin, pairing: control.pairing, includeCode: includeCode).utf8)
+            if let output = filter.outputImage {
+                let scaled = output.transformed(by: CGAffineTransform(scaleX: 6, y: 6))
+                if let cg = CIContext().createCGImage(scaled, from: scaled.extent) {
+                    qrImage = NSImage(cgImage: cg, size: NSSize(width: 88, height: 88))
+                }
+            }
+        }
+        let qr = NSImageView()
+        qr.image = qrImage
+        qr.wantsLayer = true
+        qr.layer?.backgroundColor = NSColor.white.cgColor
+        qr.setAccessibilityLabel(includeCode ? "Private pairing QR code" : "Mobile address QR code")
+        place(qr, 0, 20, 110, 110)
+        if confirmingStop {
+            label("Revoke all sessions?", 136, 105, 146, 21, .systemRed, bold: true)
+            button("Keep On", #selector(toggleStop), 286, 98, 100)
+            button("Stop & Revoke", #selector(stop), 388, 98, 142, destructive: true).isEnabled = !busy
+        } else {
+            button("Stop Mobile Control…", #selector(toggleStop), 130, 98, 192, destructive: true).isEnabled = !busy
+        }
+        var y: CGFloat = 141
+        if let pairing = control.pairing {
+            let code = label(pairing.code, 0, y + 3, 320, 24, .labelColor)
+            code.font = .monospacedSystemFont(ofSize: 16, weight: .semibold)
+            countdown = label(Self.remaining(pairing.expiresAt), 374, y + 33, 156, 19)
+            button(copied ? "Copied" : "Copy Code", #selector(copyCode), 322, y - 2, 100)
+            button("Cancel Code", #selector(cancelCode), 422, y - 2, 108).isEnabled = true
+            toggle("Include code in QR for automatic pairing", #selector(changeQR), includeCode, y + 31)
+            label(includeCode ? "Anyone who scans can pair. The URL may appear in proxy logs or scanner history."
+                              : "Keep this code private. Switching apps or closing this sheet cancels it.",
+                  0, y + 55, 530, 32, includeCode ? .systemOrange : .secondaryLabelColor)
+            y += 89
+        } else if control.cancellationPending {
+            label("Cancelling pairing code…", 0, y + 6, 300, 22, .systemOrange)
+            button("Retry Cancellation", #selector(cancelCode), 345, y, 185).isEnabled = !busy
+            y += 40
+        } else {
+            label("Session length", 0, y + 6, 105, 19, .labelColor, bold: true)
+            let picker = NSPopUpButton()
+            picker.addItems(withTitles: ["12 hours", "1 day", "3 days", "7 days"])
+            picker.selectItem(at: MobileSessionDuration.allCases.firstIndex(of: duration) ?? 0)
+            picker.setAccessibilityLabel("Session length")
+            picker.target = self
+            picker.action = #selector(changeDuration)
+            picker.isEnabled = enabled
+            place(picker, 110, y, 142, 28)
+            button("Pair a Phone", #selector(pair), 385, y, 145)
+            label("The phone can renew for the same duration before expiry.", 0, y + 32, 530, 20)
+            y += 58
+        }
+        label("Paired devices (\(control.devices.count))", 0, y, 530, 19, .labelColor, bold: true)
+        y += 21
+        if control.devices.isEmpty {
+            label("No paired devices", 0, y, 530, 20)
+        } else if let document = devices.documentView {
+            place(devices, 0, y, 530, 304 - y)
+            document.subviews = []
+            document.frame.size = NSSize(width: 510, height: CGFloat(control.devices.count) * 46)
+            for (index, device) in control.devices.enumerated() {
+                let top = CGFloat(index * 46)
+                let name = NSTextField(labelWithString: reviewText(device.name))
+                name.lineBreakMode = .byTruncatingMiddle
+                name.frame = NSRect(x: 0, y: top, width: 399, height: 19)
+                document.addSubview(name)
+                let times = NSTextField(labelWithString: "Last seen \(device.lastSeen.formatted(.relative(presentation: .numeric))) · Expires \(device.expiresAt.formatted(.relative(presentation: .numeric)))")
+                times.font = .systemFont(ofSize: 11)
+                times.textColor = .secondaryLabelColor
+                times.frame = NSRect(x: 0, y: top + 20, width: 407, height: 18)
+                document.addSubview(times)
+                let revoke = NSButton(title: "Revoke", target: self, action: #selector(revoke))
+                revoke.identifier = .init(device.id.uuidString)
+                revoke.setAccessibilityLabel("Revoke access for \(name.stringValue)")
+                revoke.isEnabled = enabled
+                revoke.frame = NSRect(x: 410, y: top + 4, width: 100, height: 29)
+                document.addSubview(revoke)
+            }
+        }
+        label("Mobile access can stay on while Conductor runs in the background. Stop mobile control to revoke all sessions.", 0, 310, 530, 35)
+    }
+
+    @objc private func toggleStop() { confirmingStop.toggle(); render() }
+    @objc private func stop() { confirmingStop = false; Task { await control.stop() } }
+    @objc private func changeDuration(_ sender: NSPopUpButton) {
+        duration = MobileSessionDuration.allCases[sender.indexOfSelectedItem]
+    }
+    @objc private func pair() { control.beginPairing(duration: duration) }
+    @objc private func cancelCode() { control.cancelPairing() }
+    @objc private func copyCode() {
+        guard let pairing = control.pairing, pairing.expiresAt > Date() else { return }
+        copied = MetalPrivateClipboard.shared.copy(pairing.code)
+        render()
+    }
+    @objc private func changeQR(_ sender: NSButton) {
+        includeCode = sender.state == .on
+        qrImage = nil
+        render()
+    }
+    @objc private func revoke(_ sender: NSButton) {
+        guard let id = sender.identifier.flatMap({ UUID(uuidString: $0.rawValue) }) else { return }
+        control.revoke(id)
+    }
+}

@@ -262,19 +262,3 @@ struct StudioCloseHandler: NSViewRepresentable {
     func makeNSView(context: Context) -> Attachment { Attachment() }
     func updateNSView(_ view: Attachment, context: Context) {}
 }
-
-/// A task group waits for cancelled children. Let a read-only RPC finish
-/// independently if its transport ignores cancellation, discarding late data.
-@MainActor
-func beforeDeadline<Value: Sendable>(_ timeout: Duration,
-                                     read: @escaping @MainActor () async -> Value) async -> Value? {
-    let (results, continuation) = AsyncStream<Value>.makeStream()
-    let operation = Task { continuation.yield(await read()); continuation.finish() }
-    let timer = Task {
-        try? await Task.sleep(for: timeout)
-        continuation.finish()
-    }
-    defer { operation.cancel(); timer.cancel() }
-    var iterator = results.makeAsyncIterator()
-    return await iterator.next()
-}

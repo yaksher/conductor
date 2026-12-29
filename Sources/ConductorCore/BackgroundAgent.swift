@@ -14,7 +14,15 @@ public enum BackgroundAgent {
     }
 
     static func isMenu(executable: URL?, policy: NSApplication.ActivationPolicy) -> Bool {
-        policy == .accessory && executable?.lastPathComponent == "ConductorManagement"
+        guard policy == .accessory, let executable,
+              executable.lastPathComponent == "ConductorManagement" else { return false }
+        let resolved = executable.resolvingSymlinksInPath()
+        if ConductorInstallation.family == .metal {
+            return resolved == ConductorInstallation.executable("ConductorManagement")
+        }
+        let directory = resolved.deletingLastPathComponent()
+        let app = ConductorInstallation.enclosingApp(of: directory)
+        return ConductorInstallation.Family.enclosing(app) == ConductorInstallation.family
     }
 
     public static var service: SMAppService {
@@ -43,7 +51,8 @@ public enum BackgroundAgent {
     // Launch arguments reach a new instance. An existing instance listens for
     // the same request addressed to its process ID. Neither changes the setting.
     public static let settingsArgument = "--background-settings"
-    public static let showSettings = Notification.Name("local.conductor.desktop.showBackgroundSettings")
+    public static let showSettings = Notification.Name(
+        ConductorInstallation.frontend.rawValue + ".showBackgroundSettings")
 }
 
 /// launchd and the approved app fallback can race. Hold this descriptor

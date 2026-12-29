@@ -30,13 +30,13 @@ extension TicketStatus {
         }
     }
     var terminal: Bool { self == .done || self == .cancelled }
-    var tint: Int {
+    var tint: MetalColor {
         switch self {
         case .todo, .cancelled: faint
         case .inProgress: accent
-        case .done: 0x4cba84
-        case .blocked: 0xe96666
-        case .review: 0xe7a33d
+        case .done: MetalColor.success
+        case .blocked: MetalColor.trouble
+        case .review: MetalColor.warn
         }
     }
 }
@@ -152,10 +152,10 @@ struct MetalOutline: Sendable {
 
 extension Surface {
     var canPost: Bool {
-        live && !preview && !loading && !sample && (!snapshot.multiplayer.isRemote || snapshot.multiplayer.mode == .joined)
+        live && !preview && !loading && !sample && canControl
     }
 
-    var canManagePages: Bool { live && !preview && !loading && !sample && !snapshot.multiplayer.isRemote }
+    var canManagePages: Bool { live && !preview && !loading && !sample && !reconnecting && !remoteMode }
 
     func hidePageControls() {
         pages.ticketsField.removeFromSuperview()
@@ -166,6 +166,12 @@ extension Surface {
         let old = canvas.clip
         defer { canvas.clip = old }
         guard rect.width > 0, rect.height > 0 else { hidePageControls(); return }
+        guard page != .human, page != .thread else { hidePageControls(); return }
+        if snapshot.multiplayer.mode == .joining && !snapshot.multiplayer.isRemote {
+            hidePageControls()
+            pageEmpty(rect, "Joining project", "Waiting for the host…", "network")
+            return
+        }
         pages.surface = self
         let x = rect.minX + 24, right = rect.maxX - 24
         var y = rect.minY + 10
@@ -203,7 +209,7 @@ extension Surface {
             if tickets {
                 let n = pages.rows(snapshot.tickets).matching
                 canvas.label(n == 1 ? "1 ticket" : "\(n) tickets",x,y,right-x,12,ink,bold:true)
-                if snapshot.multiplayer.isRemote {
+                if remoteMode {
                     canvas.label("Host tickets",right-82,y,82,12,faint)
                 } else {
                     if right-x > 285 { canvas.label("Tracked in .conductor/tasks",right-196,y,170,12,faint) }
@@ -229,7 +235,7 @@ extension Surface {
         case .tickets: bottom = drawTickets(body, top)
         case .board: bottom = drawBoard(body, top)
         case .overview: bottom = drawOverview(body, top)
-        case .thread: return
+        case .thread, .human: return
         }
         pageLimit = max(0,bottom-top-body.height)
         if pageScroll > pageLimit { pageScroll = pageLimit; refresh() }

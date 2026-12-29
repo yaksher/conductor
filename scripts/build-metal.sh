@@ -14,6 +14,8 @@ out="$out/metal"
 build=(swift build --build-system swiftbuild --configuration "$mode")
 "${build[@]}" --product ConductorMetal
 "${build[@]}" --product conductorctl
+"${build[@]}" --product ConductorHost
+"${build[@]}" --product ConductorManagement
 bin="$("${build[@]}" --show-bin-path)"
 
 mkdir -p "$out"
@@ -23,7 +25,8 @@ app="$stage/Conductor Metal.app"
 dest="$out/Conductor Metal.app"
 mac="$app/Contents/MacOS"
 resources="$app/Contents/Resources"
-mkdir -p "$mac" "$resources"
+agents="$app/Contents/Library/LaunchAgents"
+mkdir -p "$mac" "$resources" "$agents"
 
 # Reuse version, minimum OS and privacy descriptions on a private copy.
 id=local.conductor.metal
@@ -33,16 +36,19 @@ plutil -replace CFBundleName -string "Conductor Metal" "$info"
 plutil -replace CFBundleDisplayName -string "Conductor Metal" "$info"
 plutil -replace CFBundleIdentifier -string "$id" "$info"
 plutil -replace CFBundleExecutable -string ConductorMetal "$info"
-plutil -replace LSUIElement -bool false "$info"
-plutil -remove CFBundleDocumentTypes "$info"
 plutil -lint "$info"
 
-cp "$bin/ConductorMetal" "$bin/conductorctl" "$mac/"
+menu="$id.menu.plist"
+plutil -lint "Resources/LaunchAgents/$menu"
+cp "Resources/LaunchAgents/$menu" "$agents/"
+cp "$bin/ConductorMetal" "$bin/conductorctl" "$bin/ConductorHost" "$bin/ConductorManagement" "$mac/"
+ditto "$bin/SwiftMath_SwiftMath.bundle" "$resources/SwiftMath_SwiftMath.bundle"
+cp .build/checkouts/SwiftMath/LICENSE "$resources/SwiftMath-LICENSE.txt"
 ditto "$bin/Conductor_ConductorCore.bundle" "$resources/Conductor_ConductorCore.bundle"
 swift scripts/AppIcon.swift "$stage/Conductor.iconset"
 iconutil -c icns -o "$resources/Conductor.icns" "$stage/Conductor.iconset"
 
-for executable in "$mac/ConductorMetal" "$mac/conductorctl"; do
+for executable in "$mac/ConductorMetal" "$mac/conductorctl" "$mac/ConductorHost" "$mac/ConductorManagement"; do
     links="$(otool -L "$executable")"
     if grep -q '/SwiftUI.framework/' <<< "$links"; then
         echo "Unexpected SwiftUI dependency in $executable" >&2
@@ -55,8 +61,12 @@ if [[ "${2:-}" == --embedded ]]; then
     scripts/package-codex-bridge.sh "$app" "$mode" "$identity"
 fi
 codesign --force --sign "$identity" --identifier "$id.cli" "$mac/conductorctl"
+codesign --force --sign "$identity" --identifier "$id.host" "$mac/ConductorHost"
+codesign --force --sign "$identity" --identifier "$id.management" "$mac/ConductorManagement"
 codesign --force --sign "$identity" "$app"
-codesign --verify --strict "$mac/conductorctl"
+for tool in conductorctl ConductorHost ConductorManagement; do
+    codesign --verify --strict "$mac/$tool"
+done
 codesign --verify --deep --strict "$app"
 
 if [[ -e "$dest" || -L "$dest" ]]; then

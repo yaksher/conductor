@@ -18,6 +18,7 @@ extension TranscriptItem {
 /// boundaries while it is onscreen so reversing direction doesn't reflow it.
 private final class MessageBody {
     private(set) var text: String
+    var attachments:[ProjectArtifact]?
     private var ends = [String.Index:String.Index]()
     private var contexts = [String.Index:MetalChatMarkdown.Style]()
     private var starts = [String.Index:String.Index]()
@@ -31,13 +32,16 @@ private final class MessageBody {
         }
         text = item.text.isEmpty ? (item.detail ?? "…") : item.text
         if text.isEmpty { text = "…" }
-        for file in item.files { text += "\n↳ " + file.lastPathComponent }
+        if item.operationSymbol != nil, let detail = item.detail, !detail.isEmpty, detail != text {
+            text += "\n\n" + detail
+        }
         text.makeContiguousUTF8()
     }
 
     /// Only the incomplete final fragment needs reshaping on a stream delta.
     /// Check the actual bytes (an update can also be an edit or replacement).
     func extend(_ item: TranscriptItem) -> Bool {
+        attachments = nil
         guard item.operationSymbol == nil, item.files.isEmpty, !item.text.isEmpty else { return false }
         var update = item.text
         let matches = text.withUTF8 { old in
@@ -53,6 +57,7 @@ private final class MessageBody {
             // Grow forward from the old boundary. Splitting backwards on each
             // token would leave a tiny new fragment behind every frame.
             ends[tail] = nil
+            contexts[tail] = nil
             _ = range(from:tail,backward:false)
         }
         return true
@@ -67,20 +72,75 @@ private final class MessageBody {
         starts = starts.filter { visible.contains($0.value) }
     }
 
-    // A backwards jump may land halfway through a fenced block. Bound
-    // lookbehind and cache it per breakpoint, independent of message size.
-    func context(at start: String.Index) -> MetalChatMarkdown.Style {
-        guard start != text.startIndex else { return .prose }
-        if let style = contexts[start] { return style }
-        let bytes = text.utf8[..<start].suffix(8192)
-        var open: String?
-        if bytes.contains(96) || bytes.contains(126) {
-            let prefix = String(decoding:bytes,as:UTF8.self)
-            for line in prefix.split(whereSeparator: \.isNewline) {
-                open = MetalChatMarkdown.nextFence(open,line:line)
-            }
+    // Index only structural lines, never shape offscreen glyphs. Record the
+    // opening line including its language, so backwards jumps into multi-MB
+    // code work independently of where the viewport first lands.
+    private var fences = [(String.Index,String?)]()
+    private var scanned: String.Index?
+    private var tableHeaders = [(String.Index,String?)]()
+    private var previousLine: String?
+    private func scan(to edge:String.Index) {
+        var cursor = scanned ?? text.startIndex
+        guard cursor < edge else { return }
+        // Fast path for giant plain logs. Search UTF-8 in bulk without
+        // allocating or walking every grapheme in unseen history.
+        let bytes = text.utf8[cursor..<edge]
+        if tableHeaders.last?.1 == nil, previousLine == nil,
+           bytes.withContiguousStorageIfAvailable({ buffer in
+               guard let p = buffer.baseAddress else { return false }
+               return memchr(p,96,buffer.count) == nil && memchr(p,126,buffer.count) == nil &&
+                   memchr(p,124,buffer.count) == nil
+           }) == true {
+            scanned = edge
+            return
         }
-        let style = open.map(MetalChatMarkdown.Style.code) ?? .prose
+        var open = fences.last?.1
+        while cursor < edge {
+            let end = text[cursor...].firstIndex(where: \.isNewline) ?? text.endIndex
+            guard end < text.endIndex else { break }
+            let line = text[cursor..<end]
+            let next = MetalChatMarkdown.nextFence(open,line:line)
+            if next != open { fences.append((cursor,next)); open = next }
+            if open == nil, line.contains("|") {
+                if let previousLine, previousLine.contains("|"), line.contains("-"),
+                   line.allSatisfy({ "|:- \t".contains($0) }), line.utf8.count < 4096, previousLine.utf8.count < 4096 {
+                    tableHeaders.append((cursor,previousLine+"\n"+line))
+                }
+                previousLine = line.utf8.count < 4096 ? String(line) : nil
+            } else {
+                if tableHeaders.last?.1 != nil { tableHeaders.append((cursor,nil)) }
+                previousLine = nil
+            }
+            cursor = text.index(after:end)
+        }
+        scanned = cursor
+    }
+
+    func context(in range:Range<String.Index>) -> MetalChatMarkdown.Style {
+        let start = range.lowerBound, end = range.upperBound
+        guard start != text.startIndex || end != text.endIndex else { return .prose }
+        if let style = contexts[start] { return style }
+        scan(to:start)
+        let style: MetalChatMarkdown.Style
+        if let marker = fences.last(where:{ $0.0 < start })?.1 { style = .code(marker) }
+        else if let header = tableHeaders.last(where:{ $0.0 < start })?.1 { style = .table(header) }
+        else {
+            func soft(_ edge:String.Index) -> Bool {
+                edge > text.startIndex && edge < text.endIndex && !text[text.index(before:edge)].isNewline
+            }
+            var before = "", after = ""
+            if soft(start) {
+                let left = String(decoding:text.utf8[..<start].suffix(16384),as:UTF8.self)
+                before = String(left.suffix(from:left.lastIndex(where:\.isNewline).map { left.index(after:$0) } ?? left.startIndex))
+            }
+            if soft(end) {
+                let right = String(decoding:text.utf8[end...].prefix(16384),as:UTF8.self)
+                after = String(right.prefix(while:{ !$0.isNewline }))
+            }
+            let marks:Set<UInt8> = [42,95,96,126,91,93]
+            style = before.utf8.contains(where:marks.contains) || after.utf8.contains(where:marks.contains)
+                ? .inline(before,after) : .prose
+        }
         contexts[start] = style
         return style
     }
@@ -90,13 +150,13 @@ private final class MessageBody {
         if !backward, let end = ends[edge] { return edge..<end }
         var cursor = edge
         var lines = 0
-        for count in 1...640 {
+        for count in 1...4096 {
             let i = backward ? text.index(before: cursor) : cursor
             let c = text[i]
             // Put a line break at the end of the older fragment in either
             // direction. This also handles CRLF and Unicode line separators.
             if c.isNewline { lines += 1 }
-            let cut = lines >= 24 || (count > 510 && c.isWhitespace)
+            let cut = lines >= 96 || (count > 2800 && c.isNewline) || (count > 3900 && c.isWhitespace)
             if backward && cut { break }
             cursor = backward ? i : text.index(after: i)
             if cut || cursor == text.startIndex || cursor == text.endIndex ||
@@ -117,6 +177,8 @@ private final class MessageBody {
         let text: String
         let first, last: Bool
         let style: MetalChatMarkdown.Style
+        let start: String.Index
+        let end: String.Index
     }
 
     private struct Position: Hashable {
@@ -125,6 +187,13 @@ private final class MessageBody {
     }
 
     private(set) var items: [TranscriptItem] = []
+    private(set) var selectionScope = UUID()
+    private var revisions = [String:Int]()
+    func revision(_ id:String) -> Int? { index[id] == nil ? nil : revisions[id,default:0] }
+    func original(_ id:String) -> String? {
+        guard let i = index[id] else { return nil }
+        return bodies[id]?.text ?? MessageBody(items[i],compact:!expanded.contains(id)).text
+    }
     private var index: [String:Int] = [:]
     private var bodies = [String:MessageBody]()
     private var anchor: Position?
@@ -132,6 +201,17 @@ private final class MessageBody {
     private var offset: CGFloat = 0
     private var delta: CGFloat = 0
     private(set) var fragment: Fragment?
+    var readingAnchor: TranscriptItem? { anchor.map { items[$0.row] } }
+    private(set) var expanded = Set<String>()
+    var attachmentCount = [String:Int]()
+    func toggle(_ id:String) {
+        guard let i = index[id] else { return }
+        revisions[id,default:0] += 1
+        if !expanded.insert(id).inserted { expanded.remove(id) }
+        bodies[id] = nil
+        if anchor?.row == i { anchor = last(i); anchorHeight = 0; offset = 0 }
+        if expanded.contains(id) { _ = jump(to:id) }
+    }
     var following: Bool { jumpID == nil && anchor == nil && delta == 0 }
     var firstSequence: Int64 { items.first?.sequence ?? .max }
     var needsEarlier = false
@@ -139,6 +219,8 @@ private final class MessageBody {
     private(set) var visited = 0
 
     func reset(_ page: [TranscriptItem], earlier: Bool = false) {
+        selectionScope = UUID()
+        revisions.removeAll()
         index.removeAll()
         items.removeAll()
         for item in page where index[item.id] == nil {
@@ -146,6 +228,8 @@ private final class MessageBody {
             items.append(item)
         }
         bodies.removeAll()
+        expanded.removeAll()
+        attachmentCount.removeAll()
         hasEarlier = earlier
         latest()
     }
@@ -161,6 +245,7 @@ private final class MessageBody {
 
     func receive(_ row: TranscriptItem, visible: Bool) {
         if let i = index[row.id] {
+            revisions[row.id,default:0] += 1
             if visible {
                 items[i] = row
                 if let body = bodies[row.id] {
@@ -222,9 +307,17 @@ private final class MessageBody {
     private func body(_ i: Int) -> MessageBody {
         let item = items[i]
         if let cached = bodies[item.id] { return cached }
-        let body = MessageBody(item,compact:true)
+        let body = MessageBody(item,compact:!expanded.contains(item.id))
         bodies[item.id] = body
         return body
+    }
+
+    func attachments(_ row:TranscriptItem, inspector:MetalInspector, state:ProjectState) -> [ProjectArtifact] {
+        guard let body = bodies[row.id], let source = inspector.files else { return [] }
+        if let files = body.attachments { return files }
+        let files = source.files(for:row,state:state)
+        body.attachments = files
+        return files
     }
 
     private func last(_ i: Int) -> Position {
@@ -268,7 +361,8 @@ private final class MessageBody {
             let text = body(p.row).text
             let first = p.range.lowerBound == text.startIndex, last = p.range.upperBound == text.endIndex
             let part = Fragment(text:first && last ? text : String(text[p.range]), first:first, last:last,
-                                style:body(p.row).context(at:p.range.lowerBound))
+                                style:items[p.row].operationSymbol == nil ? body(p.row).context(in:p.range) : .literal,
+                                start:p.range.lowerBound,end:p.range.upperBound)
             fragment = part
             let h = max(1,height(items[p.row]))
             measured[p] = (part,h)

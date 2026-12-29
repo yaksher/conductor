@@ -4,6 +4,7 @@ import Foundation
 
 /// A temporary app client. Each phase runs in a different process.
 @main @MainActor struct DaemonProbe {
+    static let offline = ProcessInfo.processInfo.environment["CONDUCTOR_PROBE_MODE"] == "--offline"
     static let home = URL(filePath: ProcessInfo.processInfo.environment["HOME"]!).resolvingSymlinksInPath()
     static let project = ProjectLocation(root: home.appending(path: "project"))
     static let pidFile = home.appending(path: "services.json")
@@ -69,15 +70,17 @@ import Foundation
         let first = try await ProjectClient.open(project)
         let second = try await ProjectClient.open(project)
         defer { first.detach(); second.detach() }
-        try await first.hostMultiplayer(name: "Smoke", port: 0, loopbackOnly: true)
+        if !offline { try await first.hostMultiplayer(name: "Smoke", port: 0, loopbackOnly: true) }
         let post = try await first.post("Before detach")
         try await receive(post, in: first)
         try await receive(post, in: second)
-        try await startMobile()
-        // Simulate leaving with the pairing sheet open. Never display or use its code.
-        let mobile = MobileClient(projectID: project.id)
-        _ = try await mobile.issuePairing()
-        try require(try await mobile.status().pairingExpiresAt != nil, "No pending pairing before app exit")
+        if !offline {
+            try await startMobile()
+            // Simulate leaving with the pairing sheet open. Never display or use its code.
+            let mobile = MobileClient(projectID: project.id)
+            _ = try await mobile.issuePairing()
+            try require(try await mobile.status().pairingExpiresAt != nil, "No pending pairing before app exit")
+        }
         try checkWriter(held: true)
         let menu = Process()
         menu.executableURL = ConductorInstallation.executable("ConductorManagement")
@@ -102,24 +105,31 @@ import Foundation
         let posts = try await client.posts()
         let mobile = MobileClient(projectID: project.id)
         let status = try await mobile.status()
+        if offline {
+            try require(!status.running && state.multiplayer.mode == .solo, "Offline fixture started a listener")
+        }
         try require(posts.map(\.text) == ["Before detach"], "Missing or duplicated board post")
         if reconnecting {
-            try require(status.running && !status.allowsApprovals && status.origin == "https://smoke.example.invalid",
-                        "Mobile listener did not survive app exit")
-            try require(status.pairingExpiresAt == nil && status.devices.isEmpty,
-                        "Pending pairing outlived the last app client")
-            try require(state.multiplayer.mode == .hosting && state.multiplayer.invite != nil,
-                        "Zero-peer multiplayer session ended on detach")
+            if !offline {
+                try require(status.running && !status.allowsApprovals && status.origin == "https://smoke.example.invalid",
+                            "Mobile listener did not survive app exit")
+                try require(status.pairingExpiresAt == nil && status.devices.isEmpty,
+                            "Pending pairing outlived the last app client")
+                try require(state.multiplayer.mode == .hosting && state.multiplayer.invite != nil,
+                            "Zero-peer multiplayer session ended on detach")
+            }
             try Data().write(to: home.appending(path: "stop-menu"))
             try require(try await services(menu: false) == pids, "Menu exit restarted a service")
             try await Task.sleep(for: .seconds(7))
             try require(try await services(menu: false) == pids, "App lease lost after menu exit")
             try require(await !DaemonRuntime.menuConnected(), "Stale menu readiness after menu exit")
-            try require(try await mobile.status().running, "Removing the menu stopped mobile control")
-            try await mobile.stop()
-            try require(try await !mobile.status().running, "Mobile listener stayed active after stop")
-            try require(try await client.snapshot().multiplayer.invite == state.multiplayer.invite,
-                        "Hosting changed when the menu closed")
+            if !offline {
+                try require(try await mobile.status().running, "Removing the menu stopped mobile control")
+                try await mobile.stop()
+                try require(try await !mobile.status().running, "Mobile listener stayed active after stop")
+                try require(try await client.snapshot().multiplayer.invite == state.multiplayer.invite,
+                            "Hosting changed when the menu closed")
+            }
         } else {
             try require(!status.running, "Cold start restored a stale mobile listener")
             try require(state.multiplayer.mode == .solo, "Cold start restored a stale session")

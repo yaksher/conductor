@@ -15,7 +15,9 @@ codesign --verify --deep --strict "$app"
 
 The default is a release build. Use `scripts/build-metal.sh debug` for debugging. The script signs locally with an ad hoc signature unless you set `CODE_SIGN_IDENTITY`. It verifies the helper and app signatures before replacing the previous Metal build.
 
-The app has its own Dock identity (`local.conductor.metal`). Its bundle contains `ConductorMetal`, `conductorctl`, the app icon and ConductorCore resources. The script checks both executables for direct SwiftUI linkage. It leaves `dist/Conductor.app` alone and neither installs an app nor starts background services.
+The app has its own Dock identity (`local.conductor.metal`). The bundle includes `ConductorMetal`, `ConductorHost`, `ConductorManagement`, `conductorctl`, the Metal menu LaunchAgent, the app icon, ConductorCore resources and SwiftMath fonts. The script checks all four executables for direct SwiftUI linkage. It leaves `dist/Conductor.app` alone and does not install an app or register a login item.
+
+To include the optional Codex bridge, build with `scripts/build-metal.sh release --embedded`. This variant also requires Rust and can download build dependencies. Its output is `dist/embedded/metal/Conductor Metal.app`. Set `CONDUCTOR_CODEX_BACKEND=embedded` when launching the bundled executable to select the bridge. Quit existing services for that copy first so both helpers inherit the setting.
 
 ## Try the renderer
 
@@ -39,9 +41,13 @@ Replace the example path with the folder of an existing project. Choose one mode
 ```
 
 - `--browse PATH` reads saved history without starting the project engine or taking the writer lock. Use it to inspect a project owned by another window or background host.
-- `--project PATH` runs the engine inside the Metal app. The regular app, a background host and Metal share the same project data. Only one writer can own the project at a time. If it is busy, browse history or stop the current owner before retrying. Closing a regular window may leave its background host running. Never remove the lock file to force access.
+- `--project PATH` opens a live client of the bundled host. Use the executable inside the signed app for live work. The host owns the journal writer and the management helper handles delegated work and mobile control.
 
-Use a trusted test repository for live work. The in-process engine does not hand work off to a daemon when you quit. Finish or stop active work before quitting.
+Metal authenticates peers from the same app bundle and uses separate local sockets for each Metal installation. Both frontends share project data and the same writer lock. If a different host owns a checkout, browse its history or stop that host before retrying. Closing a window may leave the background host running. Never remove the lock file to force access.
+
+### Keep a project running after quit
+
+In **Global Settings**, turn on **Run Conductor in the background**. Metal uses its own login item (`local.conductor.metal.menu`). Approve it in macOS Login Items if prompted. Wait until the menu reports that both services are running before quitting. Use **Open Conductor Metal** in the menu to reconnect. **Background Settings…** opens the controls for the same app copy. See [background operation](daemons.md) for recovery, shutdown and limits.
 
 macOS may request access to protected folders such as Desktop, Documents or Downloads. Grant access only for folders you intend to use. Live agent work requires Git, a local Codex CLI or supported desktop installation, ChatGPT sign-in and network access. Commands can change files according to the configured permissions. Review command and folder access requests before approving them. Demo and benchmark runs need no Codex login or model calls.
 
@@ -69,6 +75,14 @@ The thread inspector shows artifacts and open tickets. At less than 790 points o
 The demo and saved history have no editable composer. Live controls depend on the thread, connection and project permissions. The Metal transcript supports common Markdown such as headings, emphasis and code blocks. Rich formatting can differ from the standard app. Use a message’s copy action to get the original text.
 
 ## Verification and limits
+
+After a release build, run the following offline lifecycle check from the repository root.
+
+```sh
+scripts/test-daemons.sh release "dist/metal/Conductor Metal.app" --offline
+```
+
+Use `debug` for a debug build. The probe signs temporary clients, opens a disposable Git project twice, checks event delivery and the writer lock, then verifies menu handoff, reconnection and a cold start with the original helpers. It skips network listeners, pairing, login registration and model calls. Omitting `--offline` runs the additional loopback listener checks described in [daemon verification](daemons.md#verification).
 
 Run `swift test --filter ConductorMetalTests` in a graphical macOS session. The tests use disposable project storage. They exercise the demo, read-only pagination and filtering, writer ownership, agent creation during quit, and cancellation of a local widget script. They leave the provider disconnected. The benchmark also checks scrolling and resizing a very long message, including rendering its last line. Its offscreen frame times include waiting for GPU completion and exclude display presentation.
 
