@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-280347c9-72b",
   "createdAt" : "2026-12-29T18:45:13.994Z",
   "dependencies" : [
     "metal-full",
@@ -12,5 +13,5 @@
   "parentID" : "phone-global",
   "status" : "todo",
   "title" : "Global controls in Metal",
-  "updatedAt" : "2026-12-29T18:51:31.394Z"
+  "updatedAt" : "2026-12-29T18:56:41.090Z"
 }
