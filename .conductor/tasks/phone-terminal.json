@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T18:51:31.393Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Own Core MobileTerminalProtocol.swift DTOs, MobileTerminal*.swift PTY backend and focused tests only. Coordinate API with phone-auth and ios-net immediately. User correction: app-wide + separate native remote terminal. One listener and one global auth attempt/s per Conductor app family, NOT a Mac-wide lock or OS control grant. Explicitly scope consent to this edition and all hosted projects. Terminal separate per-native-device permission OFF by default, enabled only by explicit Mac-side confirmation after pairing, revocable; no web/cookie access. Authenticated POST /terminal JSON over same TLS and session, no generic RPC. Standard interactive PTY starts in home as current user with sanitized env, no privilege escalation, fresh explicit start, bounded input/output, sequence/offset, resize, close, idle/disconnect cleanup. Stop/revoke/expiry must tear down process, valid token rotation preserves session. Terminal DTOs in Sources/ConductorCore/MobileTerminalProtocol.swift included in iOS target. iOS Terminal accessible without project. Owners coordinate #phone. No real accounts/listeners, use harmless isolated offline fixtures.",
+  "id" : "phone-terminal",
+  "labels" : [
+
+  ],
+  "parentID" : "phone-global",
+  "status" : "todo",
+  "title" : "Mac interactive terminal and typed terminal protocol",
+  "updatedAt" : "2026-12-29T18:51:31.394Z"
+}

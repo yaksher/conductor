@@ -4,7 +4,7 @@
     "metal-full",
     "phone-host"
   ],
-  "details" : "Match Mac global setup, consent, revocation and hosted lifecycle in Metal after branches combine.",
+  "details" : "Match Mac global setup, consent, revocation and hosted lifecycle in Metal after branches combine. Add separate native-only per-device Terminal switch with confirmation of shell scope. Listener lock and authorization scoped to app family.",
   "id" : "phone-metal",
   "labels" : [
 
@@ -12,5 +12,5 @@
   "parentID" : "phone-global",
   "status" : "todo",
   "title" : "Global controls in Metal",
-  "updatedAt" : "2026-12-29T18:45:13.995Z"
+  "updatedAt" : "2026-12-29T18:51:31.394Z"
 }
