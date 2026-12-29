@@ -45,6 +45,14 @@ import ConductorCore
         return input
     }
 
+    func date(_ value: Date) -> NSDatePicker {
+        let picker = NSDatePicker()
+        picker.datePickerElements = [.yearMonthDay, .hourMinute]
+        picker.dateValue = value
+        add(picker, height: 26)
+        return picker
+    }
+
     func check(_ title: String, on: Bool = false) -> NSButton {
         let button = NSButton(checkboxWithTitle: title, target: nil, action: nil)
         button.state = on ? .on : .off
@@ -116,7 +124,7 @@ import ConductorCore
 
 /// Expose invisible direction changes and control characters in untrusted
 /// review text. The response itself always comes from ConductorCore.
-private func reviewText(_ text: String) -> String {
+func reviewText(_ text: String) -> String {
     var result = ""
     for scalar in text.unicodeScalars {
         switch scalar.value {
@@ -190,7 +198,18 @@ extension Desktop {
         if submit != nil { labels.append(submitTitle) }
         dialog.label("Decision")
         let decision = dialog.picker(["Choose a response…"] + labels)
-        while dialog.show(["Continue"], close: "Later", cautious: true) == 0 {
+        let actions = request.canAskAboutCommand ? ["Continue", "Ask about command…"] : ["Continue"]
+        while let action = dialog.show(actions, close: "Later", cautious: true) {
+            guard self.engine === engine, !view.loading else { return }
+            if action == 1 {
+                let filtered = pending.agentID == Agent.mainID && view.filtered
+                let state = view.sideChat
+                run { [self] in
+                    let id = try await engine.askAboutCommand(pending, forUserOnly: filtered)
+                    if state === view.sideChat { view.action?(.sideChat(.show(id))) }
+                }
+                return
+            }
             let index = decision.indexOfSelectedItem - 1
             guard labels.indices.contains(index) else { NSSound.beep(); continue }
             let response: JSONValue

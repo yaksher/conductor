@@ -7,7 +7,7 @@ private extension String {
     var previewLine: String { prefix(90).split(whereSeparator: \.isWhitespace).joined(separator: " ") }
 }
 
-@MainActor private final class Menu: NSObject {
+@MainActor final class Menu: NSObject {
     private let menu = NSMenu()
     private var choices = [() -> Void]()
     private var selection: Int?
@@ -76,8 +76,8 @@ extension Desktop {
             review(pending, engine: engine)
         case .queue: queue(agent)
         case .usage: usage()
-        case .tickets: tickets()
-        case .board: board()
+        case .tickets: showPage(.tickets)
+        case .board: showPage(.board)
         default: break
         }
     }
@@ -100,8 +100,8 @@ extension Desktop {
                 menu.add("Account and Connection…") { [self] in view.action?(.retry) }
             }
             menu.add("Usage…") { [self] in usage() }
-            menu.add("Tickets…") { [self] in tickets() }
-            menu.add("Message Board…") { [self] in board() }
+            menu.add("Tickets…") { [self] in showPage(.tickets) }
+            menu.add("Message Board…") { [self] in showPage(.board) }
             menu.add("New Agent…") { [self] in addAgent() }
             for pending in view.snapshot.approvals {
                 let path = view.snapshot.state.agents[pending.agentID]?.path ?? pending.agentID
@@ -139,7 +139,7 @@ extension Desktop {
         }
     }
 
-    private func edit(_ row: TranscriptItem, queued: Bool, engine: ProjectEngine) {
+    func edit(_ row: TranscriptItem, queued: Bool, engine: ProjectEngine) {
         let dialog = Dialog(queued ? "Edit queued message" : "Edit message",
                             queued ? "This keeps its place in the queue." : "A revision sends a new message and keeps the original.")
         let input = dialog.text(row.text, edit: true)
@@ -284,7 +284,7 @@ extension Desktop {
     }
 }
 
-private extension Desktop {
+extension Desktop {
     func chooseModel(_ current: ModelSelection) -> ModelSelection? {
         let models = view.snapshot.models
         guard !models.isEmpty else { notify("Connect to load available models"); return nil }
@@ -335,7 +335,7 @@ private extension Desktop {
         menu.show()
     }
 
-    func createAgent(_ role: AgentRole, parent: Agent, ticket: Ticket?, engine: ProjectEngine) {
+    func createAgent(_ role: AgentRole, parent: Agent, ticket: Ticket?, engine: ProjectEngine, workspaceID: String? = nil) {
         let dialog = Dialog("New " + role.title, "Reports to " + parent.path)
         let name = dialog.field("Name", ticket?.title ?? "")
         let workspaces = view.snapshot.state.workspaces
@@ -343,7 +343,7 @@ private extension Desktop {
         if role == .worker || (role == .subagent && parent.role == .conductor) {
             dialog.label("Workspace")
             let fallback = role == .worker ? "Create a new worktree" : "Project checkout"
-            tree = dialog.picker([fallback] + workspaces.map { $0.name + " · " + $0.id })
+            tree = dialog.picker([fallback] + workspaces.map { $0.name + " · " + $0.id }, selected: (workspaces.firstIndex { $0.id == workspaceID } ?? -1) + 1)
         }
         if let ticket { dialog.label("Assign ticket " + ticket.id) }
         dialog.label(role == .subagent ? "One-shot task" : "Assignment (optional)")
@@ -368,33 +368,15 @@ private extension Desktop {
         }
     }
 
-    func tickets() {
-        guard let engine else { return }
-        run { [self] in
-            try await engine.refreshTickets()
-            let tickets = await engine.snapshot().tickets
-            guard self.engine === engine else { return }
-            let ready = Set(TicketStore.ready(in: tickets).map(\.id))
-            let menu = Menu()
-            menu.add("New Ticket…") { [self] in editTicket(nil, engine: engine) }
-            for ticket in tickets {
-                let status = ready.contains(ticket.id) ? "ready" : ticket.status.rawValue
-                menu.add("[\(status)] \(ticket.id) · \(ticket.title.previewLine)…") { [self] in
-                    editTicket(ticket, engine: engine)
-                }
-            }
-            menu.show()
-        }
-    }
-
-    func editTicket(_ original: Ticket?, engine: ProjectEngine) {
-        var ticket = original ?? Ticket(title: "")
+    func editTicket(_ original: Ticket?, parentID: String? = nil, engine: ProjectEngine) {
+        guard self.engine === engine, view.canManagePages else { return }
+        var ticket = original ?? Ticket(title: "", parentID: parentID)
         let dialog = Dialog(original?.id ?? "New ticket", "Saving records a Git commit in the project.")
         let id = original == nil ? dialog.field("ID", ticket.id) : nil
         let title = dialog.field("Title", ticket.title)
         let details = dialog.text(ticket.details, edit: true, height: 125)
         let statuses = TicketStatus.allCases
-        let status = dialog.picker(statuses.map(\.rawValue), selected: statuses.firstIndex(of: ticket.status) ?? 0)
+        let status = dialog.picker(statuses.map(\.title), selected: statuses.firstIndex(of: ticket.status) ?? 0)
         let parent = dialog.field("Parent ticket", ticket.parentID ?? "")
         let dependencies = dialog.field("Dependencies", ticket.dependencies.joined(separator: ", "))
         let labels = dialog.field("Labels", ticket.labels.joined(separator: ", "))
@@ -403,6 +385,7 @@ private extension Desktop {
         }
         let canAssign = ![.done, .cancelled].contains(ticket.status)
         guard let choice = dialog.show(canAssign ? ["Save", "Save and Assign…"] : ["Save"]) else { return }
+        guard self.engine === engine, view.canManagePages else { return }
         ticket.id = id?.stringValue.clean ?? ticket.id
         ticket.title = title.stringValue.clean
         ticket.details = details.string
@@ -427,45 +410,25 @@ private extension Desktop {
         }
     }
 
-    func board(query: String = "", before: Int64 = .max) {
-        guard let engine else { return }
-        run { [self] in
-            let posts = try await engine.posts(before: before, query: query)
-            guard self.engine === engine else { return }
-            let dialog = Dialog("Message board", "All posts, including direct messages, are public to the project.")
-            let text = posts.map { post in
-                let sender = post.author?.name ?? post.sender
-                let recipient = post.recipient.map { " → " + $0 } ?? ""
-                let tags = post.tags.map { "#" + $0 }.joined(separator: " ")
-                return "\(sender)\(recipient) · \(post.timestamp.formatted())  \(tags)\n\(post.text)"
-            }
-            dialog.text(text.isEmpty ? "No posts found." : text.joined(separator: "\n\n"), height: 300)
-            let search = dialog.field("Filter messages", query)
-            var actions = ["New Post…", "Search"]
-            if posts.count == 100 { actions.append("Older") }
-            switch dialog.show(actions, close: "Close") {
-            case 0: composePost(engine)
-            case 1: board(query: search.stringValue.clean)
-            case 2:
-                if let oldest = posts.map(\.sequence).min() { board(query: query, before: oldest) }
-            default: break
-            }
-        }
-    }
-
-    func composePost(_ engine: ProjectEngine) {
+    func composePost(_ engine: ProjectEngine, to id: String? = nil) {
         let dialog = Dialog("New board post", "Direct messages are public and can start an agent’s turn.")
-        let agents = activeAgents
-        let recipient = dialog.picker(["Message board"] + agents.map { "Direct to " + $0.path })
+        let directory = view.snapshot.multiplayer
+        let agents = activeAgents.map { (id: $0.id, path: $0.path) } + directory.agents.filter { entry in
+            entry.machineID != directory.machineID && directory.peers.contains { $0.id == entry.machineID && $0.connected }
+        }.map { (id: $0.id, path: $0.path) }
+        let index = agents.firstIndex { $0.id == id }
+        guard id == nil || index != nil else { notify("Recipient unavailable"); return }
+        let recipient = dialog.picker(["Message board"] + agents.map { "Direct to " + $0.path },
+                                      selected: (index ?? -1) + 1)
         let message = dialog.text("", edit: true)
         let tags = dialog.field("Tags")
-        guard dialog.show(["Post"]) == 0 else { return }
+        guard dialog.show(["Post"]) == 0, self.engine === engine, view.canPost else { return }
         let i = recipient.indexOfSelectedItem - 1
         let target = agents.indices.contains(i) ? agents[i].id : nil
         let body = message.string, labels = tags.stringValue.words
         run { [self] in
-            try await engine.post(body, tags: labels, recipient: target)
-            if self.engine === engine { board() }
+            let post = try await engine.post(body, tags: labels, recipient: target)
+            if self.engine === engine, post.sequence > 0 { boardChanged(post) }
         }
     }
 
@@ -492,5 +455,217 @@ private extension Desktop {
             }
             if dialog.show(["Refresh"], close: "Close") == 0 { usage(force: true) }
         }
+    }
+}
+
+extension Desktop {
+    func pageOpened() {
+        guard !view.loading else { return }
+        if view.page == .board { loadPosts() }
+        if view.page == .tickets || view.page == .overview, let engine, view.canManagePages {
+            run { try await engine.refreshTickets() }
+        }
+    }
+
+    func boardChanged(_ post: BoardPost) {
+        guard view.page == .board, !view.loading else { return }
+        let pages = view.pages
+        // Mirror ProjectJournal's searchable fields without resetting an
+        // in-flight older page or dropping already paginated matches.
+        let query = pages.boardField.stringValue
+        if !query.isEmpty {
+            let author = [post.author?.id, post.author?.name, post.author?.role].compactMap { $0 }
+            let body = [post.sender, post.recipient ?? "", post.text] + author + post.tags.map { "#" + $0 }
+            guard body.joined(separator: " ").localizedCaseInsensitiveContains(query) else { return }
+        }
+        guard !pages.posts.contains(where: { $0.id == post.id }) else { return }
+        pages.posts.append(post)
+        view.refresh()
+    }
+
+    private func loadPosts(older: Bool = false, debounce: Bool = false) {
+        let pages = view.pages
+        guard view.page == .board, !view.loading, !older || !pages.loading else { return }
+        let request = UUID()
+        pages.request = request
+        pages.loading = true
+        pages.failed = false
+        let query = pages.boardField.stringValue
+        let previousSequence = pages.posts.last?.sequence ?? 0
+        let before = older ? pages.posts.first?.sequence ?? .max : .max
+        view.refresh()
+        run { [self] in
+            defer {
+                if view.pages === pages, request == pages.request {
+                    pages.loading = false
+                    view.refresh()
+                }
+            }
+            if debounce { try await Task.sleep(for: .milliseconds(150)) }
+            guard view.pages === pages, request == pages.request, view.page == .board else { return }
+            do {
+                let rows: [BoardPost]
+                if let engine { rows = try await engine.posts(before: before, limit: 101, query: query) }
+                else if let reader { rows = try await reader.posts(before: before, limit: 101, query: query) }
+                else { rows = [] }
+                guard view.pages === pages, request == pages.request else { return }
+                pages.acceptPosts(rows, older: older, previousSequence: previousSequence)
+            } catch {
+                guard view.pages === pages, pages.request == request else { return }
+                pages.failed = true
+                throw error
+            }
+        }
+    }
+
+    func handlePage(_ action: MetalPageAction) {
+        guard !view.loading else { return }
+        let pages = view.pages
+        defer { view.refresh() }
+        switch action {
+        case .refresh:
+            if reader != nil { view.action?(.retry) }
+            pageOpened()
+        case .older: loadPosts(older: true)
+        case .query(let value), .tag(let value):
+            view.pageScroll = 0
+            if view.page == .tickets {
+                pages.collapsed = []
+            } else if view.page == .board {
+                if case .tag = action { pages.boardField.stringValue = "#" + value }
+                pages.posts = []
+                pages.hasOlder = false
+                loadPosts(debounce: true)
+            }
+        case .post(let id):
+            if let engine, view.canPost { composePost(engine, to: id) }
+        case .folder:
+            if let root = location?.root {
+                NSWorkspace.shared.activateFileViewerSelecting([root.appendingPathComponent(".conductor/tasks")])
+            }
+        case .copy(let text):
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+            notify("Copied")
+        case .selectAll:
+            pages.statuses = Set(TicketStatus.allCases)
+            view.pageScroll = 0
+        case .filters:
+            let menu = Menu()
+            menu.add("Select All") { pages.statuses = Set(TicketStatus.allCases) }
+            menu.add("Clear All") { pages.statuses = [] }
+            for status in TicketStatus.allCases {
+                menu.add((pages.statuses.contains(status) ? "✓  " : "    ") + status.title) {
+                    if !pages.statuses.insert(status).inserted { pages.statuses.remove(status) }
+                }
+            }
+            menu.add("Reset to Open Tickets") { pages.statuses = MetalOutline.defaultStatuses }
+            menu.show()
+            view.pageScroll = 0
+        case .fold(let id):
+            if !pages.collapsed.insert(id).inserted { pages.collapsed.remove(id) }
+        case .newTicket:
+            if let engine, view.canManagePages { editTicket(nil, engine: engine) }
+        case .ticket(let id), .ticketMenu(let id), .status(let id), .assign(let id):
+            guard let ticket = view.snapshot.tickets.first(where: { $0.id == id }) else {
+                notify("Ticket unavailable")
+                return
+            }
+            let menu = Menu()
+            if case .ticketMenu = action {
+                if let engine, view.canManagePages {
+                    menu.add("Edit…") { [self] in editTicket(ticket, engine: engine) }
+                    menu.add("New Child Ticket…") { [self] in editTicket(nil, parentID: id, engine: engine) }
+                    if !ticket.status.terminal {
+                        menu.add("Assign Worker…") { [self] in handlePage(.assign(id)) }
+                    }
+                }
+                menu.add("Copy ID") { [self] in handlePage(.copy(id)) }
+                menu.show()
+                return
+            }
+            guard let engine, view.canManagePages else {
+                let dialog = Dialog(ticket.title, id + " · " + ticket.status.title)
+                dialog.text(ticket.details)
+                if let parent = ticket.parentID { dialog.label("Parent  " + parent) }
+                dialog.label(ticket.dependencies.joined(separator: ", "))
+                dialog.label(ticket.labels.map { "#" + $0 }.joined(separator: " "))
+                _ = dialog.show(close: "Close")
+                return
+            }
+            switch action {
+            case .status:
+                for status in TicketStatus.allCases {
+                    menu.add(status.title) { [self] in
+                        guard self.engine === engine, view.canManagePages,
+                              var change = view.snapshot.tickets.first(where: { $0.id == id }) else { return }
+                        change.status = status
+                        run { try await engine.saveTickets([change]) }
+                    }
+                }
+                menu.show()
+            case .assign:
+                if !ticket.status.terminal {
+                    createAgent(.worker, parent: view.snapshot.state.conductor, ticket: ticket, engine: engine)
+                }
+            default: editTicket(ticket, engine: engine)
+            }
+        case .agentMenu(let id):
+            guard let agent = view.threads.first(where: { $0.id == id }) else { return }
+            let menu = Menu()
+            menu.add("Open " + agent.name) { [self] in showThread(id) }
+            menu.add("Copy Path") { [self] in handlePage(.copy(agent.path)) }
+            if let engine, view.canManagePages, !agent.retired {
+                menu.add("Send Direct Message…") { [self] in handlePage(.post(id)) }
+                menu.add(agent.paused ? "Resume Thread" : "Pause Thread") { [self] in
+                    guard self.engine === engine else { return }
+                    run { try await engine.control(id, agent.paused ? .resume : .pause) }
+                }
+                if agent.run != nil {
+                    menu.add("Stop Turn") { [self] in
+                        guard self.engine === engine else { return }
+                        run { try await engine.control(id, .stop) }
+                    }
+                }
+            }
+            menu.show()
+        case .schedule(let original):
+            if let engine, view.canManagePages { editSchedule(original, engine: engine) }
+        }
+    }
+
+    private func editSchedule(_ original: ProjectSchedule?, engine: ProjectEngine) {
+        var schedule = original ?? ProjectSchedule(title: "", prompt: "", nextRun: Date().addingTimeInterval(3600))
+        let dialog = Dialog(original == nil ? "Add schedule" : "Edit schedule")
+        let title = dialog.field("Title", schedule.title)
+        let agents = activeAgents
+        dialog.label("Thread")
+        let target = dialog.picker(["Choose a thread"] + agents.map(\.path),
+                                   selected: (agents.firstIndex { $0.id == schedule.agentID } ?? -1) + 1)
+        dialog.label("Message")
+        let prompt = dialog.text(schedule.prompt, edit: true, height: 110)
+        dialog.label("Next run")
+        let date = dialog.date(schedule.nextRun)
+        let interval = dialog.field("Repeat every (minutes, empty for once)", schedule.intervalMinutes.map(String.init) ?? "")
+        let enabled = dialog.check("Enabled", on: schedule.enabled)
+        guard let choice = dialog.show(original == nil ? ["Save"] : ["Save","Delete…"]),
+              self.engine === engine, view.canManagePages else { return }
+        if choice == 1 {
+            if Dialog("Delete schedule?", schedule.title).confirm("Delete") {
+                run { await engine.removeSchedule(schedule.id) }
+            }
+            return
+        }
+        let index = target.indexOfSelectedItem - 1
+        guard agents.indices.contains(index) else { notify("Choose a thread"); return }
+        let minutes = interval.stringValue.clean
+        guard minutes.isEmpty || (Int(minutes) ?? 0) > 0 else { notify("Enter a positive number of minutes"); return }
+        schedule.title = title.stringValue.clean
+        schedule.agentID = agents[index].id
+        schedule.prompt = prompt.string
+        schedule.nextRun = date.dateValue
+        schedule.intervalMinutes = Int(minutes)
+        schedule.enabled = enabled.state == .on
+        run { try await engine.schedule(schedule) }
     }
 }
