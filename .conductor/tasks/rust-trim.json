@@ -1,0 +1,14 @@
+{
+  "createdAt" : "2026-12-29T20:06:03.364Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Speed opt-level 2 unchanged. Measure and implement LTO, safe dependency deduplication and unused functionality pruning, reduce unwind metadata while preserving unwind/catch. Verify both Rust products, isolation, model fixture, signed packaging and benchmark.",
+  "id" : "rust-trim",
+  "labels" : [
+
+  ],
+  "status" : "todo",
+  "title" : "Reduce integrated Rust footprint without size optimization or feature regressions",
+  "updatedAt" : "2026-12-29T20:06:03.369Z"
+}

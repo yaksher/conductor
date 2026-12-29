@@ -1,0 +1,14 @@
+{
+  "createdAt" : "2026-12-29T20:06:03.364Z",
+  "dependencies" : [
+    "rust-trim"
+  ],
+  "details" : "Final comparison of equivalent signed app products, validation and stage in primary checkout.",
+  "id" : "rust-trim-qa",
+  "labels" : [
+
+  ],
+  "status" : "todo",
+  "title" : "Verify and stage both optimized app builds",
+  "updatedAt" : "2026-12-29T20:06:03.369Z"
+}
