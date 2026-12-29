@@ -3,6 +3,11 @@ import AppKit
 /// Transparent event shield. The surface paints the expansion in its final Metal pass.
 final class MetalProjectPicker: NSView {
     typealias Model = MetalProjectPickerModel
+    private final class AccessibleRow: NSAccessibilityElement {
+        var press: (() -> Bool)?
+        override func accessibilityPerformPress() -> Bool { press?() ?? false }
+    }
+    private var accessibleRows = [AccessibleRow]()
     private let model: Model
     private let performCommand: (Model.Command) -> Void
     private weak var previous: NSResponder?
@@ -26,6 +31,9 @@ final class MetalProjectPicker: NSView {
         performCommand = perform
         rows = model.rows(.main)
         super.init(frame: .zero)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.menu)
+        setAccessibilityLabel("Switch project")
         autoresizingMask = [.width, .height]
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.activeInKeyWindow, .mouseMoved, .mouseEnteredAndExited, .inVisibleRect],
                                         owner: self, userInfo: nil))
@@ -41,6 +49,7 @@ final class MetalProjectPicker: NSView {
         view.projectPicker = self
         view.hover = CGPoint(x: -1, y: -1)
         view.addSubview(self)
+        rebuildAccessibility()
         view.window?.makeFirstResponder(self)
         view.refresh()
     }
@@ -60,6 +69,7 @@ final class MetalProjectPicker: NSView {
         guard let surface else { return }
         let host = window
         let restore = host?.firstResponder === self
+        clearAccessibility()
         surface.projectPicker = nil
         for (editor, alpha) in covered { editor.alphaValue = alpha }
         covered.removeAll()
@@ -90,6 +100,7 @@ final class MetalProjectPicker: NSView {
         offset = min(limit, offset)
         if panel.height != previousHeight { revealSelection() }
 
+        updateAccessibleFrames()
         let clip = canvas.clip
         defer { canvas.clip = clip }
         canvas.clip = Rect(origin: .zero, size: canvas.size)
@@ -128,7 +139,13 @@ final class MetalProjectPicker: NSView {
 
     private func highlight(_ index: Int?) {
         toolTip = index.map { rows[$0].help ?? rows[$0].title }
+        let old = selected
         selected = index.flatMap { rows[$0].command == nil ? nil : $0 }
+        if old != selected {
+            let active = selected.map { [accessibleRows[$0]] } ?? []
+            setAccessibilitySelectedChildren(active)
+            NSAccessibility.post(element: self, notification: .selectedChildrenChanged)
+        }
         surface?.refresh()
     }
 
@@ -141,7 +158,9 @@ final class MetalProjectPicker: NSView {
     private func show(_ next: Model.Page) {
         if next != .main { parentIndex = selected }
         page = next
+        selected = nil
         rows = model.rows(next)
+        rebuildAccessibility()
         layoutRows()
         offset = 0
         highlight(next == .main ? parentIndex : rows.indices.dropFirst().first { rows[$0].command != nil })
@@ -183,5 +202,57 @@ final class MetalProjectPicker: NSView {
             revealSelection()
         default: break
         }
+    }
+}
+
+private extension MetalProjectPicker {
+    func clearAccessibility() {
+        for item in accessibleRows {
+            item.press = nil
+            item.setAccessibilityParent(nil)
+            NSAccessibility.post(element: item, notification: .uiElementDestroyed)
+        }
+        accessibleRows.removeAll()
+        setAccessibilityChildren([])
+        setAccessibilityVisibleChildren([])
+        setAccessibilitySelectedChildren([])
+    }
+
+    func rebuildAccessibility() {
+        clearAccessibility()
+        accessibleRows = rows.enumerated().map { index, row in
+            let item = AccessibleRow()
+            item.setAccessibilityParent(self)
+            item.setAccessibilityRole(.menuItem)
+            let back = page != .main && index == 0
+            let label = back ? "Back to Switch Project" : row.title
+            item.setAccessibilityLabel([label, row.detail].compactMap { $0 }.joined(separator: ", "))
+            item.setAccessibilityHelp(row.help)
+            item.setAccessibilityEnabled(row.command != nil)
+            let current = row.icon == "checkmark"
+            item.setAccessibilitySelected(current)
+            if current { item.setAccessibilityValue("Current project") }
+            if row.command != nil {
+                item.press = { [weak self] in
+                    guard let self, surface?.projectPicker === self else { return false }
+                    highlight(index)
+                    choose(index)
+                    return true
+                }
+            }
+            return item
+        }
+        setAccessibilityChildren(accessibleRows)
+        NSAccessibility.post(element: self, notification: .layoutChanged)
+    }
+
+    func updateAccessibleFrames() {
+        var visible = [AccessibleRow]()
+        for (index, item) in accessibleRows.enumerated() {
+            let frame = frames[index].offsetBy(dx: 0, dy: viewport.minY-offset).intersection(viewport)
+            item.setAccessibilityFrameInParentSpace(frame.isNull ? .zero : frame)
+            if !frame.isNull { visible.append(item) }
+        }
+        setAccessibilityVisibleChildren(visible)
     }
 }

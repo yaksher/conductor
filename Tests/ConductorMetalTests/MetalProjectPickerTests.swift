@@ -65,6 +65,38 @@ final class MetalProjectPickerTests: XCTestCase {
         await desktop.shutDownProject()
     }
 
+    @MainActor func testAccessibilityActionsAndDismissal() async throws {
+        _ = NSApplication.shared
+        guard let gpu = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Requires Metal") }
+        let view = Surface(canvas: try Canvas(gpu))
+        var model = fixture
+        model.widgets = [ProjectWidget(id: "id", revision: UUID(), name: "Install App", icon: "app", script: "echo")]
+        var chosen: MetalProjectPickerModel.Command?
+        let picker = MetalProjectPicker(model: model) { chosen = $0 }
+        picker.present(on: view)
+        func item(_ label: String) throws -> NSAccessibilityElement {
+            let children = try XCTUnwrap(picker.accessibilityChildren() as? [NSAccessibilityElement])
+            return try XCTUnwrap(children.first { $0.accessibilityLabel() == label })
+        }
+        let current = try item("Atlas")
+        XCTAssertTrue(current.isAccessibilitySelected())
+        XCTAssertEqual(current.accessibilityHelp(), fixture.current)
+        XCTAssertTrue(try item("Remove from Projects").accessibilityPerformPress())
+        XCTAssertFalse(current.accessibilityPerformPress())
+        XCTAssertTrue(try item("/Archive/Studio").isAccessibilityEnabled())
+        XCTAssertEqual((picker.accessibilitySelectedChildren()?.first as? NSAccessibilityElement)?.accessibilityLabel(), fixture.current)
+        XCTAssertTrue(try item("Back to Switch Project").accessibilityPerformPress())
+        XCTAssertTrue(try item("Project Widgets").accessibilityPerformPress())
+        let install = try item("Add Install App Widget")
+        XCTAssertFalse(install.isAccessibilityEnabled())
+        XCTAssertFalse(install.accessibilityPerformPress())
+        let review = try item("Install App")
+        XCTAssertTrue(review.accessibilityPerformPress())
+        guard case .review = chosen else { return XCTFail("Expected widget review") }
+        XCTAssertTrue(picker.accessibilityChildren()?.isEmpty == true)
+        XCTAssertFalse(review.accessibilityPerformPress())
+    }
+
     @MainActor func testOfflinePicker() async throws {
         _ = NSApplication.shared
         guard let gpu = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Requires Metal") }
