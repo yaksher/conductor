@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-5a30999a-eb9",
   "createdAt" : "2026-12-29T18:45:13.994Z",
   "dependencies" : [
     "phone-auth",
@@ -28,5 +29,5 @@
   "parentID" : "phone-global",
   "status" : "todo",
   "title" : "Combined remote integration and release validation",
-  "updatedAt" : "2026-12-29T18:57:28.530Z"
+  "updatedAt" : "2026-12-29T19:01:29.861Z"
 }
