@@ -8,11 +8,78 @@ final class MobileWebTests: XCTestCase {
     func testAutomaticQRPairing() async throws {
         let (view, _) = try await pairedPhone(scan: true)
         let ok = try await view.evaluateJavaScript("""
-            !location.search && calls[0].path === '/session' &&
+            !location.search && !location.hash && calls.every(c => !c.urlSuffix) && calls[0].path === '/session' &&
             calls.filter(c => c.path === '/pair').length === 1 &&
             calls[1].code === '0123456789ABCDEFGHJKMNPQRS' && !document.querySelector('#code').value
             """)
         XCTAssertEqual(ok as? Bool, true)
+    }
+
+    @MainActor
+    func testQueryCodeIgnoredAndScopedRequests() async throws {
+        let (_, waitFor) = try await pairedPhone(queryCode: true)
+        try await waitFor("""
+            calls.every(c => c.requestID && !c.urlSuffix && c.credentials === 'same-origin' &&
+              (c.path === '/api' ? c.project === 'one' : !c.project)) &&
+            new Set(calls.map(c => c.requestID)).size === calls.length
+            """)
+    }
+
+    @MainActor
+    func testAutomaticRenewalAndDeviceReplacement() async throws {
+        let (view, waitFor) = try await pairedPhone(restored: true)
+        try await waitFor("calls.filter(c => c.path === '/renew' && c.device === 'paired').length === 1")
+        try await view.evaluateJavaScript("""
+            accessUntil = 0;
+            refresh(); refresh(); void 0
+            """)
+        // Another tab already rotated the cookie. Rechecking the session suffices.
+        try await waitFor("accessUntil > Date.now() && !renewal && calls.filter(c => c.path === '/renew').length === 1")
+        try await view.evaluateJavaScript("""
+            window.replacement = 'different'; accessUntil = 0;
+            refresh(); void 0
+            """)
+        try await waitFor("!document.querySelector('#pair').hidden && !projectID && !snapshot && !deviceID")
+    }
+
+    @MainActor
+    func testSwitchDropsDraftsAndLateHistory() async throws {
+        let (view, waitFor) = try await pairedPhone()
+        try await view.evaluateJavaScript("document.querySelector('.row').click()")
+        try await waitFor("document.querySelector('.reply-action')")
+        try await view.evaluateJavaScript("""
+            document.querySelector('.reply-action').click();
+            const field = document.querySelector('#message');
+            field.value = 'Orbit draft';
+            field.dispatchEvent(new Event('input'));
+            window.pauseHistory = true;
+            refresh(); void 0
+            """)
+        try await waitFor("window.releaseHistory")
+        try await view.evaluateJavaScript("""
+            document.querySelector('#switch').click();
+            document.querySelector('#detail button').click()
+            """)
+        try await waitFor("document.querySelectorAll('#choices button').length === 2 && !field.value && !drafts.size && !replyDrafts.size")
+        try await view.evaluateJavaScript("""
+            window.pauseHistory = false;
+            document.querySelectorAll('#choices button')[1].click()
+            """)
+        try await waitFor("document.querySelector('#project').textContent === 'Luna'")
+        try await view.evaluateJavaScript("document.querySelector('.row').click()")
+        try await waitFor("document.querySelector('.copy')?.textContent.startsWith('Luna')")
+        try await view.evaluateJavaScript("releaseHistory(); void 0")
+        try await waitFor("!field.value && !replyDrafts.size && document.querySelector('.copy')?.textContent.startsWith('Luna')")
+        try await view.evaluateJavaScript("window.removed = true; refresh(); void 0")
+        try await waitFor("!projectID && !snapshot && document.querySelector('#choices button') && !document.querySelector('.copy')")
+        try await view.evaluateJavaScript("""
+            window.removed = false;
+            window.offlineProject = true;
+            document.querySelector('#choices button').click()
+            """)
+        try await waitFor("!document.querySelector('#other-project').hidden")
+        try await view.evaluateJavaScript("document.querySelector('#other-project').click()")
+        try await waitFor("!projectID && document.querySelector('#choices button')")
     }
 
     @MainActor
@@ -42,7 +109,7 @@ final class MobileWebTests: XCTestCase {
     }
 
     @MainActor
-    private func pairedPhone(scan: Bool = false) async throws -> (WKWebView, (String) async throws -> Void) {
+    private func pairedPhone(scan: Bool = false, queryCode: Bool = false, restored: Bool = false) async throws -> (WKWebView, (String) async throws -> Void) {
         _ = NSApplication.shared
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
@@ -54,22 +121,31 @@ final class MobileWebTests: XCTestCase {
             let data = try XCTUnwrap(MobileWeb.data(path: "/" + path))
             html = html.replacingOccurrences(of: "\"/\(path)\"", with: "\"data:\(type);base64,\(data.base64EncodedString())\"")
         }
-        let fixture = #"""
+        var fixture = #"""
         window.calls = [];
         window.paired = false;
         window.revision = "first";
         window.fetch = async (path, options) => {
           const req = JSON.parse(options.body);
-          calls.push({path, device:options.headers["X-Mobile-Device"], ...req});
+          const project = options.headers["X-Mobile-Project"];
+          calls.push({path, device:options.headers["X-Mobile-Device"], project, credentials:options.credentials,
+            requestID:options.headers["X-Request-ID"], urlSuffix:location.search + location.hash, ...req});
           if (path === "/pair") paired = true;
           if (!paired) return new Response("{}", {status:401});
-          const reply = {id:req.id, deviceID:"paired", ok:true, durationHours:168, expiresAt:Date.now()/1000 + (path === "/renew" ? 604800 : 3600)};
+          const reply = {id:req.id, deviceID:window.replacement || "paired", ok:true, expires_in:window.accessSeconds ?? 900, durationHours:168, expiresAt:Date.now()/1000 + (path === "/renew" ? 604800 : 3600)};
+          if (path === "/renew") window.accessSeconds = reply.expires_in = 900;
+          if (path === "/projects") reply.projects = [
+            {id:"one", name:"Orbit", ready:true}, {id:"two", name:"Luna", ready:true}
+          ];
+          if (path === "/api" && window.offlineProject) throw new TypeError("Offline");
+          if (path === "/api" && window.removed) return new Response("{}", {status:403});
+          if (req.action === "history" && window.pauseHistory) await new Promise(resolve => window.releaseHistory = resolve);
           if (req.images && window.rejectImage) {
             reply.ok = false;
             reply.error = "Upload refused";
           }
           if (req.action === "snapshot") reply.snapshot = {
-            project:"Orbit", ready:true, tickets:window.ticketList || [],
+            project:project === "two" ? "Luna" : "Orbit", ready:true, tickets:window.ticketList || [],
             threads:[{id:"main", name:"Conductor", role:"conductor", running:true, status:"Working",
               revision, actions:["steer","send","approve","decline"]}],
             approvals:[{id:"only-once",agentID:"main",command:"echo <img src=x>"}]
@@ -77,17 +153,18 @@ final class MobileWebTests: XCTestCase {
           if (req.action === "history") reply.history = req.before === "2" ? [
             {id:"1", itemID:"source", kind:"assistant", text:"Older message", timestamp:500}
           ] : [
-            {id:"25", itemID:"answer", kind:"assistant", text:req.audience+" <script>unsafe</script>", timestamp:1000,
+            {id:"25", itemID:"answer", kind:"assistant", text:(project === "two" ? "Luna " : "")+req.audience+" <script>unsafe</script>", timestamp:1000,
               reply:{itemID:"source", authorName:"You", excerpt:"Older <img src=x>", before:"2"}}
           ];
           if (req.replyingTo && window.rejectReply) { reply.ok = false; reply.error = "Reply refused"; }
           return new Response(JSON.stringify(reply));
         };
         """#
+        if restored { fixture += "\nwindow.paired = true; window.accessSeconds = 0;" }
         config.userContentController.addUserScript(WKUserScript(source: fixture, injectionTime: .atDocumentStart,
                                                                  forMainFrameOnly: true))
         let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), configuration: config)
-        let query = scan ? "?code=0123456789ABCDEFGHJKMNPQRS" : ""
+        let query = (scan || queryCode) ? (scan ? "#" : "?") + "code=0123456789ABCDEFGHJKMNPQRS" : ""
         view.loadHTMLString(html, baseURL: URL(string: "https://localhost/" + query))
         func waitFor(_ expression: String) async throws {
             for _ in 0..<100 {
@@ -96,10 +173,15 @@ final class MobileWebTests: XCTestCase {
             }
             throw ConductorError("Timed out waiting for \(expression)")
         }
-        if !scan {
+        if !scan && !restored {
             try await waitFor("document.querySelector('#pair')?.hidden === false")
+            if queryCode {
+                try await waitFor("!location.search && !document.querySelector('#code').value && !calls.some(c => c.path === '/pair')")
+            }
             try await view.evaluateJavaScript("document.querySelector('#code').value='0123456789ABCDEFGHJKMNPQRS'; document.querySelector('#pair-button').click()")
         }
+        try await waitFor("document.querySelector('#choices button') && !calls.some(c => c.path.startsWith('/api'))")
+        try await view.evaluateJavaScript("document.querySelector('#choices button').click()")
         try await waitFor("document.querySelector('.row')")
         return (view, waitFor)
     }
@@ -221,7 +303,7 @@ final class MobileWebTests: XCTestCase {
             document.querySelector('#detail button').click();
             """)
         try await waitFor("""
-            calls.some(r => r.path === '/api/images' && r.device === 'paired' && r.action === 'send' && r.text === '' && r.replyingTo === 'answer' &&
+            calls.some(r => r.path === '/api/images' && r.project === 'one' && r.device === 'paired' && r.action === 'send' && r.text === '' && r.replyingTo === 'answer' &&
               r.images.length === 1 && r.images[0].startsWith('data:image/png;base64,') &&
               !JSON.stringify(r).includes('private.png')) && !previews.childElementCount && send.disabled && document.querySelector('#reply-draft').hidden
             """)

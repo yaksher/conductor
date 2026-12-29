@@ -250,3 +250,17 @@ dialog::backdrop { background: #07091870; }
   nav button svg { display: none; }
   .badge { position: static; }
 }
+
+#projects h1 { margin-block: 32px 16px; }
+#start #choices button {
+  margin-top: 8px;
+  justify-content: space-between;
+  gap: 12px;
+  text-align: left;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  padding: 12px 16px;
+}
+#choices small { flex: none; }
+#switch { text-align: left; color: var(--ink); gap: 6px; padding-inline: 0; }
+#switch > span:last-child { color: var(--accent); }

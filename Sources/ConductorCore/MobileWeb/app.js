@@ -1,8 +1,8 @@
 "use strict";
 
 function takePairingCode() {
-  if (!location.search) return "";
-  const match = /^\?code=([0-9A-HJKMNP-TV-Z]{26})$/.exec(location.search);
+  if (!location.hash && !location.search) return "";
+  const match = !location.search && /^#code=([0-9A-HJKMNP-TV-Z]{26})$/.exec(location.hash);
   history.replaceState(null, "", "/");
   return match ? match[1] : "";
 }
@@ -18,7 +18,7 @@ function el(tag, className, ...children) {
 function button(label, handler, cls = "") {
   const b = el("button", cls, label);
   b.type = "button";
-  b.onclick = handler;
+  b.onclick = event => { if (b.isConnected) handler(event); };
   return b;
 }
 const paths = {
@@ -54,6 +54,8 @@ const encoder = new TextEncoder();
 const bytes = text => encoder.encode(text).length;
 const title = text => text === "todo" ? "To do" : text.charAt(0).toUpperCase() + text.slice(1).replace(/([a-z])([A-Z])/g, "$1 $2");
 const dateTime = time => new Date(time * 1000).toLocaleString([], {dateStyle:"short", timeStyle:"short"});
+const sessionLock = "conductor-mobile-session";
+let projectID, listedProjects, accessUntil, renewal, nextAttempt = 0;
 let deviceID, durationHours, snapshot, expiresAt, selected, reviewed, pollTimer, expiryTimer, latestPage;
 let tab = "Chats", audience = "forYou", entries = [], before, connected = false, busy = false;
 let generation = 0, failures = 0;
@@ -81,7 +83,7 @@ function notice(message) {
 
 // Each HTTP request gets a fresh nonce. Mutations are never retried automatically.
 class Rejected extends Error {}
-async function post(path, data = {}) {
+async function post(path, data = {}, project) {
   const body = JSON.stringify(data);
   if (bytes(body) > (path === "/api/images" ? 6 * 1024 * 1024 : 16384)) throw new Rejected("Shorten this message before sending.");
   const controller = new AbortController();
@@ -90,15 +92,17 @@ async function post(path, data = {}) {
     const response = await fetch(path, {
       method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error",
       headers: { "Content-Type": "application/json", "X-Request-ID": crypto.randomUUID(),
+        ...(project ? {"X-Mobile-Project": project} : {}),
         ...(deviceID ? {"X-Mobile-Device": deviceID} : {}) },
       body, signal: controller.signal
     });
     if (!response.ok) {
-      const error = new Rejected(response.status === 429 ? "Request limit reached. Pair again with a new code from your Mac."
+      const error = new Rejected(response.status === 429 ? "Too many attempts. Wait a second and try again."
         : response.status === 413 ? "Upload too large. Choose smaller images or check your proxy’s upload limit."
         : response.status === 401 ? "This pairing has ended. Get a new code on your Mac."
         : "Your Mac refused the request. Check Mobile Control and try again.");
       error.status = response.status;
+      if ([401, 429].includes(error.status)) nextAttempt = Date.now() + 1050;
       throw error;
     }
     return await response.json();
@@ -106,17 +110,29 @@ async function post(path, data = {}) {
     clearTimeout(timeout);
   }
 }
+// Hold a shared lock through each ordinary request. A rotation in another tab
+// would invalidate the old access cookie even for an in-flight submission.
+async function authorizedPost(path, data, project) {
+  const current = generation;
+  await ensureAccess();
+  const mode = path === "/logout" ? "exclusive" : "shared";
+  return navigator.locks.request(sessionLock, {mode}, () => {
+    if (generation !== current) throw new Error("Navigation changed");
+    return post(path, data, project);
+  });
+}
 async function api(action, fields) {
   const id = crypto.randomUUID();
-  const result = await post(fields?.images ? "/api/images" : "/api", {id, action, ...fields});
+  const project = projectID;
+  if (!project) throw new Rejected("Choose a project first.");
+  const result = await authorizedPost(fields?.images ? "/api/images" : "/api", {id, action, ...fields}, project);
   if (result.id !== id) throw new Error("Unexpected response");
   if (!result.ok) throw new Rejected(result.error || "The request was declined.");
   return result;
 }
-function reset() {
+function clearProject() {
   generation++;
   clearTimeout(pollTimer);
-  clearTimeout(expiryTimer);
   dismiss();
   notice("");
   drafts.clear();
@@ -127,7 +143,11 @@ function reset() {
   for (const id of imageDrafts.keys()) discardImages(id);
   $("picker").value = "";
   $("previews").replaceChildren();
-  deviceID = snapshot = selected = before = expiresAt = latestPage = null;
+  listedProjects = projectID = snapshot = selected = before = latestPage = null;
+  $("projects").hidden = true;
+  $("choices").replaceChildren();
+  $("dialog-title").replaceChildren();
+  $("composer").classList.remove("editing");
   entries = [];
   connected = busy = false;
   failures = 0;
@@ -139,9 +159,15 @@ function reset() {
   $("show-completed").checked = false;
   $("pair").reset();
   $("pair-button").disabled = false;
+  $("other-project").hidden = true;
   $("workspace").hidden = $("retry").hidden = $("pair").hidden = true;
   $("start").hidden = $("connecting").hidden = false;
   $("connecting").textContent = "Connecting to your Mac…";
+}
+function reset() {
+  clearProject();
+  clearTimeout(expiryTimer);
+  deviceID = expiresAt = accessUntil = renewal = null;
 }
 function showPair(message = "") {
   reset();
@@ -166,11 +192,18 @@ async function connect(pairing = false, scannedCode = "") {
   $("pair-button").disabled = true;
   $("connecting").textContent = "Connecting to your Mac…";
   try {
-    const response = await (pairing ? post("/pair", {name, code}) : post("/session"));
+    if (pairing) await waitForAttempt();
     if (generation !== current) return;
+    const response = await navigator.locks.request(sessionLock, () => {
+      if (generation !== current) throw new Error("Navigation changed");
+      return pairing ? post("/pair", {name, code}) : post("/session");
+    });
+    if (generation !== current) return;
+    if (deviceID && response.deviceID !== deviceID) return showPair("Pairing changed. Reload to reconnect.");
     deviceID = response.deviceID;
     setExpiry(response);
     $("code").value = "";
+    $("pair").hidden = true;
     await refresh();
   } catch (error) {
     if (generation !== current) return;
@@ -200,23 +233,56 @@ async function signOut() {
   dismiss();
   updateComposer();
   try {
-    await post("/logout");
+    await authorizedPost("/logout");
     if (current === generation) showPair("Disconnected. Use a new code to pair again.");
   } catch (error) {
     if (current !== generation) return;
     if (error.status === 401) return showPair();
     busy = false;
-    notice("Couldn’t confirm sign-out. Revoke this phone on your Mac or try again.");
+    const warning = "Couldn’t confirm sign-out. Revoke this phone on your Mac or try again.";
+    if (!snapshot) return offline(new Rejected(warning));
+    notice(warning);
     refresh();
   }
 }
 function setExpiry(response) {
   clearTimeout(expiryTimer);
+  accessUntil = Date.now() + response.expires_in * 1000;
   expiresAt = response.expiresAt;
   durationHours = response.durationHours;
   // Clear the screen even when disconnected. The Mac enforces its own deadline.
   expiryTimer = setTimeout(() => showPair("Pairing expired. Get a new code on your Mac."),
     expiresAt * 1000 - Date.now());
+}
+function waitForAttempt() {
+  return new Promise(resolve => setTimeout(resolve, Math.max(0, nextAttempt - Date.now())));
+}
+
+// Cookies are shared across tabs. Recheck inside the origin-wide lock so a
+// second tab uses the first tab’s new access cookie, never its spent refresh.
+async function ensureAccess(manual = false) {
+  if (renewal) return renewal;
+  if (!manual && Date.now() + 60000 < accessUntil) return;
+  const device = deviceID;
+  const rotate = async () => {
+    if (device !== deviceID) return;
+    const session = await post("/session");
+    if (device !== deviceID) return;
+    if (session.deviceID !== device) return showPair("Pairing changed. Reload to reconnect.");
+    if (!manual && session.expires_in > 60) return setExpiry(session);
+    await waitForAttempt();
+    if (device !== deviceID) return;
+    const response = await post("/renew");
+    if (device !== deviceID) return;
+    if (response.deviceID !== device) return showPair("Pairing changed. Reload to reconnect.");
+    setExpiry(response);
+  };
+  const pending = renewal = navigator.locks.request(sessionLock, rotate);
+  try {
+    await pending;
+  } finally {
+    if (renewal === pending) renewal = null;
+  }
 }
 async function renewSession() {
   if (busy || !expiresAt) return;
@@ -226,13 +292,12 @@ async function renewSession() {
   dismiss();
   updateComposer();
   try {
-    const response = await post("/renew");
-    if (current !== generation || response.deviceID !== deviceID) return;
-    setExpiry(response);
+    await ensureAccess(true);
+    if (current !== generation) return;
     notice("Session renewed until " + dateTime(expiresAt) + ".");
   } catch (error) {
     if (current !== generation) return;
-    if (error.status === 401 || error.status === 429) return showPair(error.message);
+    if (error.status === 401) return showPair(error.message);
     notice("Couldn’t confirm renewal. Check your connection and try again before expiry.");
   } finally {
     if (current === generation) {
@@ -246,6 +311,7 @@ function connectionInfo() {
   const duration = durationHours === 12 ? "12 hours" : durationHours === 24 ? "1 day" : durationHours / 24 + " days";
   present("Connection", el("strong", "", snapshot.project), el("p", "", location.host),
     el("p", "", "This pairing expires " + dateTime(expiresAt) + "."),
+    button("Switch project", switchProject),
     button("Renew session for " + duration, renewSession),
     el("h3", "", "Add to Home Screen"),
     el("p", "", "On iPhone, use Share in Safari. On Android, open Chrome’s menu. Choose Add to Home Screen and pair again if prompted."),
@@ -253,6 +319,36 @@ function connectionInfo() {
     button("Disconnect this phone", signOut, "error"));
 }
 
+function chooseProject() {
+  if (busy) return;
+  clearProject();
+  refresh();
+}
+function switchProject() {
+  if (busy) return;
+  if (preparing || imageDrafts.size || replyDrafts.size || [...drafts.values()].some(Boolean)) {
+    present("Switch project?", el("p", "", "Switching clears all unsent messages and attachments in this project."),
+      button("Discard drafts and switch", chooseProject, "error"), button("Cancel", dismiss));
+  } else chooseProject();
+}
+function renderProjects(projects) {
+  $("connecting").hidden = $("retry").hidden = true;
+  $("projects").hidden = false;
+  if (equal(listedProjects, projects)) return;
+  listedProjects = projects;
+  const choices = $("choices");
+  const items = projects.map(project => {
+    const item = button(el("strong", "", project.name), () => {
+      if (busy || !choices.contains(item)) return;
+      clearProject();
+      projectID = project.id;
+      refresh();
+    });
+    item.append(el("small", "", project.ready ? "Ready" : "Waiting for Codex"), icon("next", 16));
+    return item;
+  });
+  choices.replaceChildren(...(items.length ? items : [el("p", "", "Open a project on your Mac to see it here.")]));
+}
 function schedule() {
   clearTimeout(pollTimer);
   if (!document.hidden && expiresAt) {
@@ -260,14 +356,19 @@ function schedule() {
   }
 }
 function offline(error) {
-  if (error.status === 401 || error.status === 429) return showPair(error.message);
+  if (error.status === 403 && projectID) return chooseProject();
+  if (error.status === 401) return showPair(error.message);
   connected = false;
   failures++;
   if (reviewed) dismiss();
   const message = error instanceof Rejected ? error.message : "Connection lost. Reconnecting…";
   if (!snapshot) {
+    listedProjects = null;
+    $("projects").hidden = true;
+    $("choices").replaceChildren();
     $("connecting").hidden = false;
     $("pair").hidden = true;
+    $("other-project").hidden = !projectID;
     $("connecting").textContent = message;
     $("retry").hidden = false;
   } else {
@@ -285,6 +386,13 @@ async function refresh(older = false) {
   clearTimeout(pollTimer);
   const current = ++generation;
   try {
+    if (!projectID) {
+      const {projects} = await authorizedPost("/projects");
+      if (current !== generation) return;
+      failures = 0;
+      renderProjects(projects);
+      return schedule();
+    }
     const {snapshot: next} = await api("snapshot");
     if (current !== generation) return;
     const changed = !equal(snapshot, next);
@@ -592,7 +700,11 @@ async function perform(action, agent, fields = {}) {
     }
   } catch (error) {
     if (current !== generation) return;
-    if (error.status === 401 || error.status === 429) return showPair(error.message);
+    if (error.status === 401) return showPair(error.message);
+    if (error.status === 403) {
+      busy = false;
+      return chooseProject();
+    }
     notice(error instanceof Rejected ? error.message : "No confirmation from your Mac. Check the latest activity before trying again.");
   } finally {
     if (current === generation) {
@@ -788,6 +900,10 @@ for (const option of $("audience").children) {
 }
 $("back").onclick = () => navigate("Chats");
 $("connection").onclick = connectionInfo;
+$("switch").onclick = switchProject;
+$("other-project").onclick = chooseProject;
+$("disconnect").onclick = signOut;
+$("reload-projects").onclick = () => refresh();
 $("controls").onclick = controls;
 $("close").onclick = dismiss;
 sheet.oncancel = dismiss;
@@ -836,6 +952,10 @@ document.addEventListener("visibilitychange", () => {
   else if (expiresAt) refresh();
 });
 window.addEventListener("pagehide", reset);
-window.addEventListener("pageshow", event => { if (event.persisted) connect(); });
-if (window.isSecureContext && crypto.randomUUID) connect(false, takePairingCode());
-else $("connecting").textContent = "Open the HTTPS address shown on your Mac in a current version of Safari or Chrome.";
+window.addEventListener("pageshow", event => { if (event.persisted) start(); });
+function start() {
+  const scanned = takePairingCode();
+  if (location.protocol === "https:" && window.isSecureContext && crypto.randomUUID && navigator.locks) connect(false, scanned);
+  else $("connecting").textContent = "Open the HTTPS address shown on your Mac in a current version of Safari or Chrome.";
+}
+start();

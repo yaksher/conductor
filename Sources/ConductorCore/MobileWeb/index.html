@@ -40,16 +40,26 @@
       <input id="code" required placeholder="Paste or type your code" autocapitalize="characters" spellcheck="false" autocorrect="off" autocomplete="off" enterkeyhint="go" maxlength="64">
       <p id="pair-error" class="error" role="alert" hidden></p>
       <button class="primary" id="pair-button">Pair phone</button>
-      <small>Only pair with a Mac you trust. This phone can read project chats and direct agents.</small>
+      <small>Only pair with a Mac you trust. This phone can read chats and direct agents in all projects hosted on this Mac, including future projects.</small>
     </form>
+    <section id="projects" hidden>
+      <h1>Choose a project</h1>
+      <div id="choices"></div>
+      <button id="reload-projects">Refresh projects</button>
+      <button id="disconnect" class="error">Disconnect this phone</button>
+    </section>
     <button id="retry" class="primary" hidden>Try again</button>
+    <button id="other-project" hidden>Choose another project</button>
   </main>
 
   <main id="workspace" hidden>
     <header>
       <img id="mark" src="/icon-180.png" width="34" height="34" alt="">
       <button id="back" class="icon" aria-label="Back to chats" hidden></button>
-      <div class="grow"><strong id="project"></strong><small id="subtitle"></small></div>
+      <button id="switch" class="grow" aria-label="Switch project">
+        <span class="grow"><strong id="project"></strong><small id="subtitle"></small></span>
+        <span aria-hidden="true">⌄</span>
+      </button>
       <button id="controls" class="icon" aria-label="Chat controls" hidden></button>
       <button id="connection" aria-label="Connection settings"></button>
     </header>
