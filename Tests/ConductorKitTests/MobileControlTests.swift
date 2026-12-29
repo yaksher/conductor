@@ -139,8 +139,12 @@ final class MobileControlTests: XCTestCase {
         XCTAssertTrue(studio.mobile === mobile)
         XCTAssertTrue(mobile.running)
         window.contentView = sheet
-        await mobile.beginPairing()?.value
-        let code = try XCTUnwrap(mobile.pairing?.code)
+        // Finish the hosting view transition before requesting a code. A disappearing
+        // sheet deliberately cancels an in-flight request.
+        try await render("mobile-reopened")
+        let request = try XCTUnwrap(mobile.beginPairing(), mobile.error ?? "Pairing unexpectedly unavailable")
+        await request.value
+        let code = try XCTUnwrap(mobile.pairing?.code, mobile.error ?? "Listener did not confirm pairing")
         XCTAssertEqual(MobileControlSheet.qrAddress(origin: mobile.origin, code: nil), mobile.origin)
         let qr = MobileControlSheet.qrAddress(origin: mobile.origin, code: code)
         let parsed = try XCTUnwrap(URLComponents(string: qr))

@@ -57,6 +57,15 @@ struct MobileControlSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading).padding(3)
                 .disabled(mobile.busy || mobile.statusUnavailable)
             }
+            if mobile.cancellationPending {
+                HStack {
+                    Text(mobile.busy ? "Cancelling pairing code…" : "Cancellation unconfirmed. The code may still work.")
+                        .font(.callout).foregroundStyle(Color.warn)
+                    Spacer()
+                    Button("Retry Cancellation") { mobile.cancelPairing() }
+                        .disabled(mobile.busy)
+                }
+            }
             if let error = mobile.error {
                 Text(error).font(.callout).foregroundStyle(Color.trouble).lineLimit(3).textSelection(.enabled)
             }
@@ -80,7 +89,7 @@ struct MobileControlSheet: View {
                             consent = MobileConsent()
                         }
                     }
-                    .buttonStyle(FilledStyle()).disabled(!consent.allProjects || address.clean.isEmpty || mobile.statusUnavailable)
+                    .buttonStyle(FilledStyle()).disabled(mobile.cancellationPending || !consent.allProjects || address.clean.isEmpty || mobile.statusUnavailable)
                 }
             }.disabled(mobile.starting || mobile.busy)
         }
@@ -191,11 +200,13 @@ struct MobileControlSheet: View {
             if let pairing = mobile.pairing {
                 HStack {
                     Text(verbatim: pairing.code).monospaced().font(.title3.weight(.semibold))
-                        .privacySensitive().textSelection(.enabled)
+                        .privacySensitive().textSelection(.disabled).accessibilityHidden(true)
                     Spacer()
                     Button(copied ? "Copied" : "Copy Code") {
-                        copied = PrivateClipboard.shared.copy(pairing.code)
+                        copied = mobile.copyPairing(pairing, to: .shared)
                     }
+                    .accessibilityLabel(copied ? "Pairing code copied" : "Copy pairing code")
+                    .accessibilityHint("The private clipboard copy clears after two minutes.")
                 }
                 Toggle("Include code in QR for automatic pairing", isOn: $includeCode)
                 if includeCode {
@@ -207,8 +218,8 @@ struct MobileControlSheet: View {
                     Spacer()
                     Button("Cancel Code") { mobile.cancelPairing() }
                 }
-                Text("Keep this code private. Switching apps or closing this sheet cancels it.")
-            } else {
+                Text("Keep this code private. Switching apps or closing this sheet requests cancellation.")
+            } else if !mobile.cancellationPending {
                 HStack {
                     Picker("Renewal window", selection: $duration) {
                         ForEach(MobileSessionDuration.allCases, id: \.self) { window in
