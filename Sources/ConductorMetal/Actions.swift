@@ -7,24 +7,18 @@ private extension String {
     var previewLine: String { prefix(90).split(whereSeparator: \.isWhitespace).joined(separator: " ") }
 }
 
-@MainActor final class Menu: NSObject {
-    private let menu = NSMenu()
+@MainActor final class Menu {
+    private var titles = [String]()
     private var choices = [() -> Void]()
-    private var selection: Int?
 
     func add(_ title: String, _ action: @escaping () -> Void) {
-        let item = menu.addItem(withTitle: title, action: #selector(pick), keyEquivalent: "")
-        item.target = self
-        item.tag = choices.count
+        titles.append(title)
         choices.append(action)
     }
 
-    @objc private func pick(_ item: NSMenuItem) { selection = item.tag }
-
     func show() {
-        // Let tracking finish before presenting another menu or a modal form.
-        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
-        if let selection { choices[selection]() }
+        // Finish tracking and remove the panel before opening a nested menu or form.
+        if let index = MetalMenu.choose(titles) { choices[index]() }
     }
 }
 
