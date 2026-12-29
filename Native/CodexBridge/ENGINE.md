@@ -18,7 +18,7 @@ than a cdylib-only build with cross-crate inlining. Both retain the compiler’s
 unwind tables, Darwin compact unwind and the C boundary’s panic handlers.
 
 The initial build downloads the pinned source and Cargo dependencies,
-including V8 submodules. Allow several GB of disk space. The workspace cache
+including the Codex V8 archive and bindings verified against the pinned release manifests. Allow several GB of disk space. The workspace cache
 defaults to `~/Library/Caches/Conductor/codex-bridge` and can be relocated with
 `CONDUCTOR_CODEX_CACHE`. Set `CARGO_NET_OFFLINE=true` for subsequent builds
 with a populated cache. The manifest inherits upstream workspace dependencies
@@ -29,6 +29,8 @@ in the application bundle. The helper dispatches upstream argv0 modes such as
 sandboxed filesystem access, exec and apply-patch. It has no app-server or
 interactive CLI entry point. It stays independently linked so a sandboxed
 filesystem or exec child need not load the app-server image or its frameworks.
+Both editions sign and install `codex-code-mode-host` in `Contents/MacOS`.
+Upstream InstallContext looks beside the running executable for this host.
 The library must stay loaded for process lifetime.
 One shared four-worker Tokio runtime handles independent transport sessions.
 Tokio blocking work and upstream services can create additional threads.
@@ -73,6 +75,8 @@ With the pinned cache populated, run these commands serially. Omit
 ```sh
 RUSTC_WRAPPER='' CARGO_NET_OFFLINE=true scripts/build-app.sh release
 RUSTC_WRAPPER='' CARGO_NET_OFFLINE=true scripts/build-metal.sh release
+python3 Native/CodexBridge/tests/code_host.py dist/Conductor.app/Contents/MacOS/codex-code-mode-host
+python3 Native/CodexBridge/tests/code_host.py dist/metal/Conductor.app/Contents/MacOS/codex-code-mode-host
 scripts/test-daemons.sh release dist/Conductor.app --offline
 scripts/test-daemons.sh release "dist/metal/Conductor.app" --offline
 ```

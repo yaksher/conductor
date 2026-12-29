@@ -72,6 +72,8 @@ export CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_PANIC=unwind
 export CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_STRIP=symbols
 export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=4 CARGO_PROFILE_RELEASE_OPT_LEVEL=2
 cargo +stable build --profile "$profile" --locked -p conductor-codex --lib --bin conductor-codex-helper
-for file in libconductor_codex.dylib conductor-codex-helper; do
+# Separate invocation keeps the V8 host's Cargo features out of the engine.
+"$ROOT/scripts/build-code-mode-host.sh" "$profile"
+for file in libconductor_codex.dylib conductor-codex-helper codex-code-mode-host; do
     install -m 755 "$CARGO_TARGET_DIR/$mode/$file" "$OUT/$file"
 done
