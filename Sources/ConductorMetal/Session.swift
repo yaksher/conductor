@@ -152,7 +152,6 @@ import ConductorCore
         case .snapshot(let next): pendingSnapshot = next
         case .resync(let next):
             // A following snapshot must not cancel the reload after a deletion.
-            desktop.refreshMobile()
             invalidated = true
             pendingSnapshot = next
         case .items(let rows):
