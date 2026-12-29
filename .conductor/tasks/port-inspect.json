@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T18:13:40.642Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Own MetalInspector*.swift, WidgetPanel.swift, WidgetRail.swift and new MetalCommand*.swift. Remove remaining mismatched NSAlert and sheets, full inspector details, changes and previews, widget creation shortcut, reviewed local command sheet for code blocks with cwd/cancel/output. Use shared styled dialogs and preserve grants/privacy. Coordinate settings, rich text and project actions.",
+  "id" : "port-inspect",
+  "labels" : [
+
+  ],
+  "parentID" : "metal-full",
+  "status" : "todo",
+  "title" : "Inspector, previews and local command workflows",
+  "updatedAt" : "2026-12-29T18:13:40.643Z"
+}

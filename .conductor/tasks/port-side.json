@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T18:13:40.642Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Own MetalSideChat*.swift. Match SwiftUI side chat interactions and controls, Markdown, mention picker (reuse peers), attachments/context, model/effort/fast, drafts and privacy. Coordinate shell quit and session.",
+  "id" : "port-side",
+  "labels" : [
+
+  ],
+  "parentID" : "metal-full",
+  "status" : "todo",
+  "title" : "Side chat rendering and editing parity",
+  "updatedAt" : "2026-12-29T18:13:40.643Z"
+}

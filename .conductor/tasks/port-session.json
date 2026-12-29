@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T18:13:40.642Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Own Session.swift, new MetalProject*.swift adapter (except Setup), related lifecycle tests. Implement hosted ProjectClient.open in production, retain direct engine for offline tests, read-only HistoryReader. Provide local Metal module typealias ProjectEngine = MetalProject (or other compatible adapter coordinated with all peers), forwarding existing Metal engine API, expose engine.client: ProjectClient? for new features. Handle events, reconnect, background projects, restoring and shutdown with shell. Preserve WidgetHost and tests. Publish API immediately.",
+  "id" : "port-session",
+  "labels" : [
+
+  ],
+  "parentID" : "metal-full",
+  "status" : "todo",
+  "title" : "Hosted Metal project lifecycle and backend",
+  "updatedAt" : "2026-12-29T18:13:40.643Z"
+}

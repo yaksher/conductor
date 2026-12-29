@@ -1,0 +1,30 @@
+{
+  "createdAt" : "2026-12-29T18:13:40.642Z",
+  "dependencies" : [
+    "port-shell",
+    "port-session",
+    "port-chrome",
+    "port-usage",
+    "port-package",
+    "port-settings",
+    "port-prompts",
+    "port-mobile",
+    "port-multi",
+    "port-human",
+    "port-actions",
+    "port-compose",
+    "port-rich",
+    "port-side",
+    "port-inspect",
+    "port-project"
+  ],
+  "details" : "P0. Cross-check SwiftUI workflows, usage and all attached sheets, real fixture screenshots, lifecycle, controls, security, performance, documentation, tests and signed releases. Correct remaining gaps.",
+  "id" : "port-validation",
+  "labels" : [
+
+  ],
+  "parentID" : "metal-full",
+  "status" : "todo",
+  "title" : "Audit and verify the full Metal port",
+  "updatedAt" : "2026-12-29T18:13:40.643Z"
+}

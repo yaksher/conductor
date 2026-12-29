@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T18:13:40.642Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Own scripts/build-metal.sh, Metal plist/resources, Core daemon paths/identity and new helpers as needed, no Session/Desktop edits. Package signed host and management helpers & matching resources for both embedded/ordinary. Isolate Metal sockets by verified identity, preserve auth and writer exclusion. Provide background/menu support as standard. Consult architecture now. Offline fixture smoke only.",
+  "id" : "port-package",
+  "labels" : [
+
+  ],
+  "parentID" : "metal-full",
+  "status" : "todo",
+  "title" : "Hosted helpers and background menu packaging",
+  "updatedAt" : "2026-12-29T18:13:40.643Z"
+}

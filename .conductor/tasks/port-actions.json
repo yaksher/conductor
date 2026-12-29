@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T18:13:40.642Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Own Actions.swift, MetalPages*.swift. Remove old usage dialog and route to usage worker. Complete ProjectSheet dispatch with machine selection, tickets/posts/schedules, queue controls, model and effort, agent controls and other missing actions via shared themed presentation. Fix selected-thread approval routing. Coordinate with chat, settings and shell.",
+  "id" : "port-actions",
+  "labels" : [
+
+  ],
+  "parentID" : "metal-full",
+  "status" : "todo",
+  "title" : "Project forms, assignment and queue actions",
+  "updatedAt" : "2026-12-29T18:13:40.643Z"
+}

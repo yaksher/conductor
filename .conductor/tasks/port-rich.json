@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T18:13:40.642Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Own MetalChatMessages.swift MetalChatMarkdown.swift Transcript.swift Canvas.swift, new MetalRich*.swift. Port full Markdown incl tables, lists, code, links, inline attachments, operation disclosure and source navigation in main and reusable side chat, preserve virtualization and copy original. Port across fragment seams and long code blocks. Coordinate with side, compose, local command and inspector owners.",
+  "id" : "port-rich",
+  "labels" : [
+
+  ],
+  "parentID" : "metal-full",
+  "status" : "todo",
+  "title" : "Rich text, attachments and operation presentation",
+  "updatedAt" : "2026-12-29T18:13:40.643Z"
+}

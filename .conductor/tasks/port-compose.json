@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T18:13:40.642Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Own MetalChat.swift, MetalChatActions.swift and new MetalComposer*.swift and MetalMention*.swift. Port resource mention picker to main and shared side chat via peer. Include inline reply state preserving draft/files, source navigation, inline queue, stale tool banner, failure resume and thread-specific approvals. Coordinate input/selection with shell, actions and rich text.",
+  "id" : "port-compose",
+  "labels" : [
+
+  ],
+  "parentID" : "metal-full",
+  "status" : "todo",
+  "title" : "Composer, mentions, replies and in-thread controls",
+  "updatedAt" : "2026-12-29T18:13:40.643Z"
+}

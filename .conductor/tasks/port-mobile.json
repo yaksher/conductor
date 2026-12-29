@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T18:13:40.642Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Own new MetalMobile*.swift. Port MobileControlSheet/ProjectMobileControl via production MobileClient and app-matched sheet. Full controls incl safe pairing TLS settings device revocation and secure expiring clipboard. Coordinate clipboard helper with multiplayer, lifecycle & header with shell. No external connections or live pairing.",
+  "id" : "port-mobile",
+  "labels" : [
+
+  ],
+  "parentID" : "metal-full",
+  "status" : "todo",
+  "title" : "Mobile control panel",
+  "updatedAt" : "2026-12-29T18:13:40.643Z"
+}

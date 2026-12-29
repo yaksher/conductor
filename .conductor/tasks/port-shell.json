@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T18:13:40.642Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Own Desktop.swift Scene.swift Surface.swift only + MetalShell* helpers/tests. Lead shared routing and build coordination. Publish contract immediately, wire all peer modules, header/sidebar/buttons, menu shortcuts, project switching, lifecycle, draft/reply restoration, tab/stream anchors and active background quit. Remove NSAlerts via themed Dialog. Ensure default inspector, usage anchor, mobile, human chat, settings, search, project setup, context menu actions. Read sibling tickets.",
+  "id" : "port-shell",
+  "labels" : [
+
+  ],
+  "parentID" : "metal-full",
+  "status" : "todo",
+  "title" : "Shell, responsive layout and action routing",
+  "updatedAt" : "2026-12-29T18:13:40.643Z"
+}

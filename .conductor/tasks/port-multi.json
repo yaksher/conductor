@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T18:13:40.642Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Own new MetalMultiplayer*.swift, MetalPrivateClipboard.swift. Full MultiplayerSheet functionality via production client. Include host/join/SSH, sync/settings, remote management and disconnect, secure transient expiring clipboard shared with mobile. No external connections. Coordinate header, remote dispatch and human chat.",
+  "id" : "port-multi",
+  "labels" : [
+
+  ],
+  "parentID" : "metal-full",
+  "status" : "todo",
+  "title" : "Complete multiplayer management",
+  "updatedAt" : "2026-12-29T18:13:40.643Z"
+}

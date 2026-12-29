@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T18:13:40.642Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Own new MetalHuman*.swift. Port HumanChatPanels, HumanChatThread and HumanChatSessions using hosted client incl sidebar channels, DMs, split pane, sharing/reload, send, unread, attachments where available. Coordinate with shell and multiplayer. Offline only.",
+  "id" : "port-human",
+  "labels" : [
+
+  ],
+  "parentID" : "metal-full",
+  "status" : "todo",
+  "title" : "Human channels and direct conversations",
+  "updatedAt" : "2026-12-29T18:13:40.643Z"
+}

@@ -1,0 +1,14 @@
+{
+  "createdAt" : "2026-12-29T18:13:40.642Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Match SwiftUI app content, interactions and layout without SwiftUI. All requested parity gaps, tests, screenshot review, both signed releases.",
+  "id" : "metal-full",
+  "labels" : [
+
+  ],
+  "status" : "inProgress",
+  "title" : "Complete Metal port with attached usage and consistent app dialogs",
+  "updatedAt" : "2026-12-29T18:13:40.643Z"
+}

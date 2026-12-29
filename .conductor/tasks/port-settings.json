@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T18:13:40.642Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Own new MetalSettings*.swift. Implement full Settings.swift and global settings pages incl account, models, quotas, permissions, context/memory/shared files, defaults, schedule routing, validations/conflict and destructive safeguards. Use shared styled sheet and integrate prompt settings owner. Wire header gear and shortcuts via shell. Preserve user configuration.",
+  "id" : "port-settings",
+  "labels" : [
+
+  ],
+  "parentID" : "metal-full",
+  "status" : "todo",
+  "title" : "Complete project and global settings",
+  "updatedAt" : "2026-12-29T18:13:40.643Z"
+}

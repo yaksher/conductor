@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T18:13:40.642Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Own new MetalUsage*.swift + tests. Match UsageMeter.swift UsageChart.swift exactly in content, anchoring to live sidebar gauge, reset/remaining windows, switching daily tokens and limit history, plotted axes/hover values/labels/segments, refresh/error states/account settings. In-app attached nonmodal popup not NSPopover or detached alert. Metal chart rendering. Coordinate anchors and callbacks with shell and Actions. Provide visual fixtures.",
+  "id" : "port-usage",
+  "labels" : [
+
+  ],
+  "parentID" : "metal-full",
+  "status" : "todo",
+  "title" : "Attached usage gauge popup and matching plots",
+  "updatedAt" : "2026-12-29T18:13:40.643Z"
+}

@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T18:13:40.642Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Own Dialogs.swift and new MetalDialog*.swift. Replace generic NSAlert with custom app-matched attached sheet and inline forms, preserving APIs, dark palette, iconography, typography, scrollable sections, focus, keyboard, validation, destructive safeguards. Publish reusable sheet styling/custom views/tabs hooks. Complete approval details, lifetime guards, Ask model/effort/fast matching ApprovalCard. No OS alert fallback for ordinary app flows.",
+  "id" : "port-chrome",
+  "labels" : [
+
+  ],
+  "parentID" : "metal-full",
+  "status" : "todo",
+  "title" : "Consistent attached sheet and dialog system",
+  "updatedAt" : "2026-12-29T18:13:40.643Z"
+}

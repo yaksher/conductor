@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T18:13:40.642Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Own new MetalSetup*.swift, MetalSearch*.swift and MetalWorkspace*.swift. New Project and Git setup/select files, recent removal, worktree agent context menus incl safe removal and copy actions, grouped project search and exact jump to unloaded messages via replySource. Coordinate shell hooks, settings and inspector.",
+  "id" : "port-project",
+  "labels" : [
+
+  ],
+  "parentID" : "metal-full",
+  "status" : "todo",
+  "title" : "Project creation, worktree management and search",
+  "updatedAt" : "2026-12-29T18:13:40.643Z"
+}
