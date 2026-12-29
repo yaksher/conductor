@@ -1,6 +1,46 @@
 import Foundation
 import Observation
 
+/// An immutable snapshot. Object identity distinguishes even identical repeated pastes.
+final class TerminalPaste: Identifiable {
+    fileprivate let text: String
+    let preview: String
+    var byteCount: Int { text.utf8.count }
+
+    static func requiresReview(_ text: String) -> Bool {
+        text.unicodeScalars.contains(where: hidden)
+    }
+
+    private static func hidden(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.properties.generalCategory {
+        case .control, .format, .lineSeparator, .paragraphSeparator: return true
+        default: return scalar.properties.isDefaultIgnorableCodePoint
+        }
+    }
+
+    fileprivate init(_ text: String) {
+        self.text = text
+        var result = ""
+        var afterCR = false
+        for scalar in text.unicodeScalars {
+            if afterCR && scalar != "\n" { result += "\n" }
+            afterCR = scalar == "\r"
+            switch scalar {
+            case "\\": result += "\\\\"
+            case "\r": result += "\\r"
+            case "\n": result += "\\n\n"
+            case "\t": result += "\\t"
+            case _ where Self.hidden(scalar):
+                result += "\\u{\(String(scalar.value, radix: 16, uppercase: true))}"
+                if CharacterSet.newlines.contains(scalar) { result += "\n" }
+            default: result.unicodeScalars.append(scalar)
+            }
+        }
+        if afterCR { result += "\n" }
+        preview = result
+    }
+}
+
 /// A single, explicitly started shell. The only operation allowed after stop
 /// is close, serialized behind any already dispatched request.
 @MainActor @Observable
@@ -9,7 +49,7 @@ final class TerminalSession {
     enum Phase { case ready, starting, running, closing, ended }
     private(set) var phase = Phase.ready
     private(set) var message: String?
-    var paste: String?
+    private(set) var paste: TerminalPaste?
     var notice: String?
     @ObservationIgnored var display: ((Data) -> Void)?
     @ObservationIgnored private var pending = Data()
@@ -42,11 +82,21 @@ final class TerminalSession {
             notice = "Paste up to 4 KB at a time."
             return
         }
-        if text.rangeOfCharacter(from: .newlines.union(.controlCharacters)) != nil {
-            paste = text
+        if TerminalPaste.requiresReview(text) {
+            paste = TerminalPaste(text)
         } else {
             send(text)
         }
+    }
+
+    func cancelPaste(_ review: TerminalPaste) {
+        if paste === review { paste = nil }
+    }
+
+    func confirmPaste(_ review: TerminalPaste, send: (String) -> Void) {
+        guard phase == .running, paste === review else { return }
+        paste = nil
+        send(review.text)
     }
 
     func stop(_ reason: String = "Disconnected.") {
