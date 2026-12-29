@@ -12,7 +12,7 @@
 
   ],
   "parentID" : "rust-agents",
-  "status" : "todo",
+  "status" : "inProgress",
   "title" : "Wait for native session cleanup before reuse",
-  "updatedAt" : "2026-12-29T17:32:09.119Z"
+  "updatedAt" : "2026-12-29T17:32:09.447Z"
 }
