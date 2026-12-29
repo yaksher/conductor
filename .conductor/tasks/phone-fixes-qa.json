@@ -9,7 +9,8 @@
     "rust-default",
     "phone-status-warning",
     "phone-metal-cancel",
-    "phone-web-ownership"
+    "phone-web-ownership",
+    "phone-vault-relaunch"
   ],
   "details" : "Combine gate, host revocation, cancellation, terminal cleanup and paste changes with main and Rust. Run targeted regressions, iOS suites and signed release checks. Submit integrated HEAD for independent recheck.",
   "id" : "phone-fixes-qa",
@@ -19,5 +20,5 @@
   "parentID" : "phone-global",
   "status" : "todo",
   "title" : "Merge audit fixes and integrated Rust builds for release checks",
-  "updatedAt" : "2026-12-29T19:26:32.954Z"
+  "updatedAt" : "2026-12-29T19:27:14.498Z"
 }

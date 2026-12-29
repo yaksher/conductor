@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T19:27:14.498Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Fail closed on pending deletion until successful retry. Test new instances. Reverify both iOS suites and unsigned release.",
+  "id" : "phone-vault-relaunch",
+  "labels" : [
+
+  ],
+  "parentID" : "phone-global",
+  "status" : "todo",
+  "title" : "Persist failed iOS credential deletion across relaunch",
+  "updatedAt" : "2026-12-29T19:27:14.499Z"
+}
