@@ -2,6 +2,7 @@
 import base64
 import ctypes as c
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -19,6 +20,8 @@ def check(library, mode):
     recv.argtypes = [c.c_uint64, c.c_void_p, c.c_size_t, c.POINTER(c.c_size_t), c.c_uint32]
     close = bridge.conductor_codex_close
     close.argtypes = [c.c_uint64]
+    wait = bridge.conductor_codex_wait_for_exit
+    wait.argtypes = [c.c_uint64, c.c_uint32]
 
     def write(handle, **frame):
         data = json.dumps(frame).encode()
@@ -49,6 +52,7 @@ def check(library, mode):
         if mode != "local":
             assert "local-only" in init["error"]["message"], init.keys()
             assert close(h) == 0
+            assert wait(h, 10000) == 0
             return
         assert "userAgent" in init["result"]
         write(h, method="initialized")
@@ -84,8 +88,47 @@ def check(library, mode):
         read(h, "process/exited")
     assert base64.b64decode([e["params"]["deltaBase64"] for e in events
                              if e["method"] == "process/outputDelta"][-1]) == b"second"
+
+    # A normal close and a transport failure must both retire the actual
+    # process before the next connection can reuse the same home and handle.
+    for disconnect in (False, True):
+        pidfile = Path(f"child-{disconnect}.pid")
+        write(h, id=6, method="process/spawn", params={
+            "command": ["/bin/sh", "-c", f"echo $$ > {pidfile}; exec /bin/sleep 30"],
+            "processHandle": "active", "cwd": str(Path.cwd()), "timeoutMs": 30000,
+        })
+        assert "result" in read(h, 6)
+        deadline = time.monotonic() + 3
+        while not pidfile.exists() or not pidfile.stat().st_size:
+            assert time.monotonic() < deadline, "child did not start"
+            time.sleep(0.005)
+        pid = int(pidfile.read_text())
+        os.kill(pid, 0)
+        if disconnect:
+            # Invalid JSON after initialize makes serve exit before explicit close.
+            assert send(h, b"{", 1) == 0
+            buffer, size = c.create_string_buffer(1024 * 1024), c.c_size_t()
+            while (status := recv(h, buffer, len(buffer), c.byref(size), 5000)) == 0:
+                pass
+            assert status == -1
+        assert close(h) == 0
+        assert wait(h, 10000) == 0
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            pass
+        else:
+            raise AssertionError(f"child {pid} survived retirement")
+        h = start()
+        assert h
+        write(h, id="init", method="initialize", params={
+            "clientInfo": {"name": "conductor", "version": "0.1.0"},
+            "capabilities": {"experimentalApi": True, "requiredHumanApproval": True},
+        })
+        assert "userAgent" in read(h, "init")["result"]
+        write(h, method="initialized")
     assert close(h) == 0
-    time.sleep(0.3)
+    assert wait(h, 10000) == 0
 
 
 if __name__ == "__main__":

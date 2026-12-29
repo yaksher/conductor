@@ -40,6 +40,11 @@ int32_t conductor_codex_recv(uint64_t handle, uint8_t *buffer, size_t capacity,
 // Concurrent calls already in flight may finish. Repeated close returns CLOSED.
 int32_t conductor_codex_close(uint64_t handle);
 
+// Optional, repeatable wait after close. OK means upstream shutdown finished.
+// AGAIN means still running at timeout_ms (zero polls). INVALID for open handles.
+// Never wait on a UI thread. Independent sessions can continue during the wait.
+int32_t conductor_codex_wait_for_exit(uint64_t handle, uint32_t timeout_ms);
+
 #ifdef __cplusplus
 }
 #endif

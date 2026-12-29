@@ -24,7 +24,7 @@ pub struct Engine {
 }
 
 impl Engine {
-    pub fn start() -> std::result::Result<Self, String> {
+    fn start(exit: ffi::ExitGuard) -> std::result::Result<Self, String> {
         // A library must never mutate the host's process-wide environment.
         // Reject credential and endpoint overrides removed by StdioServer.
         for key in [
@@ -41,7 +41,7 @@ impl Engine {
                 return Err("credential environment override".into());
             }
         }
-        let (input, rx) = mpsc::channel(CHANNEL);
+        let (input, mut rx) = mpsc::channel(CHANNEL);
         let (tx, output) = sync::sync_channel(CHANNEL);
         let (closed, mut stop) = watch::channel(false);
         static RUNTIME: std::sync::LazyLock<Result<tokio::runtime::Runtime>> =
@@ -55,21 +55,28 @@ impl Engine {
             });
         let runtime = RUNTIME.as_ref().map_err(ToString::to_string)?;
         runtime.spawn(async move {
-            let mut client = tokio::select! {
+            let _exit = exit;
+            // Startup returns the handle immediately after spawning upstream.
+            // Own it outside the cancellable initialize RPC so even a close
+            // during the handshake goes through shutdown.
+            let (mut client, request) = tokio::select! {
                 _ = stop.changed() => return,
-                result = Box::pin(connect(rx, &tx)) => match result {
+                result = Box::pin(connect(&mut rx, &tx)) => match result {
                     Ok(pair) => pair,
                     Err(_) => return,
                 },
             };
             tokio::select! {
                 _ = stop.changed() => {},
-                _ = serve(&mut client.0, &mut client.1, &tx) => {},
+                _ = async {
+                    emit(&tx, reply(client.sender(), request).await?)?;
+                    serve(&mut client, &mut rx, &tx).await
+                } => {},
             }
             // Wake the reader before waiting for upstream cleanup.
             drop(tx);
-            drop(client.1);
-            let _ = client.0.shutdown().await;
+            drop(rx);
+            let _ = client.shutdown().await;
         });
         Ok(Self {
             input,
@@ -142,9 +149,9 @@ fn emit(tx: &sync::SyncSender<Frame>, frame: Frame) -> Result<()> {
 }
 
 async fn connect(
-    mut rx: mpsc::Receiver<Frame>,
+    rx: &mut mpsc::Receiver<Frame>,
     tx: &sync::SyncSender<Frame>,
-) -> Result<(InProcessClientHandle, mpsc::Receiver<Frame>)> {
+) -> Result<(InProcessClientHandle, ClientRequest)> {
     let first = rx.recv().await.ok_or_else(|| Error::other("closed"))?;
     let request: ClientRequest = serde_json::from_slice(&first)?;
     let ClientRequest::Initialize { params, .. } = &request else {
@@ -168,8 +175,7 @@ async fn connect(
         }
         Err(e) => return Err(e),
     };
-    emit(tx, reply(client.sender(), request).await?)?;
-    Ok((client, rx))
+    Ok((client, request))
 }
 
 async fn reply(

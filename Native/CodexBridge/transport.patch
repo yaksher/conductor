@@ -29,3 +29,29 @@
 -        }
 +        // Dropping oneshots reports transport loss without fabricating an RPC rejection.
 +        drop(pending_request_responses);
+--- a/app-server/src/request_processors/process_exec_processor.rs
++++ b/app-server/src/request_processors/process_exec_processor.rs
+@@ -446,9 +446,14 @@
+-        for control in controls {
+-            let _ = control
+-                .control_tx
+-                .send(ProcessControlRequest {
+-                    control: ProcessControl::Kill,
+-                    response_tx: None,
+-                })
+-                .await;
+-        }
++        for control in &controls {
++            let _ = control
++                .control_tx
++                .send(ProcessControlRequest {
++                    control: ProcessControl::Kill,
++                    response_tx: None,
++                })
++                .await;
++        }
++        // run_process drops control_rx after exit_rx reports a reaped child.
++        // Send every kill before joining so processes terminate concurrently.
++        for control in controls {
++            control.control_tx.closed().await;
++        }

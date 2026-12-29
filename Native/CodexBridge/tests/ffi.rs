@@ -19,13 +19,17 @@ struct State {
 
 #[derive(Default)]
 struct Engine {
+    exit: Mutex<Option<ExitGuard>>,
     state: Mutex<State>,
     changed: Condvar,
 }
 
 impl Engine {
-    fn start() -> Result<Self, String> {
-        Ok(Self::default())
+    fn start(exit: ExitGuard) -> Result<Self, String> {
+        Ok(Self {
+            exit: Mutex::new(Some(exit)),
+            ..Self::default()
+        })
     }
 
     fn send(&self, frame: &[u8]) -> Result<(), String> {
@@ -38,6 +42,10 @@ impl Engine {
             return Err("full".into());
         }
         match frame {
+            b"hold-exit" => {
+                *HELD.lock().unwrap() = self.exit.lock().unwrap().take();
+                return Ok(());
+            }
             b"turn/start" => return Ok(()), // outstanding until interrupted
             b"turn/interrupt" | b"wait-for-reader" => {
                 let (guard, _) = self
@@ -78,6 +86,29 @@ impl Engine {
         self.state.lock().unwrap().closed = true;
         self.changed.notify_all();
     }
+}
+
+static HELD: Mutex<Option<ExitGuard>> = Mutex::new(None);
+
+#[test]
+fn retirement_outlives_close_and_allows_repeated_waits() {
+    assert_eq!(conductor_codex_wait_for_exit(0, 0), -2);
+    let h = open();
+    assert_eq!(conductor_codex_wait_for_exit(h, 0), -2);
+    // Hold the runtime task alive independently of the public connection.
+    assert_eq!(send(h, b"hold-exit"), 0);
+    let exit = HELD.lock().unwrap().take().unwrap();
+    assert_eq!(conductor_codex_close(h), 0);
+    assert_eq!(send(h, b"closed"), -1);
+    assert_eq!(conductor_codex_wait_for_exit(h, 0), 1);
+    assert_eq!(conductor_codex_wait_for_exit(h, 5), 1);
+    let waiter = thread::spawn(move || conductor_codex_wait_for_exit(h, 5000));
+    let other = open();
+    assert_eq!(conductor_codex_close(other), 0);
+    assert_eq!(conductor_codex_wait_for_exit(other, 0), 0);
+    drop(exit);
+    assert_eq!(waiter.join().unwrap(), 0);
+    assert_eq!(conductor_codex_wait_for_exit(h, 0), 0);
 }
 
 fn open() -> u64 {

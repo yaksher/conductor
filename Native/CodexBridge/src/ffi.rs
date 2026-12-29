@@ -1,9 +1,9 @@
 //! C ABI for a process-resident library. The engine owns the asynchronous
 //! queues and runtime. The registry lock never spans a call into the engine.
 use crate::Engine;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Arc, LazyLock, Mutex, TryLockError};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, TryLockError};
 use std::time::Duration;
 
 const OK: i32 = 0;
@@ -24,10 +24,24 @@ struct Connection {
 #[derive(Default)]
 struct Registry {
     last: u64,
+    running: HashSet<u64>,
     connections: HashMap<u64, Arc<Connection>>,
 }
 
 static REGISTRY: LazyLock<Mutex<Registry>> = LazyLock::new(Mutex::default);
+
+static EXITED: Condvar = Condvar::new();
+
+// Owned by the runtime task, independent of the public connection. Closing
+// without waiting leaves no tombstone once upstream cleanup finishes.
+pub(crate) struct ExitGuard(u64);
+
+impl Drop for ExitGuard {
+    fn drop(&mut self) {
+        REGISTRY.lock().unwrap().running.remove(&self.0);
+        EXITED.notify_all();
+    }
+}
 
 fn connection(handle: u64) -> Option<Arc<Connection>> {
     REGISTRY.lock().unwrap().connections.get(&handle).cloned()
@@ -44,20 +58,23 @@ fn boundary<T>(failure: T, call: impl FnOnce() -> T) -> T {
 #[unsafe(no_mangle)]
 pub extern "C" fn conductor_codex_open() -> u64 {
     boundary(0, || {
-        let Ok(engine) = Engine::start() else {
+        let id = {
+            let mut registry = REGISTRY.lock().unwrap();
+            let Some(id) = registry.last.checked_add(1) else {
+                return 0;
+            };
+            registry.last = id;
+            registry.running.insert(id);
+            id
+        };
+        let Ok(engine) = Engine::start(ExitGuard(id)) else {
             return 0;
         };
         let connection = Arc::new(Connection {
             engine,
             pending: Mutex::new(None),
         });
-        let mut registry = REGISTRY.lock().unwrap();
-        // Never reuse handles, even if a stale caller races a close and reopen.
-        let Some(id) = registry.last.checked_add(1) else {
-            return 0;
-        };
-        registry.last = id;
-        registry.connections.insert(id, connection);
+        REGISTRY.lock().unwrap().connections.insert(id, connection);
         id
     })
 }
@@ -156,4 +173,24 @@ pub extern "C" fn conductor_codex_close(handle: u64) -> i32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn conductor_codex_abi_version() -> u32 {
     1
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn conductor_codex_wait_for_exit(handle: u64, timeout_ms: u32) -> i32 {
+    boundary(INTERNAL, || {
+        let registry = REGISTRY.lock().unwrap();
+        if handle == 0 || handle > registry.last || registry.connections.contains_key(&handle) {
+            return INVALID;
+        }
+        let (registry, _) = EXITED
+            .wait_timeout_while(registry, Duration::from_millis(timeout_ms.into()), |r| {
+                r.running.contains(&handle)
+            })
+            .unwrap();
+        if registry.running.contains(&handle) {
+            AGAIN
+        } else {
+            OK
+        }
+    })
 }
