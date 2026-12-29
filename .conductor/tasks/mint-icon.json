@@ -4,12 +4,12 @@
   "dependencies" : [
 
   ],
-  "details" : "P1. Six mint bars in sidebar and Working. Animate Working bar heights during active work, respect reduced motion and verify redraws.",
+  "details" : "8c67db7. Shared six-bar renderer uses mint accent for all bars. Working indicator animates while rendered, honors Reduce Motion and stops requesting frames when idle. GPU readback and live redraw tests passed.",
   "id" : "mint-icon",
   "labels" : [
 
   ],
-  "status" : "inProgress",
+  "status" : "review",
   "title" : "Keep the fifth Conductor icon bar mint",
-  "updatedAt" : "2026-12-29T21:16:17.504Z"
+  "updatedAt" : "2026-12-29T21:17:43.834Z"
 }
