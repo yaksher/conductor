@@ -17,6 +17,7 @@ public struct ConductorApplication: App {
                 .task {
                     lifecycle.studio = studio
                     studio.restore()
+                    await studio.mobile.refresh()
                 }
                 .onOpenURL { url in if url.isFileURL { studio.open(url) } }
         }
@@ -32,6 +33,8 @@ public struct ConductorApplication: App {
 
 @MainActor @Observable
 final class Studio {
+    let mobile: MacMobileControl
+    var showingMobile = false
     var projects: [String: ProjectWindow] = [:]
     var selected: String? {
         didSet {
@@ -71,7 +74,8 @@ final class Studio {
     @ObservationIgnored private var pendingOpen: (url: URL, create: Bool)?
     @ObservationIgnored private var openTask: Task<Void, Never>?
 
-    init(preferences: UserDefaults = .standard,
+    init(mobileClient: MobileClient? = nil,
+         preferences: UserDefaults = .standard,
          openProjects: @escaping () async throws -> [String] = { try await DaemonRuntime.openProjects() },
          makeWindow: @escaping @MainActor (ProjectLocation) async throws -> ProjectWindow = { location in
              let client = try await ProjectClient.open(location, initialPrompts: PromptDefaults.saved ?? .defaults,
@@ -80,6 +84,7 @@ final class Studio {
                                                        initialMaxSubagents: SlotPreference.subagents.value)
              return ProjectWindow(client: client)
          }) {
+        mobile = MacMobileControl(client: mobileClient ?? MobileClient())
         self.preferences = preferences
         hiddenProjects = Set(preferences.stringArray(forKey: "hiddenProjects") ?? [])
         recent = preferences.stringArray(forKey: "recentProjects") ?? []
@@ -143,23 +148,23 @@ final class Studio {
     // Hold both GUI leases until outstanding mobile actions have completed.
     // A failed handoff leaves all subscriptions and controls available.
     func prepareToDetach(timeout: Duration = .seconds(3)) async -> Bool {
-        let controls = projects.values.map(\.mobile)
-        for control in controls { control.cancelPairing() }
+        mobile.cancelPairing()
         let deadline = ContinuousClock.now + timeout
-        while controls.contains(where: { $0.starting || $0.busy }) {
+        while mobile.starting || mobile.busy {
             guard ContinuousClock.now < deadline else { return false }
             do { try await Task.sleep(for: .milliseconds(25)) }
             catch { return false }
         }
-        return controls.allSatisfy(\.readyToDetach)
+        return mobile.readyToDetach
     }
 
     func detach() {
+        mobile.detach()
         for project in projects.values { project.detach() }
     }
 
     func choose() {
-        guard current?.sheet == nil, setup == nil, opening == nil else { return }
+        guard !showingMobile, current?.sheet == nil, setup == nil, opening == nil else { return }
         let panel = NSOpenPanel()
         panel.title = "Open a project folder"
         panel.message = "Choose an existing folder. Conductor will ask before setting up Git if needed."
@@ -173,7 +178,7 @@ final class Studio {
     }
 
     func create() {
-        guard current?.sheet == nil, setup == nil, opening == nil else { return }
+        guard !showingMobile, current?.sheet == nil, setup == nil, opening == nil else { return }
         let panel = NSSavePanel()
         panel.title = "Create a local Git project"
         panel.prompt = "Create"
@@ -184,7 +189,7 @@ final class Studio {
     }
 
     func open(_ url: URL, create: Bool = false) {
-        guard opening == nil, setup == nil, current?.sheet == nil else { return }
+        guard !showingMobile, opening == nil, setup == nil, current?.sheet == nil else { return }
         if restoring {
             pendingOpen = (url, create)
             return
@@ -240,7 +245,6 @@ enum Sheet: Identifiable {
     case dispatch(AgentRole, parent: String, workspace: String?, ticket: String?)
     case ticket(Ticket)
     case settings(SettingsPage)
-    case mobile
     case search
     case schedule(ProjectSchedule?)
     case preview(URL, root: URL)
@@ -258,7 +262,6 @@ enum Sheet: Identifiable {
         case .dispatch: "dispatch"
         case .ticket(let value): "ticket-\(value.id)"
         case .settings: "settings"
-        case .mobile: "mobile"
         case .search: "search"
         case .schedule: "schedule"
         case .preview(let file, _): file.path

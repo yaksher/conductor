@@ -3,10 +3,39 @@ import ConductorCore
 import Observation
 import SecurityInterface
 
-/// Only the management service owns the listener and paired sessions. A window
+struct MobileConsent {
+    var allProjects = false
+    var approvals = false
+}
+
+extension MobileDevice {
+    var shortID: String { String(id.uuidString.prefix(8)) }
+}
+
+/// The confirmation follows the pairing, never its editable display name or list position.
+struct TerminalGrant: Identifiable {
+    let id: UUID
+    let pairedAt: Date
+    let shortID: String
+
+    init?(_ device: MobileDevice) {
+        guard device.isNative, !device.allowsTerminal else { return nil }
+        id = device.id
+        pairedAt = device.pairedAt
+        shortID = device.shortID
+    }
+
+    func isCurrent(in devices: [MobileDevice], now: Date = .now) -> Bool {
+        devices.contains {
+            $0.id == id && $0.pairedAt == pairedAt && $0.isNative && !$0.allowsTerminal && $0.expiresAt > now
+        }
+    }
+}
+
+/// Only the management service owns the listener and paired sessions. The app
 /// keeps a status view and, briefly, the code it requested for the pairing sheet.
 @MainActor @Observable
-final class ProjectMobileControl {
+final class MacMobileControl {
     private let client: MobileClient
     private var status: MobileStatus?
     private var operationError: String?
@@ -35,8 +64,8 @@ final class ProjectMobileControl {
 
     deinit { monitor?.cancel() }
 
-    func start(address: String, proxyPort: String?, approvals: Bool) async {
-        guard !running, !busy, !starting, !detached else { return }
+    func start(address: String, proxyPort: String?, consent: MobileConsent) async {
+        guard consent.allProjects, !running, !busy, !starting, !detached else { return }
         starting = true
         operationError = nil
         defer { starting = false }
@@ -60,7 +89,7 @@ final class ProjectMobileControl {
                 identity = selected
             }
             await perform { [self] in
-                status = try await client.start(origin: origin, port: port, identity: identity, approvals: approvals)
+                status = try await client.start(origin: origin, port: port, identity: identity, approvals: consent.approvals)
             }.value
         } catch {
             operationError = error.localizedDescription
@@ -78,7 +107,7 @@ final class ProjectMobileControl {
     }
 
     @discardableResult
-    func beginPairing(duration: MobileSessionDuration = .twelveHours) -> Task<Void, Never>? {
+    func beginPairing(duration: MobileSessionDuration = .sevenDays) -> Task<Void, Never>? {
         guard running, !busy, !detached else { return nil }
         requestingCode = true
         return perform { [self] in
@@ -103,6 +132,22 @@ final class ProjectMobileControl {
     func revoke(_ id: UUID) {
         guard !busy, !detached else { return }
         perform { [client] in try await client.revoke(id) }
+    }
+
+    func allowTerminal(_ request: TerminalGrant) {
+        guard !busy, !detached else { return }
+        perform { [self] in
+            let fresh = try await client.status()
+            guard !detached, fresh.running, request.isCurrent(in: fresh.devices) else {
+                throw ConductorError("The pairing changed. Check the device ID and try again.")
+            }
+            try await client.setTerminal(true, for: request.id)
+        }
+    }
+
+    func disableTerminal(_ id: UUID) {
+        guard !busy, !detached else { return }
+        perform { [client] in try await client.setTerminal(false, for: id) }
     }
 
     func detach() {
@@ -130,6 +175,10 @@ final class ProjectMobileControl {
         return task
     }
 
+    func markStatusUnavailable() {
+        statusError = "Couldn’t verify mobile access. Check the management service."
+    }
+
     func refresh() async {
         guard !busy, !detached else { return }
         revision &+= 1
@@ -138,7 +187,7 @@ final class ProjectMobileControl {
             let updated = try await client.status()
             guard version == revision, !detached else { return }
             if running, !updated.running, operationError == nil {
-                operationError = "The mobile listener stopped. Check the project connection and start mobile control again."
+                operationError = "The mobile listener stopped. Check the management service and start mobile control again."
             }
             status = updated
             statusError = nil

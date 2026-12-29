@@ -3,22 +3,39 @@ import ConductorCore
 import CoreImage.CIFilterBuiltins
 import SwiftUI
 
+extension MobileSessionDuration {
+    var renewalLabel: String {
+        switch self {
+        case .twelveHours: "12 hours"
+        case .oneDay: "1 day"
+        case .threeDays: "3 days"
+        case .sevenDays: "7 days"
+        }
+    }
+}
+
 struct MobileControlSheet: View {
-    let project: ProjectWindow
-    private var mobile: ProjectMobileControl { project.mobile }
+    let mobile: MacMobileControl
     @Environment(\.dismiss) private var dismiss
     @State private var address = ""
     @State private var port = "8787"
     @State private var direct = false
-    @State private var duration = MobileSessionDuration.twelveHours
-    @State private var approvals = false
+    @State private var duration = MobileSessionDuration.sevenDays
+    @State private var consent = MobileConsent()
 
     @State private var includeCode = false
     @State private var copied = false
+    @State private var terminalRequest: TerminalGrant?
+
+    static func qrAddress(origin: String, code: String?) -> String {
+        guard let code else { return origin }
+        let compact = code.replacingOccurrences(of: "-", with: "")
+        guard compact.utf8.count == 26, compact.utf8.allSatisfy({ "0123456789ABCDEFGHJKMNPQRSTVWXYZ".utf8.contains($0) }) else { return origin }
+        return origin + "/#code=" + compact
+    }
 
     private var qrAddress: String {
-        guard includeCode, let pairing = mobile.pairing else { return mobile.origin }
-        return mobile.origin + "/?code=" + pairing.code.replacingOccurrences(of: "-", with: "")
+        Self.qrAddress(origin: mobile.origin, code: includeCode ? mobile.pairing?.code : nil)
     }
 
     var body: some View {
@@ -26,8 +43,7 @@ struct MobileControlSheet: View {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Mobile control").font(.system(size: 19, weight: .semibold))
-                    Text(project.location.root.path).font(.callout).foregroundStyle(Color.mutedInk)
-                        .lineLimit(1).truncationMode(.middle)
+                    Text("Conductor · Standard edition on this Mac").font(.callout).foregroundStyle(Color.mutedInk)
                 }
                 Spacer()
                 Label(mobile.statusUnavailable ? "Unavailable" : mobile.running ? "On" : "Off", systemImage: "iphone")
@@ -60,11 +76,11 @@ struct MobileControlSheet: View {
                 if !mobile.running {
                     Button(direct ? "Choose Identity & Start…" : "Start Mobile Control") {
                         Task {
-                            await mobile.start(address: address, proxyPort: direct ? nil : port, approvals: approvals)
-                            approvals = false
+                            await mobile.start(address: address, proxyPort: direct ? nil : port, consent: consent)
+                            consent = MobileConsent()
                         }
                     }
-                    .buttonStyle(FilledStyle()).disabled(address.clean.isEmpty || mobile.statusUnavailable)
+                    .buttonStyle(FilledStyle()).disabled(!consent.allProjects || address.clean.isEmpty || mobile.statusUnavailable)
                 }
             }.disabled(mobile.starting || mobile.busy)
         }
@@ -79,11 +95,19 @@ struct MobileControlSheet: View {
             copied = false
         }
         .onDisappear { mobile.cancelPairing() }
+        .alert(item: $terminalRequest) { request in
+            Alert(
+                title: Text("Allow full shell access for device \(request.shortID)?"),
+                message: Text("Compare this ID with the one on your phone. This device can run commands as your Mac user, read or delete files, and access data outside Conductor projects without command approval. Access lasts until you turn it off, revoke the device, or its session ends."),
+                primaryButton: .destructive(Text("Allow Terminal")) { mobile.allowTerminal(request) },
+                secondaryButton: .cancel()
+            )
+        }
     }
 
     private var setup: some View {
         Group {
-            Text("Pair a trusted phone to read project chats, tickets and board posts. It can send instructions, steer agents and interrupt work using your Mac’s account and permissions.")
+            Text("Paired phones can read chats and board posts, send instructions, change tickets, and start or interrupt work using your Mac’s account and permissions.")
             Picker("Connection", selection: $direct) {
                 Text("HTTPS proxy").tag(false)
                 Text("Direct TLS").tag(true)
@@ -104,14 +128,51 @@ struct MobileControlSheet: View {
                     .foregroundStyle(Color.mutedInk)
             }
             VStack(alignment: .leading, spacing: 5) {
-                Toggle("Allow command approvals from paired phones", isOn: $approvals)
+                Toggle("Allow paired phones to control all current and future projects hosted by this Standard installation, including hidden and background projects.", isOn: $consent.allProjects)
+                Toggle("Also allow paired phones to approve commands on this Mac", isOn: $consent.approvals)
+                    .padding(.top, 6)
                 Text("Every paired phone could authorize commands on this Mac. Keep this off to review commands here.")
-                    .foregroundStyle(approvals ? Color.warn : Color.mutedInk).font(.callout)
+                    .foregroundStyle(consent.approvals ? Color.warn : Color.mutedInk).font(.callout)
             }
+            Text("This controls the Standard edition only. Use a different port and HTTPS address for another edition. Terminal access is off by default and requires separate permission for each paired iOS device.")
+                .font(.callout).foregroundStyle(Color.mutedInk)
         }.fixedSize(horizontal: false, vertical: true).disabled(mobile.starting)
     }
 
+    private func deviceRow(_ device: MobileDevice) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Text(verbatim: device.name).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                Spacer()
+                Text(verbatim: (device.isNative ? "iOS · " : "Web · ") + device.shortID)
+                    .font(.callout.monospaced()).fixedSize()
+                Button("Revoke") { mobile.revoke(device.id) }
+                    .accessibilityLabel("Revoke access for device \(device.shortID)")
+            }
+            Text("Last seen \(device.lastSeen, style: .relative) ago · Expires \(device.expiresAt, style: .relative) from now")
+                .font(.caption).foregroundStyle(Color.mutedInk)
+            if device.isNative {
+                Toggle("Terminal", isOn: Binding(
+                    get: { device.allowsTerminal },
+                    set: { enabled in
+                        if enabled { terminalRequest = TerminalGrant(device) }
+                        else { mobile.disableTerminal(device.id) }
+                    }
+                ))
+                .toggleStyle(.switch).controlSize(.small)
+                .accessibilityLabel("Terminal access for device \(device.shortID)")
+                if device.allowsTerminal {
+                    Text("Full shell access as your Mac user. Turning this off closes the remote terminal.")
+                        .font(.callout).foregroundStyle(Color.warn)
+                }
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
     @ViewBuilder private var sessions: some View {
+        Text("Each paired phone can control all current and future projects hosted by this Standard installation, including hidden and background projects.")
+            .fixedSize(horizontal: false, vertical: true)
         HStack(spacing: 16) {
             MobileAddressQR(origin: qrAddress).id(qrAddress).privacySensitive()
             VStack(alignment: .leading, spacing: 5) {
@@ -138,7 +199,7 @@ struct MobileControlSheet: View {
                 }
                 Toggle("Include code in QR for automatic pairing", isOn: $includeCode)
                 if includeCode {
-                    Text("Anyone who scans can pair. The URL may appear in proxy logs or scanner history.")
+                    Text("Anyone who scans can pair. Your browser or scanner may save the code in its history.")
                         .foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true)
                 }
                 HStack {
@@ -149,16 +210,15 @@ struct MobileControlSheet: View {
                 Text("Keep this code private. Switching apps or closing this sheet cancels it.")
             } else {
                 HStack {
-                    Picker("Session length", selection: $duration) {
-                        Text("12 hours").tag(MobileSessionDuration.twelveHours)
-                        Text("1 day").tag(MobileSessionDuration.oneDay)
-                        Text("3 days").tag(MobileSessionDuration.threeDays)
-                        Text("7 days").tag(MobileSessionDuration.sevenDays)
+                    Picker("Renewal window", selection: $duration) {
+                        ForEach(MobileSessionDuration.allCases, id: \.self) { window in
+                            Text(window.renewalLabel).tag(window)
+                        }
                     }.fixedSize()
                     Spacer()
                     Button("Pair a Phone") { mobile.beginPairing(duration: duration) }
                 }
-                Text("The phone can renew for the same duration before expiry.")
+                Text("Each renewal resets this window. Access can continue until you revoke it.")
             }
         }
         .font(.callout).padding(12).background(Color.tintPanel, in: RoundedRectangle(cornerRadius: 10))
@@ -168,19 +228,10 @@ struct MobileControlSheet: View {
                 Text("No paired devices").foregroundStyle(Color.mutedInk)
             }
             ForEach(mobile.devices, id: \.id) { device in
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(verbatim: device.name).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
-                        Text("Last seen \(device.lastSeen, style: .relative) ago · Expires \(device.expiresAt, style: .relative) from now")
-                            .font(.caption).foregroundStyle(Color.mutedInk)
-                    }
-                    Spacer()
-                    Button("Revoke") { mobile.revoke(device.id) }
-                        .accessibilityLabel("Revoke access for \(device.name)")
-                }
+                deviceRow(device)
             }
         }
-        Text("Mobile access can stay on while Conductor runs in the background. Stop mobile control to revoke all sessions.")
+        Text("Mobile access can stay on while Conductor runs in the background. Stop mobile control to revoke all devices and codes. Restart to change approval permissions.")
             .font(.callout).foregroundStyle(Color.mutedInk)
     }
 }
