@@ -111,6 +111,61 @@ final class MobileWebTests: XCTestCase {
     }
 
     @MainActor
+    func testTwoTabsQueuedReplacementSurvivesStaleReadAndLogoutCleanup() async throws {
+        for rejected in ["/api", "/logout"] {
+            let store = WKWebsiteDataStore.nonPersistent()
+            let (old, waitOld) = try await pairedPhone(store: store)
+            let (next, waitNext) = try await pairedPhone(restored: true, store: store)
+            try await old.evaluateJavaScript("""
+                clearTimeout(pollTimer);
+                window.rejectNext = '\(rejected)';
+                \(rejected == "/logout" ? "signOut()" : "refresh()"); void 0
+                """)
+            try await waitOld("window.releaseRejection")
+            // Queue a new pairing behind the old request, before the old
+            // tab can enqueue its cleanup. Both views use real Web Locks.
+            try await next.evaluateJavaScript("""
+                showPair(); window.replacement = 'replacement';
+                document.querySelector('#code').value = '0123456789ABCDEFGHJKMNPQRS';
+                document.querySelector('#pair-button').click();
+                navigator.locks.query().then(state => window.queued = state.pending.some(l => l.name === sessionLock));
+                void 0
+                """)
+            try await waitNext("window.queued")
+            try await old.evaluateJavaScript("releaseRejection(); void 0")
+            try await waitOld("!deviceID && !snapshot && !document.querySelector('#pair').hidden")
+            try await waitNext("deviceID === 'replacement' && document.querySelector('#choices button')")
+            try await old.evaluateJavaScript("navigator.locks.request(sessionLock, () => window.settled = true); void 0")
+            try await waitOld("window.settled && !calls.some(c => c.path === '/forget') && !disconnected()")
+            try await next.evaluateJavaScript("document.querySelector('#choices button').click()")
+            try await waitNext("snapshot && deviceID === 'replacement' && localStorage.getItem('fixture-cookie') === 'replacement'")
+            try await next.evaluateJavaScript("signOut(); void 0")
+            try await waitNext("!deviceID && !localStorage.getItem('fixture-cookie') && !disconnected()")
+        }
+    }
+
+    @MainActor
+    func testUnavailableStorageLeavesSharedCookiesUntouched() async throws {
+        let (view, waitFor) = try await pairedPhone()
+        try await view.evaluateJavaScript("""
+            Object.defineProperty(window, "localStorage", {get() { throw new Error("Unavailable"); }});
+            window.logoutStatus = 401;
+            signOut(); void 0
+            """)
+        try await waitFor("!deviceID && !snapshot && document.querySelector('#pair-error').textContent.includes('Clear this site')")
+        let forgot = try await view.evaluateJavaScript("calls.some(c => c.path === '/forget')")
+        XCTAssertEqual(forgot as? Bool, false)
+        try await view.evaluateJavaScript("""
+            document.querySelector('#code').value = '0123456789ABCDEFGHJKMNPQRS';
+            document.querySelector('#pair-button').click();
+            """)
+        try await waitFor("""
+            document.querySelector('#pair-error').textContent.includes('Allow site storage') &&
+            calls.filter(c => c.path === '/pair').length === 1
+            """)
+    }
+
+    @MainActor
     func testSwitchDropsDraftsAndLateHistory() async throws {
         let (view, waitFor) = try await pairedPhone()
         try await view.evaluateJavaScript("document.querySelector('.row').click()")
@@ -177,10 +232,11 @@ final class MobileWebTests: XCTestCase {
     }
 
     @MainActor
-    private func pairedPhone(scan: Bool = false, queryCode: Bool = false, restored: Bool = false) async throws -> (WKWebView, (String) async throws -> Void) {
+    private func pairedPhone(scan: Bool = false, queryCode: Bool = false, restored: Bool = false,
+                             store: WKWebsiteDataStore? = nil) async throws -> (WKWebView, (String) async throws -> Void) {
         _ = NSApplication.shared
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
+        config.websiteDataStore = store ?? .nonPersistent()
         // Exercise the actual bundled page. Resolve all assets locally and replace
         // fetch before any application code runs. No network or Mac session.
         var html = String(decoding: try XCTUnwrap(MobileWeb.data(path: "/")), as: UTF8.self)
@@ -198,6 +254,21 @@ final class MobileWebTests: XCTestCase {
           const project = options.headers["X-Mobile-Project"];
           calls.push({path, time:performance.now(), device:options.headers["X-Mobile-Device"], project, credentials:options.credentials,
             requestID:options.headers["X-Request-ID"], urlSuffix:location.search + location.hash, ...req});
+          if (window.sharedFixture) {
+            // Model the browser's shared cookie jar, independently of the
+            // app's ownership record. Only the mock server reads this key.
+            const cookie = localStorage.getItem("fixture-cookie");
+            if (path === "/pair") localStorage.setItem("fixture-cookie", window.replacement || "paired");
+            else if (path === "/forget") localStorage.removeItem("fixture-cookie");
+            else if (!cookie || (options.headers["X-Mobile-Device"] && cookie !== options.headers["X-Mobile-Device"])) {
+              return new Response("{}", {status:401});
+            } else if (window.rejectNext === path) {
+              window.rejectNext = null;
+              await new Promise(resolve => window.releaseRejection = resolve);
+              return new Response("{}", {status:401});
+            } else if (path === "/logout") localStorage.removeItem("fixture-cookie");
+            paired = true;
+          }
           if (path === "/pair") paired = true;
           if (path === "/renew" && window.loseRenewal) {
             if (window.loseRenewal === "invalid") return new Response("{}");
@@ -239,6 +310,7 @@ final class MobileWebTests: XCTestCase {
         };
         """#
         if restored { fixture += "\nwindow.paired = true; window.accessSeconds = 0;" }
+        if store != nil { fixture += "\nwindow.sharedFixture = true;" }
         config.userContentController.addUserScript(WKUserScript(source: fixture, injectionTime: .atDocumentStart,
                                                                  forMainFrameOnly: true))
         let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), configuration: config)
