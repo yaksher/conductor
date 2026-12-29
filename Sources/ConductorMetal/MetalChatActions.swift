@@ -75,21 +75,7 @@ extension Desktop {
         case .error(let message): notify(message)
         case .importImage(let save):
             guard view.editable, let location else { return }
-            let agent = view.selected
-            let state = view.chatState
-            state.owner = view
-            state.imports[agent, default: 0] += 1
-            view.refresh()
-            Task {
-                defer { state.imports[agent, default: 0] -= 1; view.refresh() }
-                do {
-                    let url = try await save(location.storage)
-                    addImportedFile(url, project: location.id, agent: agent)
-                } catch let error as InspectorMedia.Failure {
-                    notify(error == .tooLarge ? "Pasted image is too large. Attach the file instead." :
-                           "Couldn’t read the image. Attach the file instead.")
-                } catch { notify(error.localizedDescription) }
-            }
+            importComposerImage(in: location, save: save)
         case .tools:
             guard view.editable else { return }
             let menu = Menu()
@@ -152,6 +138,33 @@ extension Desktop {
             view.chatState.reply = ReplyReference(row, in: view.current)
             window.makeFirstResponder(view.input)
             view.refresh()
+        }
+    }
+
+    @discardableResult
+    func importComposerImage(in location: ProjectLocation, save: @escaping @Sendable (URL) async throws -> URL) -> Task<Void, Never> {
+        let agent = view.selected
+        let state = view.chatState
+        state.owner = view
+        state.imports[agent, default: 0] += 1
+        view.refresh()
+        return Task {
+            defer {
+                state.imports[agent, default: 0] -= 1
+                if view.chatState === state { view.refresh() }
+            }
+            do {
+                let url = try await save(location.storage)
+                // Thread navigation retains this state. Project and multiplayer scope changes replace it.
+                guard view.chatState === state else { return }
+                addImportedFile(url, project: location.id, agent: agent)
+            } catch {
+                guard view.chatState === state else { return }
+                if let failure = error as? InspectorMedia.Failure {
+                    notify(failure == .tooLarge ? "Pasted image is too large. Attach the file instead." :
+                           "Couldn’t read the image. Attach the file instead.")
+                } else { notify(error.localizedDescription) }
+            }
         }
     }
 }

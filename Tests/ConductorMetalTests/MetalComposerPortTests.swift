@@ -112,4 +112,57 @@ final class MetalComposerPortTests: XCTestCase {
         XCTAssertTrue(view.hits.contains { if case .chat(.editQueued(let id)) = $0.1 { return id == item.id }; return false })
         XCTAssertTrue(view.hits.contains { if case .chat(.removeQueued(let id)) = $0.1 { return id == item.id }; return false })
     }
+
+    @MainActor func testDelayedImageImportRespectsScopeAndThread() async throws {
+        let desktop = Desktop()
+        let view = try fixture()
+        desktop.view = view
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let location = ProjectLocation(root: root, storage: root)
+        let client = ProjectClient(location: location, initialSnapshot: view.snapshot,
+                                   events: AsyncStream { $0.finish() }) { _ in
+            XCTFail("Unexpected request from offline composer")
+            return .ok
+        }
+        desktop.session = Session(desktop, client: client)
+        let agent = view.selected
+        let image = root.appendingPathComponent("fixture.png")
+        for scenario in ["thread", "scope", "error"] {
+            let (started, start) = AsyncStream<Void>.makeStream()
+            let (gate, release) = AsyncStream<Void>.makeStream()
+            let state = view.chatState
+            let task = desktop.importComposerImage(in: location) { _ in
+                start.finish()
+                for await _ in gate {}
+                if scenario == "error" { throw InspectorMedia.Failure.unsupported }
+                return image
+            }
+            for await _ in started {}
+            XCTAssertTrue(state.pendingAttachments)
+            if scenario == "thread" {
+                desktop.saveDraft()
+                view.selected = "other"
+                desktop.restoreDraft()
+            } else {
+                let previous = view.snapshot
+                view.snapshot.multiplayer.mode = scenario == "scope" ? .joining : .solo
+                desktop.scopeChanged(from: previous)
+                XCTAssertEqual(view.selected, agent)
+                XCTAssertFalse(view.chatState === state)
+            }
+            view.status = "Current scope"
+            release.finish()
+            await task.value
+            XCTAssertEqual(state.imports[agent], 0)
+            XCTAssertEqual(view.status, "Current scope")
+            XCTAssertTrue(view.files.isEmpty)
+            if scenario == "thread" {
+                view.selected = agent
+                desktop.restoreDraft()
+                XCTAssertEqual(view.files, [image])
+                view.files = []
+            }
+        }
+        await desktop.shutDownProject()
+    }
 }
