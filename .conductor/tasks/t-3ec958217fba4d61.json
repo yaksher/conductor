@@ -1,0 +1,15 @@
+{
+  "assignee" : "worker-c35257e8-874",
+  "createdAt" : "2026-12-29T21:55:00.001Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Read-only review git show 70b2863 in primary repo of SwiftUI Standard and Metal transcript per-message edit/delete UI, routing/gating and tests. Exact line refs. No writes/builds or whole-chat work. Return findings.",
+  "id" : "t-3ec958217fba4d61",
+  "labels" : [
+
+  ],
+  "status" : "todo",
+  "title" : "transcript-source-reader",
+  "updatedAt" : "2026-12-29T21:55:00.003Z"
+}
