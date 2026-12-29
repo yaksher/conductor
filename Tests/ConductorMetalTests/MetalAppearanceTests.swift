@@ -86,19 +86,12 @@ final class MetalAppearanceTests: XCTestCase {
 
     @MainActor private func captureSheet(_ panel: NSPanel, to url: URL) throws {
         let content = try XCTUnwrap(panel.contentView)
-        let size = content.bounds.size
-        XCTAssertGreaterThan(size.width, 0)
-        XCTAssertGreaterThan(size.height, 0)
-        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2),
-            pixelsHigh: Int(size.height * 2), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
-            isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 32))
-        bitmap.size = size
+        // AppKit's display pass omits CAMetalLayer. Composite native editors over the GPU readback.
+        let bitmap = try XCTUnwrap(MetalChrome.snapshot(in: content))
         let context = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: bitmap))
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = context
         content.effectiveAppearance.performAsCurrentDrawingAppearance {
-            NSColor.windowBackgroundColor.setFill()
-            content.bounds.fill()
             content.displayIgnoringOpacity(content.bounds, in: context)
         }
         NSGraphicsContext.restoreGraphicsState()
