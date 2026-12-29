@@ -155,6 +155,8 @@ swift test -c release
 
 The build script produces an ad-hoc signed app for local use. The [service smoke test](docs/daemons.md#verification) uses an isolated copy and leaves Login Items unchanged. The doctor command checks account type and available models without starting a turn. Standard tests use temporary Git repositories, simulated provider events and native rendering checks. [Live integration tests](docs/architecture.md#verification) require explicit opt-in.
 
+For experimental in-process Codex sessions, see the [opt-in build and offline checks](Native/CodexBridge/ENGINE.md#staging-and-activation). Ordinary builds still use the installed Codex app server.
+
 ## Boundaries
 
 - Codex owns shell sandboxing and approval decisions. Conductor provides native review cards for supported app-server requests. **Full access** removes the worker sandbox. Managed Codex policies can apply additional restrictions. Project tools have their own role checks and can commit tickets or dispatch workers even from a read-only coordinator.

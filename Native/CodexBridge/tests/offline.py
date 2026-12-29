@@ -4,6 +4,8 @@ import ctypes as c
 import json
 import os
 from pathlib import Path
+import select
+import socket
 import subprocess
 import sys
 import tempfile
@@ -48,6 +50,7 @@ def check(library, mode):
             "capabilities": {"experimentalApi": True, "requiredHumanApproval": True},
         })
     for h in handles:
+        before = len(events)
         init = read(h, "init")
         if mode != "local":
             assert "local-only" in init["error"]["message"], init.keys()
@@ -58,7 +61,11 @@ def check(library, mode):
         write(h, method="initialized")
         write(h, id=2, method="account/read", params={"refreshToken": False})
         assert read(h, 2)["result"]["account"] is None
+        print("account updates before signed-out account/read reply:",
+              sum(e["method"] == "account/updated" for e in events[before:]))
+        assert wait(h, 0) != 0  # The initialized session is still active.
     assert close(handles[0]) == 0
+    assert wait(handles[0], 10000) == 0
     h = handles[1]
     write(h, id=3, method="environment/add", params={})
     assert "local execution" in read(h, 3)["error"]["message"]
@@ -136,19 +143,23 @@ if __name__ == "__main__":
         check(*sys.argv[1:])
     else:
         for case in ("local", "remote", "mixed"):
-            with tempfile.TemporaryDirectory() as tmp:
+            with tempfile.TemporaryDirectory() as tmp, socket.socket() as listener:
+                listener.bind(("127.0.0.1", 0))
+                listener.listen()
+                endpoint = f"ws://127.0.0.1:{listener.getsockname()[1]}"
                 home = Path(tmp).resolve()
                 env = dict(HOME=str(home), CODEX_HOME=str(home), PATH="/usr/bin:/bin",
                            HTTP_PROXY="http://127.0.0.1:1", HTTPS_PROXY="http://127.0.0.1:1")
                 (home / "config.toml").write_text(
                     'cli_auth_credentials_store = "file"\n[analytics]\nenabled = false\n')
                 if case == "remote":
-                    env["CODEX_EXEC_SERVER_URL"] = "ws://127.0.0.1:1"
+                    env["CODEX_EXEC_SERVER_URL"] = endpoint
                 elif case == "mixed":
                     (home / "environments.toml").write_text(
                         'include_local = true\ndefault = "local"\n[[environments]]\n'
-                        'id = "remote"\nurl = "ws://127.0.0.1:1"\n')
+                        f'id = "remote"\nurl = "{endpoint}"\n')
                 subprocess.run([sys.executable, str(Path(__file__).resolve()),
                                 str(Path(sys.argv[1]).resolve()), case],
                                cwd=home, env=env, check=True, timeout=45)
+                assert not select.select([listener], [], [], 0)[0], "unexpected remote connection"
                 print(case, "passed")
