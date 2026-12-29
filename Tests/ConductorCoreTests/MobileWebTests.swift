@@ -26,6 +26,39 @@ final class MobileWebTests: XCTestCase {
     }
 
     @MainActor
+    func testAppScopeAndDuplicateProjectNames() async throws {
+        let (view, waitFor) = try await pairedPhone()
+        try await view.evaluateJavaScript("""
+            window.projectList = [
+              {id:"12345678-1000-4000-8000-000000000000", name:"Orbit", ready:true},
+              {id:"12345678-2000-4000-8000-000000000000", name:"Orbit", ready:true}
+            ];
+            document.querySelector('#switch').click();
+            """)
+        try await waitFor("""
+            document.querySelector('#pair small').textContent.includes('current and future projects hosted by this Conductor app') &&
+            document.querySelector('#choices button:first-child strong')?.textContent === 'Orbit · 12345678-1' &&
+            document.querySelector('#choices button:last-child strong')?.textContent === 'Orbit · 12345678-2'
+            """)
+        try await view.evaluateJavaScript("document.querySelector('#choices button:last-child').click()")
+        try await waitFor("""
+            document.querySelector('#project').textContent === 'Orbit · 12345678-2' &&
+            calls.some(c => c.path === '/api' && c.project === projectList[1].id)
+            """)
+        try await view.evaluateJavaScript("document.querySelector('[data-tab=Review]').click(); document.querySelector('.row').click()")
+        try await waitFor("document.querySelector('#detail').textContent.includes('Orbit · 12345678-2')")
+    }
+
+    @MainActor
+    func testBrowserRejectsTerminalRoute() async throws {
+        let (view, waitFor) = try await pairedPhone()
+        try await view.evaluateJavaScript("""
+            post('/terminal', {action:'start'}).catch(() => window.blocked = true); void 0
+            """)
+        try await waitFor("window.blocked && !calls.some(c => c.path === '/terminal') && !document.body.innerText.includes('Terminal')")
+    }
+
+    @MainActor
     func testAutomaticRenewalAndDeviceReplacement() async throws {
         let (view, waitFor) = try await pairedPhone(restored: true)
         try await waitFor("calls.filter(c => c.path === '/renew' && c.device === 'paired').length === 1")
@@ -134,7 +167,7 @@ final class MobileWebTests: XCTestCase {
           if (!paired) return new Response("{}", {status:401});
           const reply = {id:req.id, deviceID:window.replacement || "paired", ok:true, expires_in:window.accessSeconds ?? 900, durationHours:168, expiresAt:Date.now()/1000 + (path === "/renew" ? 604800 : 3600)};
           if (path === "/renew") window.accessSeconds = reply.expires_in = 900;
-          if (path === "/projects") reply.projects = [
+          if (path === "/projects") reply.projects = window.projectList || [
             {id:"one", name:"Orbit", ready:true}, {id:"two", name:"Luna", ready:true}
           ];
           if (path === "/api" && window.offlineProject) throw new TypeError("Offline");

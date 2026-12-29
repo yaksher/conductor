@@ -55,7 +55,7 @@ const bytes = text => encoder.encode(text).length;
 const title = text => text === "todo" ? "To do" : text.charAt(0).toUpperCase() + text.slice(1).replace(/([a-z])([A-Z])/g, "$1 $2");
 const dateTime = time => new Date(time * 1000).toLocaleString([], {dateStyle:"short", timeStyle:"short"});
 const sessionLock = "conductor-mobile-session";
-let projectID, listedProjects, accessUntil, renewal, nextAttempt = 0;
+let projectID, projectSuffix, listedProjects, accessUntil, renewal, nextAttempt = 0;
 let deviceID, durationHours, snapshot, expiresAt, selected, reviewed, pollTimer, expiryTimer, latestPage;
 let tab = "Chats", audience = "forYou", entries = [], before, connected = false, busy = false;
 let generation = 0, failures = 0;
@@ -83,7 +83,9 @@ function notice(message) {
 
 // Each HTTP request gets a fresh nonce. Mutations are never retried automatically.
 class Rejected extends Error {}
+const browserRoutes = new Set(["/pair", "/session", "/renew", "/logout", "/projects", "/api", "/api/images"]);
 async function post(path, data = {}, project) {
+  if (!browserRoutes.has(path)) throw new Rejected("Unavailable in the browser.");
   const body = JSON.stringify(data);
   if (bytes(body) > (path === "/api/images" ? 6 * 1024 * 1024 : 16384)) throw new Rejected("Shorten this message before sending.");
   const controller = new AbortController();
@@ -99,8 +101,8 @@ async function post(path, data = {}, project) {
     if (!response.ok) {
       const error = new Rejected(response.status === 429 ? "Too many attempts. Wait a second and try again."
         : response.status === 413 ? "Upload too large. Choose smaller images or check your proxy’s upload limit."
-        : response.status === 401 ? "This pairing has ended. Get a new code on your Mac."
-        : "Your Mac refused the request. Check Mobile Control and try again.");
+        : response.status === 401 ? "This pairing has ended. Get a new code in Conductor."
+        : "Conductor refused the request. Check Mobile Control and try again.");
       error.status = response.status;
       if ([401, 429].includes(error.status)) nextAttempt = Date.now() + 1050;
       throw error;
@@ -143,6 +145,7 @@ function clearProject() {
   for (const id of imageDrafts.keys()) discardImages(id);
   $("picker").value = "";
   $("previews").replaceChildren();
+  projectSuffix = "";
   listedProjects = projectID = snapshot = selected = before = latestPage = null;
   $("projects").hidden = true;
   $("choices").replaceChildren();
@@ -162,7 +165,7 @@ function clearProject() {
   $("other-project").hidden = true;
   $("workspace").hidden = $("retry").hidden = $("pair").hidden = true;
   $("start").hidden = $("connecting").hidden = false;
-  $("connecting").textContent = "Connecting to your Mac…";
+  $("connecting").textContent = "Connecting to Conductor…";
 }
 function reset() {
   clearProject();
@@ -190,7 +193,7 @@ async function connect(pairing = false, scannedCode = "") {
   }
   $("retry").hidden = true;
   $("pair-button").disabled = true;
-  $("connecting").textContent = "Connecting to your Mac…";
+  $("connecting").textContent = "Connecting to Conductor…";
   try {
     if (pairing) await waitForAttempt();
     if (generation !== current) return;
@@ -217,9 +220,9 @@ async function connect(pairing = false, scannedCode = "") {
       return;
     }
     if (error.status === 429) return showPair(error.message);
-    const reason = error instanceof Rejected ? error.message : "Can’t reach your Mac. Check that it’s awake and Mobile Control is on.";
+    const reason = error instanceof Rejected ? error.message : "Can’t reach Conductor on your Mac. Check that it’s awake and Mobile Control is on.";
     if (pairing) {
-      pairError(error.status === 401 ? "That code is invalid or expired. Get a new code on your Mac." : reason);
+      pairError(error.status === 401 ? "That code is invalid or expired. Get a new code in Conductor." : reason);
     } else {
       $("connecting").textContent = reason;
       $("retry").hidden = false;
@@ -239,7 +242,7 @@ async function signOut() {
     if (current !== generation) return;
     if (error.status === 401) return showPair();
     busy = false;
-    const warning = "Couldn’t confirm sign-out. Revoke this phone on your Mac or try again.";
+    const warning = "Couldn’t confirm sign-out. Revoke this phone in Conductor or try again.";
     if (!snapshot) return offline(new Rejected(warning));
     notice(warning);
     refresh();
@@ -251,7 +254,7 @@ function setExpiry(response) {
   expiresAt = response.expiresAt;
   durationHours = response.durationHours;
   // Clear the screen even when disconnected. The Mac enforces its own deadline.
-  expiryTimer = setTimeout(() => showPair("Pairing expired. Get a new code on your Mac."),
+  expiryTimer = setTimeout(() => showPair("Pairing expired. Get a new code in Conductor."),
     expiresAt * 1000 - Date.now());
 }
 function waitForAttempt() {
@@ -309,7 +312,7 @@ async function renewSession() {
 }
 function connectionInfo() {
   const duration = durationHours === 12 ? "12 hours" : durationHours === 24 ? "1 day" : durationHours / 24 + " days";
-  present("Connection", el("strong", "", snapshot.project), el("p", "", location.host),
+  present("Connection", el("strong", "", projectLabel()), el("p", "", location.host),
     el("p", "", "This pairing expires " + dateTime(expiresAt) + "."),
     button("Switch project", switchProject),
     button("Renew session for " + duration, renewSession),
@@ -331,6 +334,9 @@ function switchProject() {
       button("Discard drafts and switch", chooseProject, "error"), button("Cancel", dismiss));
   } else chooseProject();
 }
+function projectLabel() {
+  return snapshot.project + projectSuffix;
+}
 function renderProjects(projects) {
   $("connecting").hidden = $("retry").hidden = true;
   $("projects").hidden = false;
@@ -338,16 +344,21 @@ function renderProjects(projects) {
   listedProjects = projects;
   const choices = $("choices");
   const items = projects.map(project => {
-    const item = button(el("strong", "", project.name), () => {
+    const duplicates = projects.filter(other => other.name === project.name && other.id !== project.id);
+    let length = 8;
+    while (length < project.id.length && duplicates.some(other => other.id.startsWith(project.id.slice(0, length)))) length++;
+    const suffix = duplicates.length ? " · " + project.id.slice(0, length) : "";
+    const item = button(el("strong", "", project.name + suffix), () => {
       if (busy || !choices.contains(item)) return;
       clearProject();
       projectID = project.id;
+      projectSuffix = suffix;
       refresh();
     });
     item.append(el("small", "", project.ready ? "Ready" : "Waiting for Codex"), icon("next", 16));
     return item;
   });
-  choices.replaceChildren(...(items.length ? items : [el("p", "", "Open a project on your Mac to see it here.")]));
+  choices.replaceChildren(...(items.length ? items : [el("p", "", "Open a project in this Conductor app to see it here.")]));
 }
 function schedule() {
   clearTimeout(pollTimer);
@@ -454,9 +465,9 @@ function renderHeader() {
   $("controls").hidden = $("back").hidden = $("composer").hidden = !agent;
   $("audience").hidden = selected !== "main";
   for (const option of $("audience").children) option.setAttribute("aria-pressed", String(audience === option.id));
-  $("project").textContent = agent?.name || snapshot.project;
-  $("subtitle").textContent = agent ? [snapshot.project, agent.status, agent.queued ? agent.queued + " queued" : ""].filter(Boolean).join(" · ")
-    : failures ? "Offline" : snapshot.paused ? "Project paused" : snapshot.ready ? "Connected to Mac" : "Waiting for Codex";
+  $("project").textContent = agent?.name || projectLabel();
+  $("subtitle").textContent = agent ? [projectLabel(), agent.status, agent.queued ? agent.queued + " queued" : ""].filter(Boolean).join(" · ")
+    : failures ? "Offline" : snapshot.paused ? "Project paused" : snapshot.ready ? "Connected to Conductor" : "Waiting for Codex";
   $("title").textContent = tab;
   const search = $("search");
   search.parentElement.hidden = !["Chats", "Tickets"].includes(tab);
@@ -862,7 +873,7 @@ function controls() {
 function review(agent, approval) {
   if (!connected || busy) return notice("Wait for a connection before reviewing.");
   reviewed = {agent, approval};
-  const nodes = [el("strong", "", agent.name), el("small", "", snapshot.project + " · " + agent.id)];
+  const nodes = [el("strong", "", agent.name), el("small", "", projectLabel() + " · " + agent.id)];
   if (approval.reason) nodes.push(el("h3", "", "Reason"), el("div", "copy", approval.reason));
   if (approval.cwd) nodes.push(el("h3", "", "Working directory"), el("pre", "", approval.cwd));
   nodes.push(el("h3", "", "Command"), el("pre", "", approval.command),
