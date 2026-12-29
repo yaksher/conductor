@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-7160e7c2-a02",
   "createdAt" : "2026-12-29T17:42:30.849Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "harness-research",
   "status" : "todo",
   "title" : "OpenClaw prompt practices",
-  "updatedAt" : "2026-12-29T17:42:30.850Z"
+  "updatedAt" : "2026-12-29T17:42:38.820Z"
 }
