@@ -3,6 +3,7 @@
 pub async fn conductor_start(
     initialize: InitializeParams,
     helper: std::path::PathBuf,
+    overrides: Vec<(String, TomlValue)>,
 ) -> IoResult<InProcessClientHandle> {
     let arg0_paths = Arg0DispatchPaths {
         codex_self_exe: Some(helper.clone()),
@@ -24,7 +25,7 @@ pub async fn conductor_start(
     let thread_config_loader = Arc::new(codex_config::NoopThreadConfigLoader);
     let manager = ConfigManager::new(
         home.to_path_buf(),
-        Vec::new(),
+        overrides.clone(),
         loader_overrides.clone(),
         false,
         Default::default(),
@@ -57,7 +58,7 @@ pub async fn conductor_start(
     Box::pin(start_uninitialized(InProcessStartArgs {
         arg0_paths,
         config: Arc::new(config),
-        cli_overrides: Vec::new(),
+        cli_overrides: overrides,
         loader_overrides,
         strict_config: false,
         cloud_config_bundle: Default::default(),

@@ -4,7 +4,7 @@ Conductor Metal is an experimental AppKit and Metal frontend for ConductorCore. 
 
 ## Build locally
 
-Use macOS 14 or later, a Metal-capable Mac and a recent Xcode toolchain with SwiftPM’s `swiftbuild` build system. Run these commands from the repository root.
+Use macOS 14 or later, a Metal-capable Mac, Rust stable via rustup and a recent Xcode toolchain with SwiftPM’s `swiftbuild` build system. Run these commands from the repository root.
 
 ```sh
 scripts/build-metal.sh
@@ -17,7 +17,7 @@ The default is a release build. Use `scripts/build-metal.sh debug` for debugging
 
 The app has its own Dock identity (`local.conductor.metal`). The bundle includes `ConductorMetal`, `ConductorHost`, `ConductorManagement`, `conductorctl`, the Metal menu LaunchAgent, the app icon, ConductorCore resources and SwiftMath fonts. The script checks all four executables for direct SwiftUI linkage. It leaves `dist/Conductor.app` alone and does not install an app or register a login item.
 
-To include the optional Codex bridge, build with `scripts/build-metal.sh release --embedded`. This variant also requires Rust and can download build dependencies. Its output is `dist/embedded/metal/Conductor Metal.app`. Set `CONDUCTOR_CODEX_BACKEND=embedded` when launching the bundled executable to select the bridge. Quit existing services for that copy first so both helpers inherit the setting.
+Both Swift configurations include the signed Rust Codex engine and its sandbox helper. The first build downloads the pinned source and dependencies. Allow several GB for the build cache. Use the [offline checks and upgrade instructions](../Native/CodexBridge/ENGINE.md#packaging-and-upgrades) to verify the packaged engine and restart older helpers safely.
 
 ## Try the renderer
 
@@ -49,7 +49,7 @@ Metal authenticates peers from the same app bundle and uses separate local socke
 
 In **Global Settings**, turn on **Run Conductor in the background**. Metal uses its own login item (`local.conductor.metal.menu`). Approve it in macOS Login Items if prompted. Wait until the menu reports that both services are running before quitting. Use **Open Conductor Metal** in the menu to reconnect. **Background Settings…** opens the controls for the same app copy. See [background operation](daemons.md) for recovery, shutdown and limits.
 
-macOS may request access to protected folders such as Desktop, Documents or Downloads. Grant access only for folders you intend to use. Live agent work requires Git, a local Codex CLI or supported desktop installation, ChatGPT sign-in and network access. Commands can change files according to the configured permissions. Review command and folder access requests before approving them. Demo and benchmark runs need no Codex login or model calls.
+macOS may request access to protected folders such as Desktop, Documents or Downloads. Grant access only for folders you intend to use. Live agent work requires Git, ChatGPT sign-in and network access. Commands can change files according to the configured permissions. Review command and folder access requests before approving them. Demo and benchmark runs need no Codex login or model calls.
 
 ## Navigate a project
 

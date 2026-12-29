@@ -136,9 +136,8 @@ actor DaemonLeases {
     func status() throws -> DaemonStatus {
         guard !stopping else { throw DaemonTransportError.disconnected }
         return DaemonStatus(pid: getpid(), hasApp: clients.values.contains(.app),
-                            hasMenu: clients.values.contains(.management), embeddedCodex: CodexTransport.usesEmbedded(
-                                executable: nil, arguments: ["app-server", "--stdio"],
-                                environment: ProcessInfo.processInfo.environment))
+                            hasMenu: clients.values.contains(.management),
+                            embeddedCodex: (try? NativeCodexLibrary.bundled.get()) != nil)
     }
 
     /// Bind management's provider generation to the actual host process. This

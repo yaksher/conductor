@@ -241,7 +241,8 @@ struct DaemonEndpoint: Sendable {
 final class DaemonChannel: @unchecked Sendable {
     private let io: DispatchIO
     private let queue = DispatchQueue(label: "Conductor.daemon.channel")
-    private static let version: UInt32 = 0x43445401
+    // Reject older helpers before they can execute a request using a CLI backend.
+    private static let version: UInt32 = 0x43445402
     static let payloadLimit = 128 * 1024 * 1024
 
     init(_ fd: Int32) {

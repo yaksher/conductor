@@ -437,11 +437,11 @@ final class CodexTransportTests: XCTestCase {
         XCTAssertEqual(kill(pid_t(pid), 0), -1, "Orphaned group child still exists")
     }
 
-    func testInstalledCodexAccountReadOnly() async throws {
+    func testBundledCodexAccountReadOnly() async throws {
         guard ProcessInfo.processInfo.environment["CONDUCTOR_LIVE_CODEX"] == "1" else {
             throw XCTSkip("Set CONDUCTOR_LIVE_CODEX=1 to verify a local ChatGPT login.")
         }
-        let transport = CodexTransport()
+        let transport = liveCodexTransport()
         try await transport.start()
         let response = try await transport.call("account/read", params: ["refreshToken": false])
         await transport.stop()

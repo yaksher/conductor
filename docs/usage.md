@@ -14,7 +14,7 @@ Pending percentages are saved per project. While the project is running, Conduct
 
 ## Source and refresh behavior
 
-The installed Codex 0.178.0 app-server schema exposes account-wide `account/rateLimits/read` and sparse `account/rateLimits/updated` notifications. Conductor merges updates by bucket and window, retaining omitted values. It reads limits on connection and checks about every five minutes while the sidebar is active, or when a reset passes. It asks for `account/usage/read` daily counts when the panel opens, caching the result in memory for five minutes. Refresh requests both again. Older servers or some accounts may return no windows, no daily history, or an unsupported-method error. Each chart works independently.
+The bundled Codex 0.178.0 app-server schema exposes account-wide `account/rateLimits/read` and sparse `account/rateLimits/updated` notifications. Conductor merges updates by bucket and window, retaining omitted values. It reads limits on connection and checks about every five minutes while the sidebar is active, or when a reset passes. It asks for `account/usage/read` daily counts when the panel opens, caching the result in memory for five minutes. Refresh requests both again. Older servers or some accounts may return no windows, no daily history, or an unsupported-method error. Each chart works independently.
 
 ## Local storage
 

@@ -57,9 +57,7 @@ for executable in "$mac/ConductorMetal" "$mac/conductorctl" "$mac/ConductorHost"
 done
 
 identity="${CODE_SIGN_IDENTITY:--}"
-if [[ "${2:-}" == --embedded ]]; then
-    scripts/package-codex-bridge.sh "$app" "$mode" "$identity"
-fi
+scripts/package-codex-bridge.sh "$app" "$identity"
 codesign --force --sign "$identity" --identifier "$id.cli" "$mac/conductorctl"
 codesign --force --sign "$identity" --identifier "$id.host" "$mac/ConductorHost"
 codesign --force --sign "$identity" --identifier "$id.management" "$mac/ConductorManagement"

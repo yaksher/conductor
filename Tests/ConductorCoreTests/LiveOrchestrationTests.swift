@@ -12,7 +12,7 @@ final class LiveOrchestrationTests: XCTestCase {
         }
         let fixture = try ProjectFixture()
         defer { withExtendedLifetime(fixture) {} }
-        let engine = try await ProjectEngine.open(fixture.location)
+        let engine = try ProjectEngine(location: fixture.location, provider: { CodexProvider(transport: liveCodexTransport()) })
         do {
             try await engine.control(Agent.mainID, .pause)
             await engine.connect()
@@ -59,7 +59,7 @@ final class LiveOrchestrationTests: XCTestCase {
         }
         let fixture = try ProjectFixture()
         defer { withExtendedLifetime(fixture) {} }
-        let engine = try await ProjectEngine.open(fixture.location)
+        let engine = try ProjectEngine(location: fixture.location, provider: { CodexProvider(transport: liveCodexTransport()) })
         do {
             try await engine.control(Agent.mainID, .pause)
             await engine.connect()
@@ -108,7 +108,7 @@ final class LiveOrchestrationTests: XCTestCase {
         }
         let fixture = try ProjectFixture()
         defer { withExtendedLifetime(fixture) {} }
-        let client = CodexProvider()
+        let client = CodexProvider(transport: liveCodexTransport())
         let engine = try ProjectEngine(location: fixture.location, provider: { client })
         do {
             await engine.connect()

@@ -27,6 +27,17 @@ private extension ProjectEngine {
         print("initialize", start.duration(to: .now))
         let account = try await rpc.call("account/read", params: ["refreshToken": false])
         precondition(account["account"] == .null)
+        // Exercise the exact production side-chat envelope on a second handle.
+        let side = CodexTransport(overrides: SideChatRPC.overrides)
+        try await side.start()
+        let scoped = try await side.call("config/read", params: ["cwd": .string(cwd.path)])["config"]
+        precondition(scoped["history"]["persistence"] == "none" && scoped["web_search"] == "disabled")
+        precondition(scoped["features"]["code_mode"]["direct_only_tool_namespaces"] == ["conductor_side"])
+        precondition(scoped["features"]["shell_tool"] == false && scoped["agents"]["enabled"] == false)
+        await side.stop()
+        let regular = try await rpc.call("config/read", params: ["cwd": .string(cwd.path)])["config"]
+        precondition(regular["features"]["code_mode"]["direct_only_tool_namespaces"] != ["conductor_side"])
+        print("isolated side-chat configuration verified")
         let engine = try ProjectEngine(location: ProjectLocation(root: cwd, storage: home.appending(path: "state"))) {
             fatalError("no authenticated provider")
         }

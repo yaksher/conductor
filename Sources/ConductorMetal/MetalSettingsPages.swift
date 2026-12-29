@@ -209,7 +209,6 @@ extension MetalSettings {
         case .offline, .connecting: form.note("Connecting to local Codex…")
         case .ready: form.button("Refresh account") { [self] in perform { try await self.engine.refreshAccount() } }
         }
-        form.note("Conductor uses your existing local Codex sign-in. Only ChatGPT sessions can start turns. Account credentials are managed by Codex.")
-        if let binary = CodexTransport.findExecutable() { form.note(binary.path) }
+        form.note("The built-in Codex engine manages your local sign-in. Only ChatGPT sessions can start turns.")
     }
 }

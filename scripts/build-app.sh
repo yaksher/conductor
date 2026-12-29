@@ -30,9 +30,7 @@ iconutil -c icns -o "$resources/Conductor.icns" "$stage/Conductor.iconset"
 # Seal each nested executable before the outer app. By default use local
 # ad-hoc signatures, or supply one signing identity for the entire bundle.
 identity="${CODE_SIGN_IDENTITY:--}"
-if [[ "${2:-}" == --embedded ]]; then
-    scripts/package-codex-bridge.sh "$app" "$mode" "$identity"
-fi
+scripts/package-codex-bridge.sh "$app" "$identity"
 codesign --force --sign "$identity" --identifier local.conductor.desktop.cli "$mac/conductorctl"
 codesign --force --sign "$identity" --identifier local.conductor.desktop.host "$mac/ConductorHost"
 codesign --force --sign "$identity" --identifier local.conductor.desktop.management "$mac/ConductorManagement"

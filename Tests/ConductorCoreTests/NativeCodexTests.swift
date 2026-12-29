@@ -60,13 +60,11 @@ final class NativeCodexTests: XCTestCase {
     }
 
     func testSelectionAndLoader() throws {
-        let env = ["CONDUCTOR_CODEX_BACKEND": "embedded"]
         let path = try fixture(version: 2)
-        let args = ["app-server", "--stdio"]
-        XCTAssertTrue(CodexTransport.usesEmbedded(executable: nil, arguments: args, environment: env))
-        XCTAssertFalse(CodexTransport.usesEmbedded(executable: nil, arguments: args, environment: [:]))
-        XCTAssertFalse(CodexTransport.usesEmbedded(executable: path, arguments: args, environment: env))
-        XCTAssertFalse(CodexTransport.usesEmbedded(executable: nil, arguments: args + ["-c", "x"], environment: env))
+        XCTAssertTrue(CodexTransport().isEmbedded)
+        XCTAssertTrue(CodexTransport(validatingInitialAccount: true).isEmbedded)
+        XCTAssertTrue(CodexTransport(overrides: SideChatRPC.overrides).isEmbedded)
+        XCTAssertFalse(CodexTransport(executable: path).isEmbedded)
         XCTAssertThrowsError(try NativeCodexLibrary(executable: path, environment: [:]))
         let valid = try fixture()
         for key in ["OPENAI_API_KEY", "DYLD_LIBRARY_PATH"] {

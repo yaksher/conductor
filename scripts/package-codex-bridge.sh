@@ -1,9 +1,9 @@
 #!/bin/bash
-# Shared by both staged app builds. The default bundles do not need Rust.
+# Both Swift configurations share the optimized pinned Rust build.
 set -euo pipefail
 app="$1"
-mode="$2"
-identity="$3"
+mode=release
+identity="$2"
 bridge=".build/codex-bridge/$mode"
 scripts/build-codex-bridge.sh "$bridge" "$mode"
 frameworks="$app/Contents/Frameworks"
