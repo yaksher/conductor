@@ -111,6 +111,37 @@ final class MobileWebTests: XCTestCase {
     }
 
     @MainActor
+    func testPageHideDuringUncertainDisconnectBlocksAutomaticRestore() async throws {
+        for path in ["/logout", "/renew"] {
+            let (view, waitFor) = try await pairedPhone()
+            try await view.evaluateJavaScript("""
+                clearTimeout(pollTimer);
+                if ('\(path)' === '/renew') window.accessSeconds = accessUntil = 0;
+                const originalFetch = window.fetch;
+                window.fetch = async (route, options) => {
+                    if (route !== '\(path)') return originalFetch(route, options);
+                    await new Promise(resolve => window.releaseLostResponse = resolve);
+                    throw new TypeError("Response lost");
+                };
+                signOut().then(() => window.logoutSettled = true); void 0
+                """)
+            try await waitFor("window.releaseLostResponse")
+            try await view.evaluateJavaScript("""
+                window.dispatchEvent(new Event('pagehide'));
+                window.beforeRestore = calls.length;
+                releaseLostResponse(); void 0
+                """)
+            try await waitFor("window.logoutSettled")
+            try await view.evaluateJavaScript("start(); void 0")
+            try await waitFor("""
+                disconnected() && !deviceID && !snapshot && calls.length === window.beforeRestore &&
+                !document.querySelector('#pair').hidden &&
+                document.querySelector('#pair-error').textContent.includes('confirm revocation')
+                """)
+        }
+    }
+
+    @MainActor
     func testTwoTabsQueuedReplacementSurvivesStaleReadAndLogoutCleanup() async throws {
         for rejected in ["/api", "/logout"] {
             let store = WKWebsiteDataStore.nonPersistent()
@@ -142,6 +173,43 @@ final class MobileWebTests: XCTestCase {
             try await next.evaluateJavaScript("signOut(); void 0")
             try await waitNext("!deviceID && !localStorage.getItem('fixture-cookie') && !disconnected()")
         }
+    }
+
+    @MainActor
+    func testPageHideQueuedBeforeLogoutLockRespectsReplacement() async throws {
+        for replacement in [false, true] {
+            let (view, waitFor) = try await pairedPhone()
+            try await view.evaluateJavaScript("""
+                clearTimeout(pollTimer);
+                navigator.locks.request(sessionLock, () => new Promise(resolve => window.unlock = resolve));
+                void 0
+                """)
+            try await waitFor("window.unlock")
+            try await view.evaluateJavaScript("""
+                signOut().then(() => window.logoutSettled = true);
+                window.dispatchEvent(new Event('pagehide'));
+                if (\(replacement)) recordPairing(owner('replacement'));
+                unlock(); void 0
+                """)
+            try await waitFor("""
+                window.logoutSettled && !calls.some(c => ['/logout', '/forget'].includes(c.path)) &&
+                (\(replacement) ? sharedPairing() === owner('replacement') : disconnected())
+                """)
+        }
+    }
+
+    @MainActor
+    func testReadOnlyStorageWarnsBeforeDisconnecting() async throws {
+        let (view, waitFor) = try await pairedPhone()
+        try await view.evaluateJavaScript("""
+            Storage.prototype.setItem = () => { throw new DOMException("Full", "QuotaExceededError"); };
+            signOut(); void 0
+            """)
+        try await waitFor("""
+            !deviceID && !snapshot && document.querySelector('#pair-error').textContent.includes('Revoke this device on the Mac') &&
+            document.querySelector('#pair-error').textContent.includes('Clear this site') &&
+            sharedPairing() === owner('paired') && !calls.some(c => ['/logout', '/forget'].includes(c.path))
+            """)
     }
 
     @MainActor

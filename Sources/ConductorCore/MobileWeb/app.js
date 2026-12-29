@@ -56,6 +56,7 @@ const title = text => text === "todo" ? "To do" : text.charAt(0).toUpperCase() +
 const dateTime = time => new Date(time * 1000).toLocaleString([], {dateStyle:"short", timeStyle:"short"});
 const sessionLock = "conductor-mobile-session";
 const unconfirmed = "Couldn’t confirm revocation. Revoke this device on the Mac.";
+const clearSite = unconfirmed + " Clear this site’s data before using this browser again.";
 // The origin-wide Web Lock serializes cookie changes with this nonsecret
 // ownership record. Preserve the previous "1" marker for uncertain logout.
 const pairingState = "conductor-mobile-disconnected";
@@ -63,7 +64,9 @@ const owner = id => "device:" + id;
 function sharedPairing() {
   try { return localStorage.getItem(pairingState); } catch { return null; }
 }
-function disconnected() { return sharedPairing() === "1"; }
+function disconnected(state = sharedPairing()) {
+  return state === "1" || state?.startsWith("disconnect:") === true;
+}
 function recordPairing(state) {
   try {
     if (state === null) localStorage.removeItem(pairingState);
@@ -100,14 +103,15 @@ function notice(message) {
 // Each HTTP request gets a fresh nonce. Mutations are never retried automatically.
 class Rejected extends Error {}
 const browserRoutes = new Set(["/pair", "/session", "/renew", "/logout", "/forget", "/projects", "/api", "/api/images"]);
-async function post(path, data = {}, project, device = deviceID) {
+async function post(path, data = {}, project, device = deviceID, disconnectToken) {
   if (!browserRoutes.has(path)) throw new Rejected("Unavailable in the browser.");
   const current = generation;
   if (path !== "/forget") await waitForAttempt();
   if (generation !== current) throw new Error("Navigation changed");
   const shared = sharedPairing();
   if (path !== "/pair" && path !== "/forget" &&
-      (shared === "1" || (device && shared && shared !== owner(device)))) {
+      (disconnectToken ? shared !== disconnectToken :
+        disconnected(shared) || (device && shared && shared !== owner(device)))) {
     throw Object.assign(new Rejected(unconfirmed), {status:401});
   }
   const body = JSON.stringify(data);
@@ -117,7 +121,7 @@ async function post(path, data = {}, project, device = deviceID) {
   try {
     // A lost pair response may still replace the cookies. Invalidate any
     // previous owner's cleanup rights before dispatch, under the same lock.
-    if (path === "/pair" && !recordPairing(shared === "1" ? "1" : null)) {
+    if (path === "/pair" && !recordPairing(disconnected(shared) ? "1" : null)) {
       throw new Rejected("Allow site storage to pair safely across tabs.");
     }
     const response = await fetch(path, {
@@ -148,14 +152,14 @@ async function post(path, data = {}, project, device = deviceID) {
          !(result.durationHours > 0) || result.expires_in < 0 || (path !== "/session" && result.expires_in === 0))) {
       throw new Rejected("Invalid session response.");
     }
-    if (path === "/pair" || (path === "/session" && (!device || device === result.deviceID))) {
+    if (path === "/pair" || (path === "/session" && !disconnectToken && (!device || device === result.deviceID))) {
       recordPairing(owner(result.deviceID));
     }
     if (path === "/logout") {
       if (!result || Array.isArray(result) || typeof result !== "object" || Object.keys(result).length) {
         throw new Error("Missing logout confirmation");
       }
-      if (shared === owner(device)) recordPairing(null);
+      if (disconnectToken && sharedPairing() === disconnectToken) recordPairing(null);
     }
     if (path === "/pair" || path === "/renew" || (path === "/session" && result.expires_in === 0)) {
       // Stay inside the exclusive Web Lock until another tab can safely
@@ -173,8 +177,7 @@ async function post(path, data = {}, project, device = deviceID) {
 async function authorizedPost(path, data, project) {
   const current = generation;
   await ensureAccess();
-  const mode = path === "/logout" ? "exclusive" : "shared";
-  return navigator.locks.request(sessionLock, {mode}, () => {
+  return navigator.locks.request(sessionLock, {mode: "shared"}, () => {
     if (generation !== current) throw new Error("Navigation changed");
     return post(path, data, project);
   });
@@ -292,7 +295,7 @@ async function connect(pairing = false, scannedCode = "") {
     }
   }
 }
-function forgetPairing() {
+function forgetPairing(disconnectToken) {
   // HttpOnly cookies cannot be cleared by JavaScript. Suppress automatic
   // restore even offline, and ask the origin to expire both cookies without
   // repeating logout or attempting another credential check.
@@ -304,9 +307,9 @@ function forgetPairing() {
     // A different tab may have paired while this cleanup waited for the
     // lock. Without positive ownership, reset only this tab's local view.
     const shared = sharedPairing();
-    if (shared && shared !== owner(previous)) return;
+    if (shared && shared !== (disconnectToken || owner(previous))) return;
     if (!shared || !recordPairing("1")) {
-      pairError(unconfirmed + " Clear this site’s data before using this browser again.");
+      pairError(clearSite);
       return;
     }
     await post("/forget", {}, undefined, previous);
@@ -318,11 +321,35 @@ async function signOut() {
   const current = ++generation;
   dismiss();
   updateComposer();
+  const device = deviceID;
+  const token = "disconnect:" + device + ":" + crypto.randomUUID();
   try {
-    await authorizedPost("/logout");
+    await navigator.locks.request(sessionLock, async () => {
+      if (!device || sharedPairing() !== owner(device)) throw new Error("Pairing changed");
+      if (current !== generation) {
+        // A page restored from the back/forward cache may still have this
+        // lock request queued. Suppress restore without touching cookies.
+        recordPairing("1");
+        return;
+      }
+      // Persist intent before the first await. Even a lost renewal response
+      // or pagehide during logout must leave automatic restore disabled.
+      if (!recordPairing(token)) {
+        // Storage may still be readable when quota prevents writes.
+        showPair(clearSite);
+        return;
+      }
+      if (Date.now() + 60000 >= accessUntil) {
+        await rotateAccess(device, false, token);
+        if (current !== generation) throw new Error("Navigation changed");
+      }
+      await post("/logout", {}, undefined, device, token);
+    });
     if (current === generation) showPair("Disconnected. Use a new code to pair again.");
   } catch {
-    if (current === generation) forgetPairing();
+    // Only this operation knows the token. A stale tab cannot use a generic
+    // disconnected marker to erase a replacement pairing's cookies.
+    if (current === generation) forgetPairing(token);
   }
 }
 function setExpiry(response) {
@@ -346,23 +373,23 @@ async function ensureAccess(manual = false) {
   if (renewal) return renewal;
   if (!manual && Date.now() + 60000 < accessUntil) return;
   const device = deviceID;
-  const rotate = async () => {
-    if (device !== deviceID) return;
-    const session = await post("/session");
-    if (device !== deviceID) return;
-    if (session.deviceID !== device) return showPair("Pairing changed. Reload to reconnect.");
-    if (!manual && session.expires_in > 60) return setExpiry(session);
-    const response = await post("/renew");
-    if (device !== deviceID) return;
-    if (response.deviceID !== device) return forgetPairing();
-    setExpiry(response);
-  };
-  const pending = renewal = navigator.locks.request(sessionLock, rotate);
+  const pending = renewal = navigator.locks.request(sessionLock, () => rotateAccess(device, manual));
   try {
     await pending;
   } finally {
     if (renewal === pending) renewal = null;
   }
+}
+async function rotateAccess(device, manual, disconnectToken) {
+  if (device !== deviceID) return;
+  const session = await post("/session", {}, undefined, device, disconnectToken);
+  if (device !== deviceID) return;
+  if (session.deviceID !== device) return showPair("Pairing changed. Reload to reconnect.");
+  if (!manual && session.expires_in > 60) return setExpiry(session);
+  const response = await post("/renew", {}, undefined, device, disconnectToken);
+  if (device !== deviceID) return;
+  if (response.deviceID !== device) return forgetPairing();
+  setExpiry(response);
 }
 async function renewSession() {
   if (busy || !expiresAt) return;
