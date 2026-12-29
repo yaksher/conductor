@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-36716a97-ff0",
   "createdAt" : "2026-12-29T17:32:02.467Z",
   "dependencies" : [
     "rust-engine",
@@ -13,5 +14,5 @@
   "parentID" : "rust-agents",
   "status" : "todo",
   "title" : "Wait for native session cleanup before reuse",
-  "updatedAt" : "2026-12-29T17:32:02.468Z"
+  "updatedAt" : "2026-12-29T17:32:09.119Z"
 }
