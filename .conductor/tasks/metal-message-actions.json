@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-384d6dc0-a9f",
   "createdAt" : "2026-12-29T21:55:09.756Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "metal-message-controls",
   "status" : "todo",
   "title" : "Expose Edit and Delete on the Metal message action strip",
-  "updatedAt" : "2026-12-29T21:55:09.757Z"
+  "updatedAt" : "2026-12-29T21:55:10.257Z"
 }
