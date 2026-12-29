@@ -262,7 +262,7 @@ actor CodexProvider: InferenceProvider {
         ]
         if embedded {
             if settings.sandbox(for: agent) == .workspace {
-                params["runtimeWorkspaceRoots"] = [.string(config.directory.resolvingSymlinksInPath().path)]
+                params["runtimeWorkspaceRoots"] = [.string(physicalRoot(config.directory.path) ?? config.directory.path)]
                 // Legacy workspace-write config can also grant paths independently of runtime roots.
                 params["config"]["sandbox_workspace_write"] = ["writable_roots": []]
             }
@@ -278,12 +278,18 @@ actor CodexProvider: InferenceProvider {
         return params
     }
 
+    // Foundation may map /private/tmp and /private/var back to their symlinks.
+    private static func physicalRoot(_ path: String) -> String? {
+        guard path.hasPrefix("/"), !path.utf8.contains(0), let resolved = realpath(path, nil) else { return nil }
+        defer { free(resolved) }
+        return String(validatingUTF8: resolved)
+    }
+
     static func confirmsWorkspace(_ response: JSONValue, expected: String) -> Bool {
+        guard let root = physicalRoot(expected) else { return false }
         func matches(_ value: JSONValue) -> Bool {
-            guard let path = value.string, path.hasPrefix("/"), !path.utf8.contains(0),
-                  let resolved = realpath(path, nil) else { return false }
-            defer { free(resolved) }
-            return String(validatingUTF8: resolved)?.utf8.elementsEqual(expected.utf8) == true
+            guard let path = value.string.flatMap(physicalRoot) else { return false }
+            return path.utf8.elementsEqual(root.utf8)
         }
         guard matches(response["cwd"]), let roots = response["runtimeWorkspaceRoots"].array,
               roots.count == 1, matches(roots[0]) else { return false }
@@ -363,7 +369,7 @@ actor CodexProvider: InferenceProvider {
             "sandboxPolicy": sandbox
         ]
         if embedded, settings.sandbox(for: config.agent) == .workspace {
-            params["runtimeWorkspaceRoots"] = [.string(config.directory.resolvingSymlinksInPath().path)]
+            params["runtimeWorkspaceRoots"] = [.string(physicalRoot(config.directory.path) ?? config.directory.path)]
         }
         if let model = config.agent.model.model { params["model"] = .string(model) }
         config.agent.model.applySpeed(to: &params)

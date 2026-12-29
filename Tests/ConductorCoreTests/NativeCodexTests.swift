@@ -3,7 +3,7 @@ import XCTest
 @testable import ConductorCore
 
 final class NativeCodexTests: XCTestCase {
-    private func fixture(version: Int = 1) throws -> URL {
+    func fixture(version: Int = 1) throws -> URL {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let contents = root.appendingPathComponent("Test.app/Contents")
         let executable = contents.appendingPathComponent("MacOS/Test")
@@ -207,9 +207,13 @@ final class NativeCodexTests: XCTestCase {
         else if ([m isEqual:@"project/list"]) result = @{@"data":@[]};
         else if ([m isEqual:@"project/create"]) result = @{@"project":@{@"id":@"project", @"roots":p[@"roots"]}};
         else if ([m isEqual:@"thread/start"]) {
-            result = @{@"modelProvider":@"openai", @"cwd":p[@"cwd"],
+            NSArray *roots = [mode[i] isEqual:@"extraRoot"] ? @[p[@"cwd"], @"/"] : p[@"runtimeWorkspaceRoots"];
+            result = @{@"modelProvider":@"openai", @"cwd":p[@"cwd"], @"runtimeWorkspaceRoots":roots ?: @[],
+                       @"sandbox":@{@"type":@"workspaceWrite", @"writableRoots":@[]},
                        @"thread":@{@"id":@"thread", @"ephemeral":@YES, @"projectId":@"project"}};
-        } else if (mode[i] && [m isEqual:@"turn/start"]) {
+        } else if ([m isEqual:@"thread/unsubscribe"]) mode[i] = @"unsubscribed";
+        else if ([m isEqual:@"lastMode"]) result = mode[i];
+        else if (mode[i] && [m isEqual:@"turn/start"]) {
             if ([mode[i] isEqual:@"start"]) return conductor_codex_close(i);
             result = @{@"turn":@{@"id":@"active"}};
         } else if (mode[i] && [m isEqual:@"turn/steer"]) {
