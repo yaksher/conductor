@@ -33,9 +33,11 @@ The demo uses a synthetic conversation with 10,000 messages. Try scrolling away 
 
 ## Switch from the standard app
 
-On the first launch of the bundled app, Conductor copies compatible preferences from the standard edition. Demo and benchmark runs skip this step. The standard app’s preferences stay intact. Existing choices in the Metal edition take priority, including history-only projects. Recent projects from both editions appear together, with existing Metal entries first. Removing a project or clearing an imported preference later is permanent unless you add it again.
+The bundled Metal app reads and writes Standard’s recent and hidden projects, appearance, new-project prompts and turn limits, sidebar width, chat expansion, widget rail layout, human chat read counts and per-project **For You** or **Full Stream** selection. Switch back to Metal or open the project picker to refresh the list. Demo and benchmark runs use separate preferences.
 
-The transfer includes appearance, new-project prompts and turn limits, sidebar width, chat expansion, widget rail layout, human chat read counts, and the main window position when available. Each project remembers its own **For You** or **Full Stream** selection. Compatible local reading positions reopen at the saved message. Pixel offsets and ambiguous last-message bookmarks are skipped.
+Standard’s recent projects appear first. Selecting one opens it live, even if you previously browsed its history. Metal keeps additional local projects and history entries. Use **File → Browse History…** to read a snapshot without opening a live session. Metal skips automatic live attachment for saved history entries until you open them live.
+
+On first launch, Metal imports the main window position and compatible local reading positions. Pixel offsets and ambiguous last-message bookmarks are skipped. Window and reading positions then stay local to Metal.
 
 Both editions already use the same project settings, journals and usage history. The transfer does not copy credentials, device access, approvals, widget trust, active sessions or login item registration. Review background operation separately for this copy of Conductor.
 

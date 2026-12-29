@@ -76,8 +76,15 @@ struct MetalProjectPickerModel {
 }
 
 extension Desktop {
+    func refreshProjectList() {
+        let listing = MetalPreferenceImport.listing(shared: sharedPreferences, local: preferences,
+                                                   sessions: Array(projects.sessions.keys))
+        view.recent = listing.recent
+        historyPaths = listing.history
+    }
+
     var pickerModel: MetalProjectPickerModel {
-        var seen = Set(preferences.stringArray(forKey: "hiddenProjects") ?? [])
+        var seen = Set(sharedPreferences.stringArray(forKey: "hiddenProjects") ?? [])
         let paths = (view.recent + projects.sessions.keys.sorted()).filter { seen.insert($0).inserted }
         return MetalProjectPickerModel(paths: paths, history: historyPaths, current: location?.id,
                                        live: engine != nil, widgets: engine != nil && view.localWidgets ? view.snapshot.state.widgets ?? [] : nil,
@@ -87,6 +94,7 @@ extension Desktop {
     func toggleProjectPicker() {
         if let picker = view.projectPicker { return picker.dismiss() }
         guard window.attachedSheet == nil else { return }
+        refreshProjectList()
         let picker = MetalProjectPicker(model: pickerModel) { [weak self] command in
             guard let self, !view.loading else { return }
             switch command {
@@ -104,13 +112,17 @@ extension Desktop {
     }
 
     func forgetProject(_ path: String) {
-        var hidden = Set(preferences.stringArray(forKey: "hiddenProjects") ?? [])
+        var hidden = Set(sharedPreferences.stringArray(forKey: "hiddenProjects") ?? [])
         hidden.insert(path)
-        preferences.set(hidden.sorted(), forKey: "hiddenProjects")
+        sharedPreferences.set(hidden.sorted(), forKey: "hiddenProjects")
         view.recent.removeAll { $0 == path }
         historyPaths.remove(path)
-        preferences.set(view.recent, forKey: "metal.recent")
-        preferences.set(historyPaths.sorted(), forKey: "metal.history")
+        for (store, key) in [(sharedPreferences, "recentProjects"), (preferences, "metal.recent")] {
+            let recent = store.stringArray(forKey: key) ?? []
+            store.set(recent.filter { $0 != path }, forKey: key)
+        }
+        let markers = preferences.stringArray(forKey: "metal.history") ?? []
+        preferences.set(markers.filter { $0 != path }, forKey: "metal.history")
         view.refresh()
     }
 }

@@ -100,6 +100,9 @@ import ConductorCore
     private var notice: Task<Void, Never>?
     var historyPaths = Set<String>()
     var preferences = UserDefaults.standard
+    var sharedPreferences: UserDefaults {
+        preferences === UserDefaults.standard ? MetalPreferenceImport.shared : preferences
+    }
 
     static func makeWindow(for view: Surface) -> NSWindow {
         let window = NSWindow(contentRect: view.frame,
@@ -125,11 +128,10 @@ import ConductorCore
         window.center()
         window.setFrameAutosaveName("ConductorMetalWindow")
 
-        view.recent = preferences.stringArray(forKey: "metal.recent") ?? []
-        historyPaths = Set(preferences.stringArray(forKey: "metal.history") ?? [])
+        refreshProjectList()
         view.filtered = !preferences.bool(forKey: "metal.fullStream")
         view.sidebar = !preferences.bool(forKey: "metal.hideSidebar")
-        if let width = preferences.object(forKey: "metal.sidebarWidth") as? Double {
+        if let width = sharedPreferences.object(forKey: "sidebarWidth") as? Double {
             view.sidebarWidth = min(355, max(209, width))
         }
         view.action = { [weak self] in self?.handle($0) }
@@ -181,7 +183,27 @@ import ConductorCore
 
     func windowDidResignKey(_ notification: Notification) { view.projectPicker?.dismiss() }
 
-    func windowDidBecomeKey(_ notification: Notification) { view.refresh() }
+    func windowDidBecomeKey(_ notification: Notification) {
+        refreshProjectList()
+        let shared = sharedPreferences
+        MetalSettingsDefaults.applyAppearance(defaults: shared)
+        let width = shared.object(forKey: "sidebarWidth") as? Double ?? 244
+        view.sidebarWidth = min(355, max(209, width))
+        let expanded = shared.object(forKey: "humanChatExpanded") as? Bool ?? true
+        if view.human.expanded != expanded { view.human.expanded = expanded }
+        if let location {
+            view.rail.requested = WidgetRail(projectID: view.widgetProjectID).requested
+            let filtered = MetalPreferenceImport.filtered(project: location.id, defaults: shared)
+            if view.filtered != filtered {
+                saveReadingPosition()
+                view.canvas.selection.clear()
+                view.filtered = filtered
+                prepareReadingPosition()
+                session?.reload()
+            }
+        }
+        view.refresh()
+    }
 
     func handle(_ action: Action) {
         guard !view.loading else { return }
@@ -259,7 +281,7 @@ import ConductorCore
             view.filtered.toggle()
             prepareReadingPosition()
             if let location {
-                preferences.set(view.filtered ? "forYou" : "fullStream", forKey: "conductorStream." + location.id)
+                sharedPreferences.set(view.filtered ? "forYou" : "fullStream", forKey: "conductorStream." + location.id)
             }
             session?.reload()
         case .latest: if view.page == .thread { restoringAnchor = nil; view.items.latest(); view.refresh() }
@@ -318,16 +340,25 @@ import ConductorCore
     }
 
     private func remember(_ folder: ProjectLocation, history: Bool) {
-        if let hidden = preferences.stringArray(forKey: "hiddenProjects"), hidden.contains(folder.id) {
-            preferences.set(hidden.filter { $0 != folder.id }, forKey: "hiddenProjects")
+        let shared = sharedPreferences
+        let path = folder.id
+        if !history, let hidden = shared.stringArray(forKey: "hiddenProjects"), hidden.contains(path) {
+            shared.set(hidden.filter { $0 != path }, forKey: "hiddenProjects")
         }
-        // Keep both editions’ recent projects through the first automatic reopen.
-        let capacity = max(12, view.recent.count)
-        view.recent = [folder.id] + view.recent.filter { $0 != folder.id }.prefix(capacity-1)
-        if history { historyPaths.insert(folder.id) } else { historyPaths.remove(folder.id) }
-        historyPaths.formIntersection(view.recent)
-        preferences.set(view.recent, forKey: "metal.recent")
-        preferences.set(Array(historyPaths), forKey: "metal.history")
+        var extras = preferences.stringArray(forKey: "metal.recent") ?? []
+        extras.removeAll { $0 == path }
+        var markers = Set(preferences.stringArray(forKey: "metal.history") ?? [])
+        if history {
+            extras.insert(path, at: 0)
+            markers.insert(path)
+        } else {
+            let recent = shared.stringArray(forKey: "recentProjects") ?? []
+            shared.set([path] + recent.filter { $0 != path }.prefix(11), forKey: "recentProjects")
+            markers.remove(path)
+        }
+        preferences.set(extras, forKey: "metal.recent")
+        preferences.set(markers.sorted(), forKey: "metal.history")
+        refreshProjectList()
     }
 
     func switchProject(_ next: ProjectLocation?, history: Bool = false) {
@@ -394,7 +425,7 @@ import ConductorCore
                 notice?.cancel()
                 if let next, let candidate {
                     view.projectName = next.name
-                    view.filtered = MetalPreferenceImport.filtered(project: next.id, defaults: preferences)
+                    view.filtered = MetalPreferenceImport.filtered(project: next.id, defaults: sharedPreferences)
                     remember(next, history: view.preview)
                     prepareReadingPosition()
                     candidate.start(snapshot)

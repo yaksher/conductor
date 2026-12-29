@@ -1,14 +1,25 @@
 import Foundation
 import ConductorCore
 
-/// Copy compatible UI preferences once. Never add the other app's domain to the
-/// search list: forgotten projects and cleared settings must stay cleared.
+/// Use the Standard suite directly for compatible keys. The Metal domain
+/// retains its own window, reading positions, history and security grants.
 enum MetalPreferenceImport {
+    static let standardDomain = "local.conductor.desktop"
+    static var shared: UserDefaults {
+        sharedDefaults(bundleID: Bundle.main.bundleIdentifier, arguments: CommandLine.arguments)
+    }
+
+    static func sharedDefaults(bundleID: String?, arguments: [String], domain: String = standardDomain) -> UserDefaults {
+        guard bundleID == "local.conductor.metal", !arguments.contains("--demo"),
+              !arguments.contains("--benchmark") else { return .standard }
+        return UserDefaults(suiteName: domain) ?? .standard
+    }
+
     static let versionKey = "metal.desktopImportVersion"
     static let frameKey = "NSWindow Frame ConductorMetalWindow"
 
     static func onLaunch(bundleID: String?, arguments: [String], defaults: UserDefaults = .standard,
-                         sourceDomain: String = "local.conductor.desktop") {
+                         sourceDomain: String = standardDomain) {
         guard bundleID == "local.conductor.metal",
               !arguments.contains("--demo"), !arguments.contains("--benchmark"),
               defaults.integer(forKey: versionKey) < 1 else { return }
@@ -17,53 +28,13 @@ enum MetalPreferenceImport {
             if defaults.object(forKey: key) == nil { defaults.set(value, forKey: key) }
         }
 
-        if let mode = source["appAppearance"] as? String, ["system", "light", "dark"].contains(mode) {
-            inherit("appAppearance", mode)
-        } else if source["appAppearance"] == nil, source["recentProjects"] is [String] {
-            // SwiftUI's implicit default is System. A brand-new install keeps Dark.
-            inherit("appAppearance", "system")
-        }
-        for key in MetalSettingsDefaults.keys {
-            if let value = integer(source[key]), ProjectSettings.workerLimitRange.contains(value) { inherit(key, value) }
-        }
-        if let data = source["newProjectPrompts"] as? Data,
-           let library = try? JSONDecoder().decode(PromptLibrary.self, from: data),
-           (try? library.validate()) != nil, let validated = try? JSONEncoder().encode(library) {
-            inherit("newProjectPrompts", validated)
-        }
-        if let width = number(source["sidebarWidth"])?.doubleValue, (209...355).contains(width) {
-            inherit("metal.sidebarWidth", width)
-        }
-        if let expanded = source["humanChatExpanded"] as? NSNumber, CFGetTypeID(expanded) == CFBooleanGetTypeID() {
-            inherit("humanChatExpanded", expanded.boolValue)
-        }
         if let frame = source["NSWindow Frame project"] as? String, validFrame(frame) {
             inherit(frameKey, frame)
         }
 
-        let local = defaults.stringArray(forKey: "metal.recent") ?? []
-        let hidden = Set(defaults.stringArray(forKey: "hiddenProjects") ?? [])
-        let forgotten = Set(paths(source["hiddenProjects"])).subtracting(local)
-        let excluded = hidden.union(forgotten)
-        if excluded != hidden { defaults.set(excluded.sorted(), forKey: "hiddenProjects") }
-        var seen = excluded
-        let recent = (local + paths(source["recentProjects"]).prefix(12)).filter { seen.insert($0).inserted }
-        if recent != local { defaults.set(recent, forKey: "metal.recent") }
-        // Standard has no history-only mode. Leave Metal's history set intact.
-        let hasGlobalStream = defaults.object(forKey: "metal.fullStream") != nil
         for (key, value) in source {
-            if key.hasPrefix("widgetRail."), validPath(key.dropFirst("widgetRail.".count)),
-               let mode = integer(value), WidgetRail.Mode(rawValue: mode) != nil {
-                inherit(key, mode)
-            } else if key.hasPrefix("humanChatRead."), validCursor(key),
-                      let sequence = integer(value), sequence >= 0 {
-                inherit(key, sequence)
-            } else if key.hasPrefix("conductorStream."), !hasGlobalStream,
-                      validPath(key.dropFirst("conductorStream.".count)),
-                      let mode = value as? String, mode == "fullStream" || mode == "forYou" {
-                inherit(key, mode)
-            } else if key.hasPrefix("readPosition."), let data = value as? Data,
-                      let (destination, position) = anchor(key, data: data) {
+            if key.hasPrefix("readPosition."), let data = value as? Data,
+               let (destination, position) = anchor(key, data: data) {
                 inherit(destination, position)
             }
         }
@@ -78,14 +49,25 @@ enum MetalPreferenceImport {
         }
     }
 
-    private static func number(_ value: Any?) -> NSNumber? {
-        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
-        return number
+    struct Listing {
+        let recent: [String]
+        let history: Set<String>
     }
 
-    private static func integer(_ value: Any?) -> Int? {
-        guard let number = number(value) else { return nil }
-        return Int(exactly: number)
+    static func listing(shared: UserDefaults, local: UserDefaults, sessions: [String]) -> Listing {
+        let hidden = Set(paths(shared.array(forKey: "hiddenProjects")))
+        let live = paths(shared.array(forKey: "recentProjects"))
+        // Retire legacy copies once Standard owns a path so a subsequent
+        // removal in Standard cannot resurrect it from the old import.
+        let owned = hidden.union(live)
+        let legacy = paths(local.array(forKey: "metal.recent"))
+        let extras = legacy.filter { !owned.contains($0) }
+        if extras != legacy { local.set(extras, forKey: "metal.recent") }
+        var seen = hidden
+        let recent = (live + extras + sessions.sorted()).filter { seen.insert($0).inserted }
+        let history = Set(paths(local.array(forKey: "metal.history")))
+            .intersection(extras).subtracting(sessions)
+        return Listing(recent: recent, history: history)
     }
 
     private static func validPath(_ path: Substring) -> Bool {
@@ -103,21 +85,6 @@ enum MetalPreferenceImport {
         let values = fields.compactMap { Int($0) }
         return fields.count == 8 && values.count == 8 && values.allSatisfy { (-100000...100000).contains($0) }
             && values[2] >= 650 && values[3] >= 560 && values[6] > 0 && values[7] > 0
-    }
-
-    // Both editions encode project, chat scope, machine and channel as UTF-8
-    // length-prefixed strings. Preserve the complete key, including the scope.
-    private static func validCursor(_ key: String) -> Bool {
-        var bytes = key.dropFirst("humanChatRead.".count).utf8[...]
-        for index in 0..<4 {
-            guard let colon = bytes.firstIndex(of: 58),
-                  let count = Int(String(decoding: bytes[..<colon], as: UTF8.self)), count > 0 else { return false }
-            bytes = bytes[bytes.index(after: colon)...]
-            guard count <= bytes.count, let part = String(bytes: bytes.prefix(count), encoding: .utf8),
-                  index != 0 || validPath(part[...]) else { return false }
-            bytes = bytes.dropFirst(count)
-        }
-        return bytes.isEmpty
     }
 
     private struct SavedPosition: Decodable {

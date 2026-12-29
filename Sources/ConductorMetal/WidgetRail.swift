@@ -32,14 +32,14 @@ struct WidgetRail {
 
     init(projectID: String?) {
         key = projectID.map { "widgetRail." + $0 }
-        if let key, let value = UserDefaults.standard.object(forKey: key) as? Int {
+        if let key, let value = MetalPreferenceImport.shared.object(forKey: key) as? Int {
             requested = Mode(rawValue: value)
         }
     }
 
     mutating func choose(_ value: Mode?) {
         requested = value
-        if let key { UserDefaults.standard.set(value?.rawValue, forKey: key) }
+        if let key { MetalPreferenceImport.shared.set(value?.rawValue, forKey: key) }
     }
 
     func control(at point: CGPoint) -> Control? {

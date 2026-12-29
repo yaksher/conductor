@@ -4,7 +4,7 @@ import ConductorCore
 @testable import ConductorMetal
 
 final class MetalSettingsDraftTests: XCTestCase {
-    @MainActor func testDarkDefaultPreservesExplicitAppearance() throws {
+    @MainActor func testSystemDefaultPreservesExplicitAppearance() throws {
         let app = NSApplication.shared
         let original = app.appearance
         let suite = UUID().uuidString
@@ -14,7 +14,7 @@ final class MetalSettingsDraftTests: XCTestCase {
             defaults.removePersistentDomain(forName: suite)
         }
         MetalSettingsDefaults.applyAppearance(defaults: defaults)
-        XCTAssertEqual(app.appearance?.name, .darkAqua)
+        XCTAssertNil(app.appearance)
         XCTAssertNil(defaults.string(forKey: "appAppearance"))
         for mode in ["system", "light", "dark"] {
             defaults.set(mode, forKey: "appAppearance")

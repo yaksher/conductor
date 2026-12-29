@@ -10,14 +10,7 @@ extension Desktop {
             menu.add("Open") { [self] in handle(.recent(path)) }
             menu.add("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
             menu.add("Remove from Recent") { [self] in
-                view.recent.removeAll { $0 == path }
-                historyPaths.remove(path)
-                var hidden = Set(preferences.stringArray(forKey: "hiddenProjects") ?? [])
-                hidden.insert(path)
-                preferences.set(hidden.sorted(), forKey: "hiddenProjects")
-                preferences.set(view.recent, forKey: "metal.recent")
-                preferences.set(Array(historyPaths), forKey: "metal.history")
-                view.refresh()
+                forgetProject(path)
             }
         case .thread(let id):
             guard let agent = view.snapshot.state.agents[id], view.snapshot.permitsSearch(in: id) else { return }

@@ -152,6 +152,7 @@ final class MetalAppearanceTests: XCTestCase {
         let suite = UUID().uuidString
         desktop.preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { desktop.preferences.removePersistentDomain(forName: suite) }
+        desktop.preferences.set(surface.recent, forKey: "metal.recent")
         let removed = surface.recent[4]
         desktop.historyPaths.insert(removed)
         // Exercise the actual action list without relying on a key window or stealing focus.

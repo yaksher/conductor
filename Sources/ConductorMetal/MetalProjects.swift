@@ -93,23 +93,25 @@ import Foundation
         else { await session.shutdown() }
     }
 
-    func restore(_ desktop: Desktop, selectRecent: Bool = true) {
+    func restore(_ desktop: Desktop, selectRecent: Bool = true,
+                 openProjects: @escaping @MainActor () async throws -> [String] = { try await DaemonRuntime.openProjects() }) {
         guard !stopped, !restoring else { return }
         restoreIncomplete = false
         restoration = Task {
             defer { restoration = nil }
             do {
-                let paths = try await DaemonRuntime.openProjects()
-                let hidden = Set(desktop.preferences.stringArray(forKey: "hiddenProjects") ?? [])
+                let paths = try await openProjects()
+                // Only an explicit live selection may promote a history entry
+                // to a subscription, even if Standard already hosts it.
+                let history = Set(desktop.preferences.stringArray(forKey: "metal.history") ?? [])
                 var failures = [String]()
-                for path in paths {
+                for path in paths where !history.contains(path) {
                     try Task.checkCancellation()
                     let url = URL(fileURLWithPath: path, isDirectory: true)
                     do {
                         let location = await Task.detached { ProjectLocation(root: url) }.value
                         guard location.id == path else { throw ConductorError("The folder points to a different project.") }
                         _ = try await open(desktop, location: location, history: false)
-                        if !hidden.contains(path), !desktop.view.recent.contains(path) { desktop.view.recent.append(path) }
                     } catch { failures.append("\(url.lastPathComponent) — \(error.localizedDescription)") }
                 }
                 try Task.checkCancellation()
@@ -117,13 +119,14 @@ import Foundation
                     restoreIncomplete = true
                     desktop.notify(failures.joined(separator: "\n"))
                 }
+                desktop.refreshProjectList()
                 desktop.view.refresh()
                 guard selectRecent, desktop.session == nil, !desktop.view.loading else { return }
-                if let path = desktop.view.recent.first(where: { sessions[$0] != nil && !hidden.contains($0) }) {
+                if let path = desktop.view.recent.first(where: { sessions[$0] != nil && !history.contains($0) }) {
                     desktop.openFolder(URL(fileURLWithPath: path), history: false)
                 } else if paths.isEmpty, let path = desktop.view.recent.first,
                           FileManager.default.fileExists(atPath: path) {
-                    desktop.openFolder(URL(fileURLWithPath: path), history: desktop.historyPaths.contains(path))
+                    desktop.openFolder(URL(fileURLWithPath: path), history: history.contains(path))
                 }
             } catch {
                 guard !Task.isCancelled else { return }

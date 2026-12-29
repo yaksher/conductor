@@ -11,7 +11,7 @@ extension Desktop {
         MetalSettings(self, engine, page).present()
     }
 
-    func showGlobalSettings() { MetalSettingsGlobal(preferences: preferences).present(window) }
+    func showGlobalSettings() { MetalSettingsGlobal(preferences: sharedPreferences).present(window) }
 }
 
 @MainActor final class MetalSettings: NSObject {
@@ -101,7 +101,7 @@ extension Desktop {
         if page == .prompts {
             let editor = MetalPromptEditor(library: draft.settings.prompts, standing: draft.settings.instructions,
                                            role: role, selectedID: promptID,
-                                           savedDefaults: MetalPromptDefaults.load(from: desktop.preferences)) { [weak self] library in
+                                           savedDefaults: MetalPromptDefaults.load(from: desktop.sharedPreferences)) { [weak self] library in
                 self?.draft.settings.prompts = library
                 self?.update()
             }
@@ -156,7 +156,7 @@ extension Desktop {
     private func save() {
         perform {
             guard self.desktop.engine === self.engine else { throw ConductorError("This project is no longer open.") }
-            let done = try await self.draft.save(defaults: self.desktop.preferences) { proposed, initial in
+            let done = try await self.draft.save(defaults: self.desktop.sharedPreferences) { proposed, initial in
                 try proposed.prompts.validate(standingInstructions: proposed.instructions)
                 try await self.engine.configure(proposed, replacing: initial)
             }

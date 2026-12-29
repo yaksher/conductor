@@ -12,8 +12,8 @@ enum MetalHumanAction {
     var primary: String?
     var split: String?
     weak var sheet: Dialog?
-    var expanded = UserDefaults.standard.object(forKey: "humanChatExpanded") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(expanded, forKey: "humanChatExpanded") }
+    var expanded = MetalPreferenceImport.shared.object(forKey: "humanChatExpanded") as? Bool ?? true {
+        didSet { MetalPreferenceImport.shared.set(expanded, forKey: "humanChatExpanded") }
     }
     var unsentDraftCount: Int { directory?.unsentDraftCount ?? 0 }
     private var visible = [MetalHumanConversation]()
@@ -46,7 +46,7 @@ enum MetalHumanAction {
         guard let client, view.snapshot.humanChat != nil else { return }
         if directory == nil {
             self.client = client
-            directory = MetalHumanSessions(client: client, preferences: .standard)
+            directory = MetalHumanSessions(client: client, preferences: MetalPreferenceImport.shared)
             directory?.changed = { [weak view] in view?.refresh() }
         }
         directory?.update(view.snapshot, resync: resync)

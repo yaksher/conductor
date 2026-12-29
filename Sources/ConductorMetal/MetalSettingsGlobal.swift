@@ -12,7 +12,7 @@ import ServiceManagement
     private var edited: [String]
     private var watch: Task<Void, Never>?
 
-    init(background: BackgroundMode? = nil, preferences: UserDefaults = .standard) {
+    init(background: BackgroundMode? = nil, preferences: UserDefaults = MetalPreferenceImport.shared) {
         self.background = background ?? .shared
         self.preferences = preferences
         let values = MetalSettingsDefaults.limits(defaults: preferences)

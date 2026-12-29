@@ -306,7 +306,7 @@ final class Input: NSTextView {
         }
         if sidebarDrag != nil {
             sidebarDrag = nil
-            UserDefaults.standard.set(sidebarWidth, forKey: "metal.sidebarWidth")
+            MetalPreferenceImport.shared.set(sidebarWidth, forKey: "sidebarWidth")
             refresh()
             return
         }

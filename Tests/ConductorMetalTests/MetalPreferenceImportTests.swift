@@ -20,75 +20,57 @@ final class MetalPreferenceImportTests: XCTestCase {
         MetalPreferenceImport.onLaunch(bundleID: id, arguments: args, defaults: defaults, sourceDomain: source)
     }
 
-    func testImportAndNoResurrection() throws {
-        let cursor = "humanChatRead." + [project, "scope:team", "host", "general"].map { "\($0.utf8.count):\($0)" }.joined()
-        let frame = "660 295 1240 820 0 0 2560 1410 "
-        var library = PromptLibrary()
-        library.add(.init(name: "Planning", text: "Review the requirements."), to: [.conductor])
-        let values: [String: Any] = [
-            "appAppearance": "light", "newProjectPrompts": try JSONEncoder().encode(library),
-            "defaultMaxWorkers": 18, "defaultMaxCoordinators": 6, "defaultMaxSubagents": 11,
-            "sidebarWidth": 274.25, "humanChatExpanded": false, cursor: 72, "widgetRail."+project: 2,
-            "NSWindow Frame project": frame, "recentProjects": [project, other, "/Hidden", "/Removed", project],
-            "hiddenProjects": ["/Hidden"], "conductorStream."+project: "fullStream",
-            "backgroundEnabled": true, "mobileGrants": ["example"], "widgetTrust."+project: true,
-            "unknown": "private"
-        ]
-        defaults.setPersistentDomain(values, forName: source)
-        defaults.set([other], forKey: "metal.recent")
-        defaults.set([other], forKey: "metal.history")
-        defaults.set(["/Removed"], forKey: "hiddenProjects")
-        defaults.set(4, forKey: "defaultMaxCoordinators")
-        for flag in ["--demo", "--benchmark"] { launch([flag]) }
+    func testSharedPreferencesRemainLiveAfterMigration() throws {
+        let standard = try XCTUnwrap(UserDefaults(suiteName: source))
+        let shared = MetalPreferenceImport.sharedDefaults(bundleID: "local.conductor.metal", arguments: [], domain: source)
+        for flag in ["--demo", "--benchmark"] {
+            XCTAssertTrue(MetalPreferenceImport.sharedDefaults(bundleID: "local.conductor.metal",
+                                                               arguments: [flag], domain: source) === UserDefaults.standard)
+            launch([flag])
+        }
         launch(id: nil)
         launch(id: "local.conductor.desktop")
         XCTAssertNil(defaults.object(forKey: MetalPreferenceImport.versionKey))
+        let frame = "660 295 1240 820 0 0 2560 1410 "
+        standard.set(frame, forKey: "NSWindow Frame project")
+        standard.set("light", forKey: "appAppearance")
+        standard.set(18, forKey: "defaultMaxWorkers")
+        standard.set(true, forKey: "widgetTrust."+project)
+        defaults.set("dark", forKey: "appAppearance")
         launch()
-        XCTAssertEqual(defaults.integer(forKey: MetalPreferenceImport.versionKey), 1)
-        XCTAssertEqual(MetalSettingsDefaults.appearance(defaults: defaults), "light")
-        XCTAssertEqual(MetalPromptDefaults.load(from: defaults), library)
-        let limits = MetalSettingsDefaults.limits(defaults: defaults)
-        XCTAssertEqual([limits.workers, limits.coordinators, limits.subagents], [18, 4, 11])
-        XCTAssertEqual(defaults.double(forKey: "metal.sidebarWidth"), 274.25)
-        XCTAssertEqual(defaults.object(forKey: "humanChatExpanded") as? Bool, false)
-        XCTAssertEqual(defaults.integer(forKey: cursor), 72)
-        XCTAssertEqual(defaults.integer(forKey: "widgetRail."+project), 2)
         XCTAssertEqual(defaults.string(forKey: MetalPreferenceImport.frameKey), frame)
-        XCTAssertEqual(defaults.stringArray(forKey: "metal.recent"), [other, project])
-        XCTAssertEqual(defaults.stringArray(forKey: "metal.history"), [other])
-        XCTAssertEqual(defaults.stringArray(forKey: "hiddenProjects"), ["/Hidden", "/Removed"])
-        XCTAssertFalse(MetalPreferenceImport.filtered(project: project, defaults: defaults))
-        XCTAssertTrue(MetalPreferenceImport.filtered(project: other, defaults: defaults))
-        for key in ["backgroundEnabled", "mobileGrants", "widgetTrust."+project, "unknown", "recentProjects"] {
-            XCTAssertNil(defaults.object(forKey: key))
-        }
-        XCTAssertTrue(try XCTUnwrap(defaults.persistentDomain(forName: source)) as NSDictionary == values as NSDictionary)
-        defaults.set([], forKey: "metal.recent")
-        defaults.removeObject(forKey: "newProjectPrompts")
-        defaults.setPersistentDomain(["recentProjects": ["/Later"], "appAppearance": "dark"], forName: source)
-        launch()
-        XCTAssertEqual(defaults.stringArray(forKey: "metal.recent"), [])
-        XCTAssertNil(MetalPromptDefaults.load(from: defaults))
-        XCTAssertEqual(MetalSettingsDefaults.appearance(defaults: defaults), "light")
+        XCTAssertNil(defaults.object(forKey: "widgetTrust."+project))
+        XCTAssertEqual(MetalSettingsDefaults.appearance(defaults: shared), "light")
+        XCTAssertEqual(MetalSettingsDefaults.limits(defaults: shared).workers, 18)
+        standard.set("system", forKey: "appAppearance")
+        standard.set(12, forKey: "defaultMaxWorkers")
+        XCTAssertEqual(MetalSettingsDefaults.appearance(defaults: shared), "system")
+        XCTAssertEqual(MetalSettingsDefaults.limits(defaults: shared).workers, 12)
+        var library = PromptLibrary()
+        library.add(.init(name: "Planning", text: "Review the requirements."), to: [.conductor])
+        try MetalPromptDefaults.save(library, to: shared)
+        XCTAssertEqual(MetalPromptDefaults.load(from: standard), library)
+        standard.removeObject(forKey: "newProjectPrompts")
+        XCTAssertNil(MetalPromptDefaults.load(from: shared))
+        XCTAssertEqual(defaults.string(forKey: "appAppearance"), "dark")
     }
 
-    func testMalformedValuesAndPriorOverrides() throws {
-        var invalid = PromptLibrary()
-        invalid.add(.init(name: "", text: ""))
-        defaults.setPersistentDomain([
-            "appAppearance": "unknown", "defaultMaxWorkers": true, "defaultMaxCoordinators": 1.5,
-            "defaultMaxSubagents": 65, "newProjectPrompts": try JSONEncoder().encode(invalid),
-            "sidebarWidth": 900, "humanChatExpanded": 1, "humanChatRead.1:a1:b": 4,
-            "widgetRail."+project: 3, "widgetRail.relative": 2, "NSWindow Frame project": "1 2 3",
-            "recentProjects": ["/a/../b", "/", "relative", "/ok", 4] as [Any],
-            "conductorStream."+project: "fullStream"
-        ], forName: source)
-        defaults.set(false, forKey: "metal.fullStream")
-        launch()
-        let imported = try XCTUnwrap(defaults.persistentDomain(forName: destination))
-        XCTAssertEqual(Set(imported.keys), [MetalPreferenceImport.versionKey, "metal.fullStream", "metal.recent"])
-        XCTAssertEqual(defaults.stringArray(forKey: "metal.recent"), ["/ok"])
-        XCTAssertTrue(MetalPreferenceImport.filtered(project: project, defaults: defaults))
+    func testStandardListOverridesLegacyHistoryAndTracksRemovals() throws {
+        let standard = try XCTUnwrap(UserDefaults(suiteName: source))
+        defaults.set(1, forKey: MetalPreferenceImport.versionKey)
+        defaults.set([other, project, "/Archive", "/Hidden"], forKey: "metal.recent")
+        defaults.set([other, project, "/Archive"], forKey: "metal.history")
+        standard.set([project, "/New", project, "relative", "/a/../b"], forKey: "recentProjects")
+        standard.set(["/Hidden"], forKey: "hiddenProjects")
+        func list() -> MetalPreferenceImport.Listing {
+            MetalPreferenceImport.listing(shared: standard, local: defaults, sessions: [other, "/Hidden", "/Open"])
+        }
+        XCTAssertEqual(list().recent, [project, "/New", other, "/Archive", "/Open"])
+        XCTAssertEqual(list().history, ["/Archive"])
+        XCTAssertEqual(defaults.stringArray(forKey: "metal.history"), [other, project, "/Archive"])
+        standard.set(["/Later"], forKey: "recentProjects")
+        XCTAssertEqual(list().recent, ["/Later", other, "/Archive", "/Open"])
+        XCTAssertEqual(standard.stringArray(forKey: "recentProjects"), ["/Later"])
     }
 
     func testLocalAnchorsKeepThreadAndFilter() throws {
@@ -132,7 +114,7 @@ final class MetalPreferenceImportTests: XCTestCase {
         }
         let first = try fixture("one"), second = try fixture("two")
         defaults.setPersistentDomain(["conductorStream."+first.id: "fullStream", "conductorStream."+second.id: "forYou",
-                                      "recentProjects": [first.id, second.id]], forName: source)
+                                      "recentProjects": [first.id, second.id]], forName: destination)
         launch()
         XCTAssertEqual(MetalSettingsDefaults.appearance(defaults: defaults), "system")
         let desktop = Desktop()
@@ -153,6 +135,20 @@ final class MetalPreferenceImportTests: XCTestCase {
         desktop.handle(.stream)
         try await select(first, filtered: false)
         try await select(second, filtered: false)
+        XCTAssertEqual(defaults.stringArray(forKey: "recentProjects"), [first.id, second.id])
+        XCTAssertEqual(Set(defaults.stringArray(forKey: "metal.history") ?? []), [first.id, second.id])
+        XCTAssertTrue(desktop.pickerModel.history.isEmpty, "Standard recents offer live selection")
+        let projects = MetalProjects(attach: { _, _ in
+            XCTFail("Restore should not subscribe to a project browsed as history")
+            throw CancellationError()
+        })
+        projects.restore(desktop) { [first.id, second.id] }
+        let deadline = ContinuousClock.now + .seconds(4)
+        while projects.restoring && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(projects.restoring)
+        XCTAssertTrue(projects.sessions.isEmpty)
+        XCTAssertTrue(desktop.view.preview)
+        await projects.shutdown()
         XCTAssertNil(defaults.object(forKey: "metal.fullStream"))
         await desktop.shutDownProject()
     }

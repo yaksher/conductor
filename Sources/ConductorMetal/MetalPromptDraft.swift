@@ -4,7 +4,7 @@ import Foundation
 enum MetalPromptDefaults {
     private static let key = "newProjectPrompts"
 
-    static var saved: PromptLibrary? { load(from: .standard) }
+    static var saved: PromptLibrary? { load(from: MetalPreferenceImport.shared) }
 
     static func load(from defaults: UserDefaults) -> PromptLibrary? {
         guard let data = defaults.data(forKey: key),
@@ -13,7 +13,7 @@ enum MetalPromptDefaults {
         return library
     }
 
-    static func save(_ library: PromptLibrary, to defaults: UserDefaults = .standard) throws {
+    static func save(_ library: PromptLibrary, to defaults: UserDefaults = MetalPreferenceImport.shared) throws {
         try library.validate()
         defaults.set(try JSONEncoder().encode(library), forKey: key)
     }

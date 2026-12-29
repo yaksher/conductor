@@ -17,7 +17,7 @@ enum MetalSettingsDefaults {
     }
 
     static var limits: (workers: Int, coordinators: Int, subagents: Int) {
-        limits(defaults: .standard)
+        limits(defaults: MetalPreferenceImport.shared)
     }
 
     static func limits(defaults: UserDefaults) -> (workers: Int, coordinators: Int, subagents: Int) {
@@ -27,11 +27,11 @@ enum MetalSettingsDefaults {
                 values[2] ?? ProjectSettings.defaultMaxSubagents)
     }
 
-    static func appearance(defaults: UserDefaults = .standard) -> String {
-        defaults.string(forKey: "appAppearance") ?? "dark"
+    static func appearance(defaults: UserDefaults = MetalPreferenceImport.shared) -> String {
+        defaults.string(forKey: "appAppearance") ?? "system"
     }
 
-    @MainActor static func applyAppearance(defaults: UserDefaults = .standard) {
+    @MainActor static func applyAppearance(defaults: UserDefaults = MetalPreferenceImport.shared) {
         switch appearance(defaults: defaults) {
         case "light": NSApp.appearance = NSAppearance(named: .aqua)
         case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
@@ -107,7 +107,7 @@ final class MetalSettingsDraft {
 
     /// Save one immutable edit. If the text view committed another edit while
     /// the dispatcher was busy, keep it open against the new baseline.
-    func save(defaults: UserDefaults = .standard, using configure: (ProjectSettings, ProjectSettings) async throws -> Void) async throws -> Bool {
+    func save(defaults: UserDefaults = MetalPreferenceImport.shared, using configure: (ProjectSettings, ProjectSettings) async throws -> Void) async throws -> Bool {
         guard !saving else { return false }
         guard hasValidLimits else { throw ConductorError(MetalSettingsDefaults.invalidMessage) }
         guard isProtected else { return true }
