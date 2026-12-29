@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T21:09:48.987Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Check prompt list, arrows, plus buttons, shared hover, pointer exit, selection and disabled states. Add tests.",
+  "id" : "desktop-hover",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "desktop-polish",
+  "status" : "todo",
+  "title" : "Isolate hover to the single pointed control across desktop lists and buttons",
+  "updatedAt" : "2026-12-29T21:09:48.988Z"
+}

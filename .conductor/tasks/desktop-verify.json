@@ -1,11 +1,12 @@
 {
   "createdAt" : "2026-12-29T21:08:59.570Z",
   "dependencies" : [
-    "desktop-tabs",
+    "desktop-colors",
     "desktop-counts",
-    "desktop-scroll",
     "desktop-paste",
-    "desktop-colors"
+    "desktop-scroll",
+    "desktop-tabs",
+    "desktop-hover"
   ],
   "details" : "",
   "id" : "desktop-verify",
@@ -15,5 +16,5 @@
   "parentID" : "desktop-polish",
   "status" : "todo",
   "title" : "Integrate desktop fixes and verify both editions",
-  "updatedAt" : "2026-12-29T21:08:59.571Z"
+  "updatedAt" : "2026-12-29T21:09:48.988Z"
 }
