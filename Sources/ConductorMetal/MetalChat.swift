@@ -1,7 +1,19 @@
 import AppKit
 import ConductorCore
 
-struct MetalChat {
+@MainActor final class MetalChat {
+    let mentions = MetalMentionPicker()
+    var reply: ReplyReference?
+    var expanded: String?
+    var offset = 0
+    weak var owner: Surface?
+    var imports = [String: Int]()
+    var pendingAttachments: Bool {
+        guard let owner else { return false }
+        return imports[owner.selected, default: 0] > 0
+    }
+    var artifacts = [URL: ProjectArtifact]()
+    var composer = Rect.zero
     let starters = [
         ("list.bullet.indent", "Plan a feature", "Break this feature into tickets with dependencies and acceptance criteria. Show me the plan before dispatching workers.\n\n"),
         ("point.3.connected.trianglepath.dotted", "Map the codebase", "Explore this repository and explain its architecture, key entry points, and how to run the tests."),
@@ -12,7 +24,8 @@ struct MetalChat {
 extension Surface {
     func drawChat(_ rect: Rect) {
         let visible = displayed(current)
-        let fresh = editable && items.items.isEmpty && visible.run == nil && snapshot.approvals.isEmpty && current.failure == nil
+        let pending = snapshot.approvals.first { $0.agentID == selected }
+        let fresh = editable && items.items.isEmpty && visible.run == nil && pending == nil && current.failure == nil
         let width = min(fresh ? 704 : 770, max(1,rect.width-52))
         let x = floor(rect.midX-width/2)
         let conductor = current.role == .conductor
@@ -20,14 +33,22 @@ extension Surface {
         let suggestions: CGFloat = fresh && conductor ? (stacked ? 98 : 42) : 0
         var alerts = [(String, Action)]()
         if !sample && !preview {
-            if current.paused { alerts.append(("Resume thread  ·  " + (current.failure ?? "Paused"),.control)) }
-            else if let failure = current.failure { alerts.append((failure,.retry)) }
-            if let request = snapshot.approvals.first { alerts.append(("Review request  ·  " + request.request.title,.review)) }
-            if let first = visible.queue.first { alerts.append(("\(visible.queue.count) queued  ·  " + first.text.prefix(160),.queue)) }
+            if editable && current.hasOlderTools && current.canStartFreshSession {
+                alerts.append(("New Codex Session…  ·  This session uses an older set of project tools.",.chat(.fresh)))
+            }
+            if current.paused || current.failure != nil {
+                let title = current.failure.map { "Retry  ·  " + $0 } ?? "Resume  ·  Thread paused"
+                alerts.append((title, snapshot.connection == .ready && !snapshot.state.paused ? .chat(.resume) : .ignore))
+            }
+            if let pending { alerts.append(("Review request  ·  " + pending.request.title,.chat(.review(pending)))) }
             if snapshot.connection != .ready { alerts.append((connectionInfo + "  ·  Account and connection",.retry)) }
         }
-        let alertHeight = CGFloat(alerts.count)*41
-        let attachments: CGFloat = files.isEmpty ? 0 : 57
+        let queue = !sample && !preview ? visible.queue : []
+        let expanded = chatState.expanded == selected
+        let rows = expanded ? min(queue.count,rect.height < 490 ? 1 : 3) : 0
+        let alertHeight = CGFloat(alerts.count)*41 + (queue.isEmpty ? 0 : CGFloat(rows+1)*29)
+        let reply = chatState.reply.flatMap { $0.canDisplay(in: selected) ? $0 : nil }
+        let attachments: CGFloat = (files.isEmpty ? 0 : 57) + (reply == nil ? 0 : 48) + (chatState.pendingAttachments ? 23 : 0)
         let editor = editable ? min(editorHeight(), max(45,rect.height-attachments-alertHeight-148-suggestions)) : 0
         let composerHeight: CGFloat = editable ? editor+63+attachments : 36
         let welcomeHeight: CGFloat = conductor ? 100 : 106
@@ -37,18 +58,25 @@ extension Surface {
             rect.maxY-composerHeight-22
         let box = Rect(x:x,y:y,width:width,height:composerHeight)
         if editable {
-            drawComposer(box, editor:editor)
+            drawComposer(box, editor:editor, reply:reply)
         } else {
             let title = sample ? "Stress test   ·   10,000 local messages   ·   Open a project to start chatting" :
                 (preview ? "Read-only history   ·   Click to refresh" : (loading ? "Loading history…" : "Thread unavailable"))
-            if current.retired, let parent = current.parentID {
+            if remoteMode && !canControl {
+                button(box,.network,"Reconnect to continue working in this thread.   Multiplayer…","network",fill:backplate,tint:muted)
+            } else if current.retired, let parent = current.parentID {
                 button(box,.thread(parent),current.role == .subagent ? "This subagent has finished.   Parent thread" :
                        "This worktree has been removed.   Parent thread","checkmark.circle",fill:backplate,tint:muted)
             } else {
                 button(box,sample ? .open : .retry,title,sample ? "waveform" : "lock",fill:backplate,tint:muted)
             }
         }
+        defer { if editable { drawMentions(chatState.mentions, above: box, minY: rect.minY) } }
         var bottom = y
+        if !queue.isEmpty {
+            bottom -= CGFloat(rows+1)*29
+            drawQueue(queue, rows:rows, x:x, y:bottom, width:width)
+        }
         for (title,action) in alerts.reversed() {
             bottom -= 41
             button(Rect(x:x,y:bottom,width:width,height:32),action,title,"chevron.right",fill:backplate,tint:muted)
@@ -124,13 +152,26 @@ extension Surface {
         return "Message \(current.name)…"
     }
 
-    private func drawComposer(_ r: Rect, editor: CGFloat) {
+    private func drawComposer(_ r: Rect, editor: CGFloat, reply: ReplyReference?) {
+        chatState.composer = r
+        input.pasteFiles = { [weak self] in self?.receivePaste($0) ?? false }
         canvas.box(r,line,21)
         canvas.box(r.insetBy(dx:1,dy:1),backplate,20)
-        if !files.isEmpty {
-            button(Rect(x:r.minX+14,y:r.minY+13,width:r.width-28,height:48),.removeFile,
-                   files.map(\.lastPathComponent).joined(separator:"   ·   "),"xmark.circle",fill:line,tint:muted)
+        var top = r.minY + 10
+        if let reply {
+            let quote = Rect(x:r.minX+13,y:top,width:r.width-26,height:42)
+            canvas.box(quote,line,8)
+            hits.append((quote,.chat(.jump(reply.itemID))))
+            canvas.label("Replying to " + (reply.kind == .user ? "you" : reply.authorName),quote.minX+10,top+4,quote.width-48,12,accent,bold:true)
+            canvas.label(reply.excerpt,quote.minX+10,top+21,quote.width-48,12,muted)
+            button(Rect(x:quote.maxX-32,y:top+6,width:28,height:28),.chat(.cancelReply),"","xmark",tint:muted)
+            top += 48
         }
+        if chatState.pendingAttachments {
+            canvas.label("Attaching image…",r.minX+16,top,r.width-32,12,muted)
+            top += 23
+        }
+        drawAttachments(in:r, top:top)
         inputRect = Rect(x:r.minX+17,y:r.maxY-50-editor,width:max(1,r.width-34),height:editor)
         showEditor = true
         if input.string.isEmpty {
@@ -139,7 +180,7 @@ extension Surface {
         let y = r.maxY-26
         let running = current.run != nil
         let draft = !files.isEmpty || input.string.rangeOfCharacter(from:.whitespacesAndNewlines.inverted) != nil
-        let canSend = draft && snapshot.connection == .ready
+        let canSend = draft && !chatState.pendingAttachments && snapshot.connection == .ready
         var right = r.maxX-14
         func circle(_ icon: String, _ action: Action?, _ fill: Int, _ tint: Int, _ size: CGFloat) {
             right -= 30
@@ -185,6 +226,31 @@ extension Surface {
         }
         if let model, model.supportsFast == true, right-x >= 25 {
             button(Rect(x:x,y:y-13,width:25,height:26),.chat(.fast(model)),"",selection.fastMode == true ? "bolt.fill" : "bolt",tint:selection.fastMode == true ? accent : muted)
+        }
+    }
+}
+
+extension Surface {
+    private func drawQueue(_ queue: [DispatchMessage], rows: Int, x: CGFloat, y: CGFloat, width: CGFloat) {
+        guard let first = queue.first else { return }
+        let start = min(chatState.offset, queue.count-rows)
+        let paged = rows > 0 && queue.count > rows
+        let title = "\(queue.count) queued" + (first.author.map { " from " + $0.name } ?? "") + "  ·  " + first.text.prefix(100)
+        button(Rect(x:x,y:y,width:width-(paged ? 60 : 0),height:26),.chat(.toggleQueue),title,
+               rows > 0 ? "chevron.up" : "chevron.down",fill:backplate,tint:muted)
+        if paged {
+            button(Rect(x:x+width-58,y:y,width:27,height:26),start > 0 ? .chat(.queuePage(start-rows)) : nil,"","arrow.up")
+            button(Rect(x:x+width-29,y:y,width:27,height:26),start+rows < queue.count ? .chat(.queuePage(start+rows)) : nil,"","arrow.down")
+        }
+        for i in 0..<rows {
+            let item = queue[start+i]
+            let top = y+CGFloat(i+1)*29
+            let label = (item.author.map { $0.name + "  ·  " } ?? "") + (item.ticketID.map { $0 + "  ·  " } ?? "")
+            canvas.label(label + (item.text.isEmpty ? "[Attachment]" : String(item.text.prefix(300))),x+8,top+5,width-72,12,ink)
+            if item.origin == .user {
+                button(Rect(x:x+width-58,y:top,width:27,height:26),.chat(.editQueued(item.id)),"","pencil",tint:muted)
+            }
+            button(Rect(x:x+width-29,y:top,width:27,height:26),.chat(.removeQueued(item.id)),"","xmark",tint:muted)
         }
     }
 }

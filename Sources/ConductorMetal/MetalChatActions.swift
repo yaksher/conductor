@@ -2,6 +2,11 @@ import AppKit
 import ConductorCore
 
 enum MetalChatAction {
+    case rich(MetalRichAction), review(PendingApproval), fresh, resume, cancelReply
+    case moveMention(MetalMentionPicker, Int)
+    case context, mention, choose(MetalMentionPicker, Int), remove(URL), toggleQueue, queuePage(Int)
+    case editQueued(String), removeQueued(String)
+    case importImage(@Sendable (URL) async throws -> URL), error(String)
     case starter(String), enqueue, copy(TranscriptItem), edit(TranscriptItem), reply(TranscriptItem)
     case jump(String), fast(ModelOption), effort(ModelOption), tools, operation(TranscriptItem)
 }
@@ -9,19 +14,93 @@ enum MetalChatAction {
 extension Desktop {
     func handleChat(_ action: MetalChatAction) {
         switch action {
+        case .rich(let action): handleRich(action)
+        case .review(let request):
+            guard request.agentID == view.selected,
+                  view.snapshot.approvals.contains(where: { $0.lifetimeID == request.lifetimeID }) else { return }
+            reviewSelected(request)
+        case .fresh: freshSession(view.current)
+        case .resume:
+            guard let engine, view.editable, !view.snapshot.state.paused, view.snapshot.connection == .ready else { return }
+            let id = view.selected
+            run { try await engine.control(id, .resume) }
+        case .cancelReply:
+            view.chatState.reply = nil
+            window.makeFirstResponder(view.input)
+            view.refresh()
+        case .context: showProjectSettings(.context)
+        case .mention:
+            guard view.editable, !view.input.hasMarkedText() else { return }
+            let range = view.input.selectedRange()
+            let before = (view.input.string as NSString).substring(to: range.location)
+            window.makeFirstResponder(view.input)
+            view.input.insertText(before.last?.isWhitespace == false ? " @" : "@", replacementRange: range)
+        case .moveMention(let picker, let index):
+            guard picker.rows.indices.contains(index) else { return }
+            picker.selected = index
+            view.refresh()
+        case .choose(let picker, let index):
+            guard !view.snapshot.multiplayer.isRemote, view.snapshot.multiplayer.mode != .joining else { return }
+            picker.choose(index)
+            view.refresh()
+        case .remove(let url):
+            view.files.removeAll { $0 == url }
+            view.refresh()
+        case .toggleQueue:
+            view.chatState.expanded = view.chatState.expanded == view.selected ? nil : view.selected
+            view.chatState.offset = 0
+            view.refresh()
+        case .queuePage(let offset):
+            view.chatState.offset = max(0, offset)
+            view.refresh()
+        case .editQueued(let id):
+            guard view.editable, let engine else { return }
+            let agent = view.selected
+            run { [self] in
+                let row = try await engine.replySource(id, in: agent)
+                guard self.engine === engine, view.selected == agent,
+                      view.current.queue.contains(where: { $0.id == id && $0.origin == .user }) else { return }
+                edit(row, queued: true, engine: engine)
+            }
+        case .removeQueued(let id):
+            guard view.editable, let engine else { return }
+            let agent = view.selected
+            run { try await engine.removeQueued(id, from: agent) }
+        case .error(let message): notify(message)
+        case .importImage(let save):
+            guard view.editable, let location else { return }
+            let agent = view.selected
+            let state = view.chatState
+            state.owner = view
+            state.imports[agent, default: 0] += 1
+            view.refresh()
+            Task {
+                defer { state.imports[agent, default: 0] -= 1; view.refresh() }
+                do {
+                    let url = try await save(location.storage)
+                    addImportedFile(url, project: location.id, agent: agent)
+                } catch let error as InspectorMedia.Failure {
+                    notify(error == .tooLarge ? "Pasted image is too large. Attach the file instead." :
+                           "Couldn’t read the image. Attach the file instead.")
+                } catch { notify(error.localizedDescription) }
+            }
         case .tools:
             guard view.editable else { return }
             let menu = Menu()
             func add(_ title: String, _ action: Action) {
                 menu.add(title) { [self] in view.action?(action) }
             }
-            add("Attach File…",.attach)
+            if !view.snapshot.multiplayer.isRemote && view.snapshot.multiplayer.mode != .joining {
+                add("Mention Resource (@)",.chat(.mention))
+            }
+            add("Attach File or Folder…",.attach)
             add("Preview HTML…",.inspect(.html))
             if view.current.role.canSpawnSubagents { add("Spawn Subagent…",.inspect(.spawn)) }
             if view.current.role.isCoordinator {
                 add("Add Worker…",.worker(nil))
                 add("New Ticket…",.page(.newTicket))
             }
+            add("Project Context…",.chat(.context))
             add("Role Prompts…",.inspect(.prompts))
             menu.show()
         case .effort(let model):
@@ -45,8 +124,7 @@ extension Desktop {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(row.text.isEmpty ? row.detail ?? "" : row.text, forType: .string)
         case .jump(let id):
-            if view.items.jump(to: id) { view.refresh() }
-            else { notify("Original message is outside the loaded history.") }
+            jumpToMessage(id, in: view.selected)
         case .starter(let text):
             guard view.editable else { return }
             window.makeFirstResponder(view.input)
@@ -64,13 +142,10 @@ extension Desktop {
             let queued = view.current.queue.contains { $0.id == row.id && $0.origin == .user }
             edit(row, queued: queued, engine: engine)
         case .reply(let row):
-            guard let engine, view.editable, row.agentID == view.selected, row.canReply else { return }
-            let dialog = Dialog("Reply in this chat")
-            dialog.text(row.text, height: 90)
-            let answer = dialog.text("", edit: true)
-            guard dialog.show(["Send Reply"]) == 0 else { return }
-            let body = answer.string
-            run { try await engine.submit(body, to: row.agentID, replyingTo: row.id) }
+            guard view.editable, row.agentID == view.selected, row.canReply else { return }
+            view.chatState.reply = ReplyReference(row, in: view.current)
+            window.makeFirstResponder(view.input)
+            view.refresh()
         }
     }
 }
