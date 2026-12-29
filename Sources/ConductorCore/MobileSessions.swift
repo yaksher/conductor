@@ -30,10 +30,26 @@ protocol MobileAuthority: AnyObject, Sendable {
     var valid: Bool { get }
     func invalidate()
     func canPair() async -> Bool
-    func handle(_ data: Data, imageSubmission: Bool) async -> Data
+    func projects() async -> Data
+    func handle(_ data: Data, project: UUID, imageSubmission: Bool) async -> Data
 }
 
-extension MobileControlSession: MobileAuthority {
+private final class LocalMobileAuthority: MobileAuthority {
+    let control: MobileControlSession
+    let id = UUID()
+
+    init(_ control: MobileControlSession) { self.control = control }
+    var valid: Bool { control.valid }
+    func invalidate() { control.invalidate() }
+    func projects() async -> Data {
+        Data(#"{"projects":[{"id":"\#(id)","name":"Local project","ready":true}]}"#.utf8)
+    }
+
+    func handle(_ data: Data, project: UUID, imageSubmission: Bool) async -> Data {
+        guard project == id else { return Data() }
+        return await control.handle(data, imageSubmission: imageSubmission)
+    }
+
     func canPair() async -> Bool { valid }
 }
 
@@ -47,6 +63,7 @@ final class MobileSessions {
         let digest: SHA256.Digest
         let expiresAt: Date
         let duration: MobileSessionDuration
+        let deadline: ContinuousClock.Instant
         var attempts = 10
         var checking = false
     }
@@ -54,10 +71,24 @@ final class MobileSessions {
     private final class Session {
         var device: MobileDevice
         let control: any MobileAuthority
+        let native: Bool
+        var access: SHA256.Digest
+        var refresh: SHA256.Digest
+        var spent = MobileSpentTokens()
+        var accessExpiry: Date
+        var accessDeadline: ContinuousClock.Instant
+        var deadline: ContinuousClock.Instant
         var requests = Set<UUID>()
         var expiry: Task<Void, Never>?
 
-        init(device: MobileDevice, control: any MobileAuthority) {
+        init(device: MobileDevice, control: any MobileAuthority, native: Bool,
+             grant: MobileTokenGrant, instant: ContinuousClock.Instant) {
+            self.native = native
+            access = MobileTokenGrant.digest(grant.access_token)
+            refresh = MobileTokenGrant.digest(grant.refresh_token)
+            accessExpiry = device.pairedAt.addingTimeInterval(Double(grant.expires_in))
+            accessDeadline = instant.advanced(by: .seconds(grant.expires_in))
+            deadline = instant.advanced(by: .seconds(grant.refresh_expires_in))
             self.device = device
             self.control = control
         }
@@ -71,10 +102,13 @@ final class MobileSessions {
     private let makeSession: (@MainActor () -> MobileControlSession)?
     private let now: () -> Date
     private var pending: Challenge?
-    private var sessions = [SHA256.Digest: Session]()
+    private var sessions = [UUID: Session]()
+    private let limiter: MobileTokenLimiter
 
-    init(now: @escaping () -> Date = Date.init, makeSession: (@MainActor () -> MobileControlSession)?) {
+    init(now: @escaping () -> Date = Date.init, limiter: MobileTokenLimiter? = nil,
+         makeSession: (@MainActor () -> MobileControlSession)?) {
         self.now = now
+        self.limiter = limiter ?? .shared
         self.makeSession = makeSession
     }
 
@@ -93,7 +127,7 @@ final class MobileSessions {
         return pending?.expiresAt
     }
 
-    func issuePairing(for remote: (any MobileAuthority)? = nil, duration: MobileSessionDuration = .twelveHours) throws -> MobilePairing {
+    func issuePairing(for remote: (any MobileAuthority)? = nil, duration: MobileSessionDuration = .sevenDays) throws -> MobilePairing {
         expire()
         guard sessions.count < 8 else { throw ConductorError("Revoke a device before pairing another phone.") }
         let alphabet = Array("0123456789ABCDEFGHJKMNPQRSTVWXYZ")
@@ -101,11 +135,11 @@ final class MobileSessions {
         let code = String((0..<26).map { _ in alphabet.randomElement(using: &random)! })
         let expiry = now().addingTimeInterval(300)
         cancelPairing()
-        guard let control = remote ?? makeSession?(), control.valid else {
+        guard let control = remote ?? makeSession.map({ LocalMobileAuthority($0()) }), control.valid else {
             throw ConductorError("Mobile control is unavailable for this project.")
         }
         pending = Challenge(control: control, digest: SHA256.hash(data: Data(code.utf8)), expiresAt: expiry,
-                            duration: duration)
+                            duration: duration, deadline: limiter.now().advanced(by: .seconds(300)))
         var display = code
         for index in [20, 15, 10, 5] {
             display.insert("-", at: display.index(display.startIndex, offsetBy: index))
@@ -119,8 +153,7 @@ final class MobileSessions {
     }
 
     func revoke(_ id: UUID) {
-        guard let key = sessions.first(where: { $0.value.device.id == id })?.key else { return }
-        sessions.removeValue(forKey: key)?.invalidate()
+        sessions.removeValue(forKey: id)?.invalidate()
     }
 
     func stop() {
@@ -131,8 +164,9 @@ final class MobileSessions {
 
     private func expire() {
         let date = now()
-        if let pending, pending.expiresAt <= date || !pending.control.valid { cancelPairing() }
-        for (key, session) in sessions where session.device.expiresAt <= date || !session.control.valid {
+        let instant = limiter.now()
+        if let pending, pending.expiresAt <= date || pending.deadline <= instant || !pending.control.valid { cancelPairing() }
+        for (key, session) in sessions where session.device.expiresAt <= date || session.deadline <= instant || !session.control.valid {
             sessions.removeValue(forKey: key)?.invalidate()
         }
     }
@@ -160,57 +194,74 @@ final class MobileSessions {
         // the host grant after authentication and before issuing any cookie.
         pending?.checking = true
         guard await challenge.control.canPair(), pending?.control === challenge.control,
-              challenge.expiresAt > now(), !Task.isCancelled else {
+              challenge.expiresAt > now(), challenge.deadline > limiter.now(), !Task.isCancelled else {
             if pending?.control === challenge.control { cancelPairing() }
             throw MobileHTTPError.unauthorized
         }
         pending = nil
-        let token = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0).base64EncodedString() }
         let date = now()
         let device = MobileDevice(id: UUID(), name: name, pairedAt: date, duration: challenge.duration,
                                   expiresAt: date.addingTimeInterval(Double(challenge.duration.seconds)), lastSeen: date)
-        let session = Session(device: device, control: challenge.control)
+        let tokens = MobileTokenGrant(deviceID: device.id, refresh_expires_in: device.duration.seconds)
+        let session = Session(device: device, control: challenge.control, native: request.isNative,
+                              grant: tokens, instant: limiter.now())
         guard session.control.valid else {
             session.invalidate()
             throw MobileHTTPError.unavailable
         }
-        sessions[SHA256.hash(data: Data(token.utf8))] = session
-        return grant(session, token: token)
+        sessions[device.id] = session
+        return try grant(session, tokens)
     }
 
-    private func grant(_ session: Session, token: String) -> MobileHTTPResponse {
-        let device = session.device
-        let seconds = device.duration.seconds
+    private func grant(_ session: Session, _ tokens: MobileTokenGrant) throws -> MobileHTTPResponse {
+        let id = session.device.id
+        let deadline = session.deadline
         session.expiry?.cancel()
         session.expiry = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(seconds))
-            if !Task.isCancelled { self?.revoke(device.id) }
+            try? await Task.sleep(until: deadline, clock: .continuous)
+            if !Task.isCancelled { self?.revoke(id) }
         }
-        var response = Self.info(device)
-        response.setCookie = Self.cookie(token, seconds: seconds)
+        if session.native { return .init(body: try JSONEncoder().encode(tokens)) }
+        var response = Self.info(session.device, remaining: tokens.expires_in)
+        response.setCookie = Self.cookie(MobileHTTPResponse.cookie, tokens.access_token, seconds: tokens.expires_in)
+        response.setRefreshCookie = Self.cookie(MobileHTTPResponse.refreshCookie, tokens.refresh_token,
+                                                seconds: tokens.refresh_expires_in)
         return response
     }
 
-    private static func info(_ device: MobileDevice) -> MobileHTTPResponse {
-        let data = #"{"deviceID":"\#(device.id)","durationHours":\#(device.duration.rawValue),"expiresAt":\#(Int(device.expiresAt.timeIntervalSince1970))}"#
+    private static func info(_ device: MobileDevice, remaining: Int) -> MobileHTTPResponse {
+        let data = #"""
+        {"deviceID":"\#(device.id)","durationHours":\#(device.duration.rawValue),
+         "expiresAt":\#(Int(device.expiresAt.timeIntervalSince1970)),"expires_in":\#(remaining)}
+        """#
         return .init(body: Data(data.utf8))
     }
 
-    private static func cookie(_ token: String, seconds: Int) -> String {
-        "\(MobileHTTPResponse.cookie)=\(token); Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=\(seconds)"
+    private static func cookie(_ name: String, _ token: String, seconds: Int) -> String {
+        "\(name)=\(token); Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=\(seconds)"
     }
 
-    private func authenticated(_ request: MobileHTTPRequest) throws -> (SHA256.Digest, Session, UUID) {
-        guard let token = request.token, let id = request.requestID else { throw MobileHTTPError.unauthorized }
-        let key = SHA256.hash(data: Data(token.utf8))
-        guard let session = sessions[key] else { throw MobileHTTPError.unauthorized }
-        // Another tab can replace the shared cookie. Never move an open page's
-        // drafts into the replacement pairing on its next poll.
-        if let device = request.headers["x-mobile-device"], device != session.device.id.uuidString {
+    private func hasAccess(_ session: Session, _ digest: SHA256.Digest?) -> Bool {
+        session.access == digest && session.accessExpiry > now() && session.accessDeadline > limiter.now()
+    }
+
+    private func authenticated(_ request: MobileHTTPRequest) throws -> Session {
+        let access = request.token.map(MobileTokenGrant.digest)
+        // The browser needs the device ID to renew after a page reload. A
+        // refresh cookie alone authorizes only this metadata, never an API.
+        let bootstrap = request.path == "/session" && !request.isNative
+        let refresh = bootstrap ? request.refreshToken.map(MobileTokenGrant.digest) : nil
+        guard let session = sessions.values.first(where: {
+            $0.native == request.isNative &&
+            (request.deviceID == $0.device.id || (bootstrap && request.headers["x-mobile-device"] == nil)) &&
+            (hasAccess($0, access) || ($0.refresh == refresh && !$0.spent.contains($0.refresh)))
+        }) else {
+            try limiter.attempt()
             throw MobileHTTPError.unauthorized
         }
+        guard let id = request.requestID else { throw MobileHTTPError.invalid }
         guard !session.requests.contains(id) else { throw MobileHTTPError.replay }
-        return (key, session, id)
+        return session
     }
 
     func authorizeImages(_ request: MobileHTTPRequest) throws {
@@ -218,42 +269,94 @@ final class MobileSessions {
         _ = try authenticated(request)
     }
 
-    func respond(_ request: MobileHTTPRequest) async throws -> MobileHTTPResponse {
+    private func renew(_ request: MobileHTTPRequest) async throws -> MobileHTTPResponse {
+        guard let id = request.deviceID, let session = sessions[id], session.native == request.isNative,
+              let token = request.refreshToken else { throw MobileHTTPError.unauthorized }
+        let digest = MobileTokenGrant.digest(token)
+        // Check reuse before the request ledger: even an exact replay
+        // invalidates the entire family, including any in-flight rotation.
+        if session.spent.contains(digest) {
+            revoke(id)
+            throw MobileHTTPError.unauthorized
+        }
+        guard session.refresh == digest else { throw MobileHTTPError.unauthorized }
+        try record(request, session)
+        session.spent.insert(digest, expires: session.deadline, now: limiter.now())
+        let valid = await session.control.canPair()
         expire()
-        if request.path == "/pair" { return try await pair(request) }
-        let images = request.path == MobileHTTPRequest.imagePath
-        guard images || ["/session", "/renew", "/logout", "/api"].contains(request.path) else { throw MobileHTTPError.missing }
-        let (key, session, requestID) = try authenticated(request)
-        // Never evict older IDs and reopen a replay window. Allow a full week
-        // of snapshot + history polling every three seconds (403,200 calls).
+        guard sessions[id] === session, valid, !Task.isCancelled else {
+            revoke(id)
+            throw MobileHTTPError.unauthorized
+        }
+        let tokens = MobileTokenGrant(deviceID: id, refresh_expires_in: session.device.duration.seconds)
+        let date = now()
+        let instant = limiter.now()
+        // Only this credential can authenticate requests in the new epoch.
+        // Per-project mutation receipts remain on the unchanged authority.
+        session.requests.removeAll()
+        session.access = MobileTokenGrant.digest(tokens.access_token)
+        session.refresh = MobileTokenGrant.digest(tokens.refresh_token)
+        session.accessExpiry = date.addingTimeInterval(Double(tokens.expires_in))
+        session.accessDeadline = instant.advanced(by: .seconds(tokens.expires_in))
+        session.device.expiresAt = date.addingTimeInterval(Double(tokens.refresh_expires_in))
+        session.deadline = instant.advanced(by: .seconds(tokens.refresh_expires_in))
+        return try grant(session, tokens)
+    }
+
+    private func record(_ request: MobileHTTPRequest, _ session: Session) throws {
+        guard let id = request.requestID else { throw MobileHTTPError.invalid }
+        // Fail closed instead of evicting replay IDs within an access epoch.
         guard session.requests.count < 524_288 else {
             revoke(session.device.id)
             throw MobileHTTPError.limited
         }
+        guard session.requests.insert(id).inserted else { throw MobileHTTPError.replay }
+        session.device.lastSeen = now()
+    }
+
+    func respond(_ request: MobileHTTPRequest) async throws -> MobileHTTPResponse {
+        expire()
+        if request.path == "/pair" {
+            try limiter.attempt()
+            return try await pair(request)
+        }
+        let images = request.path == MobileHTTPRequest.imagePath
+        guard images || ["/session", "/renew", "/logout", "/projects", "/api"].contains(request.path)
+        else { throw MobileHTTPError.missing }
+        if request.path == "/renew" { try limiter.attempt() }
         if request.path != "/api", !images {
             guard let fields = try? JSONDecoder().decode([String: String].self, from: request.body),
                   fields.isEmpty else { throw MobileHTTPError.invalid }
         }
-        session.requests.insert(requestID)
-        session.device.lastSeen = now()
+        if request.path == "/renew" { return try await renew(request) }
+        let session = try authenticated(request)
+        try record(request, session)
         switch request.path {
         case "/logout":
             revoke(session.device.id)
-            return .init(body: Data("{}".utf8), setCookie: Self.cookie("", seconds: 0))
-        case "/renew":
-            guard let token = request.token, request.headers["x-mobile-device"] == session.device.id.uuidString,
-                  await session.control.canPair() else { throw MobileHTTPError.unauthorized }
-            // The host check suspends. A revoke, stop or expiry may have won the race.
-            expire()
-            guard sessions[key] === session, !Task.isCancelled else { throw MobileHTTPError.unauthorized }
-            session.device.expiresAt = now().addingTimeInterval(Double(session.device.duration.seconds))
-            return grant(session, token: token)
+            var response = MobileHTTPResponse(body: Data("{}".utf8))
+            if !session.native {
+                response.setCookie = Self.cookie(MobileHTTPResponse.cookie, "", seconds: 0)
+                response.setRefreshCookie = Self.cookie(MobileHTTPResponse.refreshCookie, "", seconds: 0)
+            }
+            return response
         case "/session":
-            return Self.info(session.device)
+            let remaining = hasAccess(session, request.token.map(MobileTokenGrant.digest))
+                ? min(Int(session.accessExpiry.timeIntervalSince(now())),
+                      Int(limiter.now().duration(to: session.accessDeadline).components.seconds)) : 0
+            return Self.info(session.device, remaining: max(0, remaining))
         default:
-            let body = await session.control.handle(request.body, imageSubmission: images)
+            let body: Data
+            if request.path == "/projects" {
+                body = await session.control.projects()
+            } else {
+                guard let project = request.projectID else { throw MobileHTTPError.forbidden }
+                body = await session.control.handle(request.body, project: project, imageSubmission: images)
+            }
             expire()
-            guard sessions[key] === session else { throw MobileHTTPError.unauthorized }
+            guard sessions[session.device.id] === session, !Task.isCancelled,
+                  hasAccess(session, request.token.map(MobileTokenGrant.digest)) else { throw MobileHTTPError.unauthorized }
+            guard !body.isEmpty else { throw MobileHTTPError.forbidden }
             guard body.count <= 256 * 1024 else { throw MobileHTTPError.tooLarge }
             return .init(body: body)
         }
