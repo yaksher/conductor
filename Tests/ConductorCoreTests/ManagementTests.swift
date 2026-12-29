@@ -250,6 +250,34 @@ final class ManagementTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testProjectOnlyMobileConsentCannotControlGlobalListener() async throws {
+        let service = ManagementMobile { _ in
+            XCTFail("Forwarded a legacy project-only request")
+            return Data()
+        }
+        let old = Data(#"{"projectID":"fixture","action":{"status":{}}}"#.utf8)
+        do {
+            _ = try await service.handle(old)
+            XCTFail("Accepted the previous app’s project-only consent")
+        } catch is DecodingError {}
+        let status = try await MobileClient(service: service).status()
+        XCTAssertFalse(status.running)
+        do {
+            try await MobileClient(service: service).setTerminal(true, for: UUID())
+            XCTFail("Granted terminal access with no active listener")
+        } catch MobileHTTPError.unavailable {}
+    }
+
+    private struct Directory: Decodable {
+        struct Project: Decodable {
+            let id: UUID
+            let name: String
+            let ready: Bool
+        }
+        let projects: [Project]
+    }
+
     func testHostRefusesUnissuedRevokedOrRotatedPhoneCapabilities() async throws {
         let (engine, _, _) = try await setup()
         let host = HostMobileRPC(engine: engine)
@@ -257,23 +285,117 @@ final class ManagementTests: XCTestCase {
         let id = UUID()
         let body = Data(#"{"action":"snapshot","id":"phone"}"#.utf8)
         func send(_ action: HostMobileRequest.Action) async throws -> Data {
-            try await host.call(.init(projectID: engine.location.id, listener: listener, action: action))
+            try await host.call(.init(listener: listener, action: action))
         }
-        func assertDenied() async {
+        func assertDenied(_ project: UUID) async {
             do {
-                _ = try await send(.request(id, body, images: false))
+                _ = try await send(.request(id, project, body, images: false))
                 XCTFail("Accepted an unbound or expired capability")
             } catch {}
         }
         _ = try await send(.begin(approvals: false))
-        await assertDenied()
+        await assertDenied(UUID())
         _ = try await send(.issue(id))
-        let valid = try await send(.request(id, body, images: false))
+        let listed = try await send(.projects(id))
+        let project = try XCTUnwrap(JSONDecoder().decode(Directory.self, from: listed).projects.first?.id)
+        let valid = try await send(.request(id, project, body, images: false))
         XCTAssertTrue(try JSONDecoder().decode(MobileResponse.self, from: valid).ok)
-        _ = try await send(.revoke(id))
-        await assertDenied()
-        _ = try await send(.issue(id))
         await engine.disconnectMultiplayer()
-        await assertDenied()
+        let stale = try await send(.request(id, project, body, images: false))
+        XCTAssertTrue(stale.isEmpty)
+        _ = try await send(.revoke(id))
+        await assertDenied(project)
+        _ = try await send(.stop)
+    }
+
+    func testGlobalMobileDirectoryIsolatesProjectsAndDevices() async throws {
+        let (first, _, _) = try await setup()
+        let (second, _, _) = try await setup()
+        XCTAssertEqual(first.location.name, second.location.name)
+        let registry = HostRegistry { location, _, _, _, _ in
+            if location.id == first.location.id { return first }
+            guard location.id == second.location.id else { throw MobileHTTPError.missing }
+            return second
+        }
+        let host = HostMobileRPC(registry: registry)
+        let listener = UUID()
+        let send: ForwardedMobileSession.Send = { action in
+            try await host.call(.init(listener: listener, action: action))
+        }
+        func directory(_ phone: ForwardedMobileSession) async throws -> [Directory.Project] {
+            let data = await phone.projects()
+            let json = String(decoding: data, as: UTF8.self)
+            XCTAssertFalse(json.contains("Conductor Tests"))
+            XCTAssertFalse(json.contains("private local data"))
+            return try JSONDecoder().decode(Directory.self, from: data).projects
+        }
+        let a = ForwardedMobileSession(send: send)
+        let b = ForwardedMobileSession(send: send)
+        _ = try await send(.begin(approvals: false))
+        _ = try await send(.issue(a.id))
+        _ = try await send(.issue(b.id))
+        let empty = try await directory(a)
+        XCTAssertTrue(empty.isEmpty)
+
+        _ = try await registry.open(ProjectLocation(root: first.location.root))
+        let initial = try await directory(a)
+        let firstID = try XCTUnwrap(initial.first?.id)
+        _ = try await registry.open(ProjectLocation(root: second.location.root))
+        let both = try await directory(a)
+        XCTAssertEqual(both.map(\.name), [first.location.name, second.location.name])
+        XCTAssertTrue(both.allSatisfy(\.ready))
+        XCTAssertTrue(both.contains { $0.id == firstID })
+        let secondID = try XCTUnwrap(both.first { $0.id != firstID }?.id)
+        let peer = try await directory(b)
+        XCTAssertTrue(Set(peer.map(\.id)).isDisjoint(with: both.map(\.id)))
+        let snapshot = Data(#"{"action":"snapshot","id":"phone"}"#.utf8)
+        for images in [false, true] {
+            let forged = await b.handle(snapshot, project: firstID, imageSubmission: images)
+            XCTAssertTrue(forged.isEmpty)
+        }
+        func call(_ phone: ForwardedMobileSession, _ project: UUID, _ data: Data) async throws -> MobileResponse {
+            let result = await phone.handle(data, project: project, imageSubmission: false)
+            return try JSONDecoder().decode(MobileResponse.self, from: result)
+        }
+        let origin = try await call(a, firstID, snapshot)
+        let main = try XCTUnwrap(origin.snapshot?.threads.first { $0.id == Agent.mainID })
+        let pause = try JSONEncoder().encode(MobileRequest(id: "pause", action: .pause,
+                                                          agentID: main.id, revision: main.revision))
+        _ = try await call(a, secondID, snapshot)
+        let crossed = try await call(a, secondID, pause)
+        XCTAssertFalse(crossed.ok)
+        let authorized = try await call(a, firstID, pause)
+        XCTAssertTrue(authorized.ok)
+        let unaffected = try await call(a, secondID, snapshot)
+        XCTAssertEqual(unaffected.snapshot?.threads.first { $0.id == Agent.mainID }?.paused, false)
+
+        await first.disconnectMultiplayer()
+        let stale = await a.handle(snapshot, project: firstID, imageSubmission: false)
+        XCTAssertTrue(stale.isEmpty)
+        XCTAssertTrue(a.valid)
+        let refreshed = try await directory(a)
+        XCTAssertFalse(refreshed.contains { $0.id == firstID })
+        XCTAssertTrue(refreshed.contains { $0.id == secondID })
+        let stillStale = await a.handle(snapshot, project: firstID, imageSubmission: false)
+        XCTAssertTrue(stillStale.isEmpty)
+
+        a.invalidate()
+        await a.waitForRevocation()
+        do {
+            _ = try await send(.request(a.id, secondID, snapshot, images: false))
+            XCTFail("Revoked device retained another project")
+        } catch {}
+        let remaining = try await directory(b)
+        XCTAssertEqual(remaining.count, 2)
+        await second.disconnect("fixture disconnected")
+        let afterDisconnect = try await directory(b)
+        let unavailable = try XCTUnwrap(afterDisconnect.first { !$0.ready })
+        XCTAssertFalse(remaining.contains { $0.id == unavailable.id })
+        XCTAssertEqual(afterDisconnect.filter(\.ready).count, 1)
+        _ = try await send(.stop)
+        let stopped = await b.projects()
+        XCTAssertTrue(stopped.isEmpty)
+        XCTAssertFalse(b.valid)
+        await b.waitForRevocation()
     }
 }

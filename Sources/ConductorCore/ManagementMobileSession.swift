@@ -3,7 +3,6 @@ import Foundation
 /// Only management can call this endpoint. Browser cookies and pairing codes
 /// never cross it. The host creates the authority before a code is displayed.
 struct HostMobileRequest: Codable, Sendable {
-    let projectID: String
     let listener: UUID
     let action: Action
 
@@ -11,47 +10,78 @@ struct HostMobileRequest: Codable, Sendable {
         case begin(approvals: Bool)
         case validate
         case issue(UUID)
-        case request(UUID, Data, images: Bool)
+        case projects(UUID)
+        case request(UUID, UUID, Data, images: Bool)
         case revoke(UUID)
         case stop
     }
 }
 
+private struct MobileDirectory: Codable {
+    struct Entry: Codable {
+        let id: UUID
+        let name: String
+        let ready: Bool
+    }
+    let projects: [Entry]
+}
+
 actor HostMobileRPC {
+    /// A handle designates one device, one engine instance and one authority
+    /// generation. An inactive project can be listed without granting access.
+    private final class Grant {
+        let id = UUID()
+        let scope: UUID?
+        let control: MobileControlSession
+
+        init(engine: ProjectEngine, approvals: Bool) {
+            scope = engine.mobileScopeID
+            control = MobileControlSession(engine: engine, allowApprovals: approvals)
+            if engine.mobileScopeID != scope { control.invalidate() }
+        }
+    }
+
+    private final class Device {
+        var grants = [ObjectIdentifier: Grant]()
+
+        func invalidate() {
+            for grant in grants.values { grant.control.invalidate() }
+            grants.removeAll()
+        }
+
+        func grant(for engine: ProjectEngine, approvals: Bool) -> Grant {
+            let key = ObjectIdentifier(engine)
+            if let current = grants[key], current.scope == engine.mobileScopeID { return current }
+            let next = Grant(engine: engine, approvals: approvals)
+            grants.updateValue(next, forKey: key)?.control.invalidate()
+            return next
+        }
+    }
+
     private final class Listener {
         let id: UUID
-        let engine: ProjectEngine
-        let scope: UUID
         let approvals: Bool
-        var sessions = [UUID: MobileControlSession]()
+        var devices = [UUID: Device]()
         var checked = SuspendingClock.now
         var lease: Task<Void, Never>?
 
-        init(id: UUID, engine: ProjectEngine, scope: UUID, approvals: Bool) {
+        init(id: UUID, approvals: Bool) {
             self.id = id
-            self.engine = engine
-            self.scope = scope
             self.approvals = approvals
         }
 
         func invalidate() {
             lease?.cancel()
-            for session in sessions.values { session.invalidate() }
-            sessions.removeAll()
+            for device in devices.values { device.invalidate() }
+            devices.removeAll()
         }
     }
 
-    private let engine: @Sendable (String) async throws -> ProjectEngine
-    private var listeners = [String: Listener]()
+    private let engines: @Sendable () async -> [ProjectEngine]
+    private var active: Listener?
 
-    init(registry: HostRegistry) { engine = { try await registry.engine($0) } }
-
-    init(engine: ProjectEngine) {
-        self.engine = { id in
-            guard engine.location.id == id else { throw MobileHTTPError.unavailable }
-            return engine
-        }
-    }
+    init(registry: HostRegistry) { engines = { await registry.mobileEngines() } }
+    init(engine: ProjectEngine) { engines = { [engine] } }
 
     func handle(_ method: String, _ payload: Data) async throws -> Data {
         guard method == "mobile.session" else { throw ConductorError("Unknown phone request.") }
@@ -60,50 +90,63 @@ actor HostMobileRPC {
     }
 
     func call(_ request: HostMobileRequest) async throws -> Data {
-        let project = request.projectID
-        let changed = ConductorError("The project connection changed. Start mobile control again to pair a phone.")
+        let changed = ConductorError("The mobile connection changed. Start mobile control again.")
         if case .begin(let approvals) = request.action {
-            let engine = try await engine(project)
-            guard let scope = engine.mobileScopeID else { throw changed }
-            let listener = Listener(id: request.listener, engine: engine, scope: scope, approvals: approvals)
-            listeners.updateValue(listener, forKey: project)?.invalidate()
+            let listener = Listener(id: request.listener, approvals: approvals)
+            active?.invalidate()
+            active = listener
             // Reap abandoned authorities if management exits without closing.
             listener.lease = Task { [weak self, id = request.listener] in
                 while !Task.isCancelled {
                     do { try await Task.sleep(for: .seconds(30), clock: .suspending) } catch { return }
-                    guard let self, await self.alive(project, id) else { return }
+                    guard let self, await self.alive(id) else { return }
                 }
             }
             return Data()
         }
-        guard let listener = listeners[project], listener.id == request.listener else { throw changed }
-        guard listener.scope == listener.engine.mobileScopeID else {
-            listeners.removeValue(forKey: project)?.invalidate()
-            throw changed
-        }
+        guard let listener = active, listener.id == request.listener else { throw changed }
         switch request.action {
         case .begin: throw changed
         case .validate: listener.checked = .now
         case .issue(let id):
-            guard listener.sessions.count < 10, listener.sessions[id] == nil else { throw changed }
-            let session = MobileControlSession(engine: listener.engine, allowApprovals: listener.approvals)
-            guard listener.engine.mobileScopeID == listener.scope, session.valid else { throw changed }
-            listener.sessions[id] = session
-        case .request(let id, let data, let images):
-            guard let session = listener.sessions[id], session.valid else { throw changed }
-            let reply = await session.handle(data, imageSubmission: images)
-            guard session.valid, listener.sessions[id] === session else { throw changed }
-            return reply
-        case .revoke(let id): listener.sessions.removeValue(forKey: id)?.invalidate()
-        case .stop: listeners.removeValue(forKey: project)?.invalidate()
+            guard listener.devices.count < 10, listener.devices[id] == nil else { throw changed }
+            listener.devices[id] = Device()
+        case .projects(let id):
+            guard let device = listener.devices[id] else { throw changed }
+            let hosted = await engines()
+            var readiness = [UUID: Bool]()
+            for engine in hosted {
+                guard let scope = engine.mobileScopeID else { continue }
+                readiness[scope] = await engine.mobileReady
+            }
+            guard active === listener, listener.devices[id] === device, !Task.isCancelled else { throw changed }
+            let entries = hosted.map { engine in
+                let grant = device.grant(for: engine, approvals: listener.approvals)
+                let ready = grant.control.valid && grant.scope.flatMap { readiness[$0] } == true
+                return MobileDirectory.Entry(id: grant.id, name: engine.location.name.limited(160), ready: ready)
+            }.sorted { ($0.name, $0.id.uuidString) < ($1.name, $1.id.uuidString) }
+            return try DaemonRPC.encode(MobileDirectory(projects: entries))
+        case .request(let id, let project, let data, let images):
+            guard let device = listener.devices[id] else { throw changed }
+            // Empty body means forbidden project. Do not revoke unrelated grants.
+            guard let grant = device.grants.values.first(where: { $0.id == project }),
+                  grant.control.valid else { return Data() }
+            let reply = await grant.control.handle(data, imageSubmission: images)
+            guard active === listener, listener.devices[id] === device else { throw changed }
+            return grant.control.valid ? reply : Data()
+        case .revoke(let id): listener.devices.removeValue(forKey: id)?.invalidate()
+        case .stop:
+            active = nil
+            listener.invalidate()
         }
         return Data()
     }
 
-    private func alive(_ project: String, _ id: UUID) -> Bool {
-        guard let listener = listeners[project], listener.id == id else { return false }
+    private func alive(_ id: UUID) -> Bool {
+        guard let listener = active, listener.id == id else { return false }
         guard listener.checked.duration(to: .now) >= .seconds(60) else { return true }
-        listeners.removeValue(forKey: project)?.invalidate()
+        active = nil
+        listener.invalidate()
         return false
     }
 }
@@ -145,9 +188,18 @@ final class ForwardedMobileSession: MobileAuthority, @unchecked Sendable {
         catch { return false }
     }
 
-    func handle(_ data: Data, imageSubmission: Bool) async -> Data {
+    func projects() async -> Data { await forward(.projects(id)) }
+
+    func handle(_ data: Data, project: UUID, imageSubmission: Bool) async -> Data {
+        await forward(.request(id, project, data, images: imageSubmission))
+    }
+
+    private func forward(_ action: HostMobileRequest.Action) async -> Data {
         guard valid, !Task.isCancelled else { return Data() }
-        do { return try await send(.request(id, data, images: imageSubmission)) }
+        do {
+            let response = try await send(action)
+            return valid && !Task.isCancelled ? response : Data()
+        }
         catch {
             // MobileSessions rechecks this capability before returning a body.
             invalidate()
