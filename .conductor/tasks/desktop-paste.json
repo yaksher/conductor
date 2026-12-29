@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-0bfcc7c9-862",
   "createdAt" : "2026-12-29T21:08:59.570Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "desktop-polish",
   "status" : "todo",
   "title" : "Support image clipboard paste into chat and long text pastes as removable file attachments, reusing existing policy and storage where possible",
-  "updatedAt" : "2026-12-29T21:08:59.571Z"
+  "updatedAt" : "2026-12-29T21:09:06.415Z"
 }
