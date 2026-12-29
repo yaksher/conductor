@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T17:37:42.821Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Own Tools.swift, PromptLibrary.swift if necessary, new role policy helper + tests. Add read-only project_frontend_design no-arg tool returning ConductorPromptCatalog.frontend(model: String?) to project agents including workers and subagents, verify dispatch and batch paths. Configuration instructions (including existing projects) tell workers to query only for frontend work. Conductor/coordinators delegate all nontrivial work with project_dispatch; large workers delegate routine/simple work to eligible enabled smaller subagents, respect available tools/quota/explicit constraints. Use existing model policy, Astra large tier, Luna/mini/spark small. No recursive subagent dispatch. Preserve custom prompts and existing defaults where possible. Add fallback role identity & worker cadence when model template unavailable via configuration. No Provider.swift edits. Temporary stubs for isolated tests only.",
+  "id" : "prompt-tools",
+  "labels" : [
+
+  ],
+  "parentID" : "prompt-refresh",
+  "status" : "todo",
+  "title" : "Expose frontend guidance and compose role delegation policy",
+  "updatedAt" : "2026-12-29T17:37:42.822Z"
+}

@@ -1,0 +1,14 @@
+{
+  "createdAt" : "2026-12-29T17:37:42.821Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Preserve existing model guidance except requested changes, both backends. Verify role/tool behavior.",
+  "id" : "prompt-refresh",
+  "labels" : [
+
+  ],
+  "status" : "inProgress",
+  "title" : "Targeted Conductor prompt customization",
+  "updatedAt" : "2026-12-29T17:37:42.822Z"
+}

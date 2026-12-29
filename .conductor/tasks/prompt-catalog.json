@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T17:37:42.821Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Own new ConductorPromptCatalog.swift + tests. Provide enum ConductorPromptCatalog with static func base(model: String?, role: AgentRole) -> String? and static func frontend(model: String?) -> String. Load trusted Codex models_cache.json read-only using default home/CODEX_HOME, size/age/model awareness and efficient caching. Use ConductorPromptTemplate.transform(_:role:) and .frontend(in:) on model_messages.instructions_template; preserve compatible variables, safe fallback nil if unsupported. For frontend use selected model then another current model section then concise built-in original fallback. Never expose non-frontend instructions. Test with synthetic fixtures, temporary stubs removed before commit.",
+  "id" : "prompt-catalog",
+  "labels" : [
+
+  ],
+  "parentID" : "prompt-refresh",
+  "status" : "todo",
+  "title" : "Resolve cached model instructions and frontend guidance",
+  "updatedAt" : "2026-12-29T17:37:42.822Z"
+}

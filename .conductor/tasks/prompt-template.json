@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T17:37:42.821Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Own new ConductorPromptTemplate.swift + corresponding tests. Provide enum ConductorPromptTemplate with static func transform(_ text: String, role: AgentRole) -> String and static func frontend(in text: String) -> String?. Inspect local ~/.codex/models_cache.json templates read-only. Surgical role-specific Conductor identity/personality replacement; preserve writing style, nested headings and unrelated instructions, adjust ONLY worker progress cadence to 5 minutes (not blocking wait limits), remove frontend section for on-demand tool. Do not embed full upstream prompts. Test variants, malformed input, idempotence. No delegation text, handled separately.",
+  "id" : "prompt-template",
+  "labels" : [
+
+  ],
+  "parentID" : "prompt-refresh",
+  "status" : "todo",
+  "title" : "Transform model identity, personality, cadence and frontend sections",
+  "updatedAt" : "2026-12-29T17:37:42.822Z"
+}
