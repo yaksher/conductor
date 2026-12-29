@@ -101,7 +101,7 @@ final class MetalComposerPortTests: XCTestCase {
         let command = try XCTUnwrap(view.canvas.render(texture,scale:1) {
             view.drawChat(Rect(x:0,y:0,width:820,height:650))
         })
-        command.waitUntilCompleted()
+        await command.completed()
         XCTAssertNil(command.error)
         let reviews = view.hits.compactMap { hit -> UUID? in
             if case .chat(.review(let approval)) = hit.1 { return approval.lifetimeID }
