@@ -175,7 +175,6 @@ final class MetalMobileSheet: NSView, NSTextFieldDelegate {
                         do { try await Task.sleep(for: .seconds(min(1, max(0, expiry.timeIntervalSinceNow)))) }
                         catch { return }
                     }
-                    self?.control.cancelPairing()
                 }
             }
         }
@@ -292,7 +291,8 @@ final class MetalMobileSheet: NSView, NSTextFieldDelegate {
                   0, y + 55, 530, 32, includeCode ? MetalColor.warn.native : muted.native)
             y += 89
         } else if control.cancellationPending {
-            label("Cancelling pairing code…", 0, y + 6, 300, 22, MetalColor.warn.native)
+            label(busy ? "Cancelling pairing code…" : "Cancellation unconfirmed. The code may still work.",
+                  0, y + 2, 340, 34, MetalColor.warn.native)
             button("Retry Cancellation", #selector(cancelCode), 345, y, 185).isEnabled = !busy
             y += 40
         } else {
@@ -362,9 +362,9 @@ final class MetalMobileSheet: NSView, NSTextFieldDelegate {
     }
     @objc private func pair() { control.beginPairing(duration: duration) }
     @objc private func cancelCode() { control.cancelPairing() }
-    @objc private func copyCode() {
-        guard let pairing = control.pairing, pairing.expiresAt > Date() else { return }
-        copied = MetalPrivateClipboard.shared.copy(pairing.code)
+    @objc private func copyCode(_ sender: NSButton) {
+        guard sender.superview === self, let pairing = control.pairing, pairing.expiresAt == displayedExpiry else { return }
+        copied = control.copyPairing(pairing, to: .shared)
         render()
     }
     @objc private func changeQR(_ sender: NSButton) {

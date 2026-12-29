@@ -49,6 +49,8 @@ struct TerminalGrant: Identifiable {
 @MainActor
 final class MetalMobileControl: NSObject {
     private let client: any MetalMobileService
+    private let now: () -> Date
+    private var expiry: Task<Void, Never>?
     var onUpdate: (() -> Void)?
     var onSheetUpdate: (() -> Void)?
     var dismissSheet: (() -> Void)?
@@ -79,17 +81,18 @@ final class MetalMobileControl: NSObject {
     var allowsApprovals: Bool { status?.allowsApprovals == true }
     var devices: [MobileDevice] { status?.devices ?? [] }
 
-    init(client: any MetalMobileService, notifications: NotificationCenter = .default) {
+    init(client: any MetalMobileService, notifications: NotificationCenter = .default, now: @escaping () -> Date = Date.init) {
+        self.now = now
         self.client = client
         super.init()
         notifications.addObserver(self, selector: #selector(resigning(_:)),
             name: NSApplication.willResignActiveNotification, object: nil)
     }
 
-    deinit { monitor?.cancel() }
+    deinit { monitor?.cancel(); expiry?.cancel() }
 
     func start(address: String, proxyPort: String?, consent: MobileConsent) async {
-        guard consent.allProjects, !running, warning != .pending, !statusUnavailable, !busy, !starting, !detached else { return }
+        guard consent.allProjects, !running, warning != .pending, !statusUnavailable, !cancellationPending, !busy, !starting, !detached else { return }
         starting = true
         operationError = nil
         update()
@@ -123,13 +126,15 @@ final class MetalMobileControl: NSObject {
 
     func stop() async {
         guard !busy, !starting, !detached else { return }
-        if pairing != nil || issued != nil { cancellationPending = true }
-        issued = nil
-        pairing = nil
+        hideCode()
         await perform { [self] in
-            try await client.stop()
-            status = nil
-            cancellationPending = false
+            do {
+                try await client.stop()
+                status = nil
+            } catch {
+                if cancellationPending { try await client.cancelPairing() }
+                throw error
+            }
         }.value
     }
 
@@ -138,25 +143,60 @@ final class MetalMobileControl: NSObject {
         guard running, !busy, !statusUnavailable, !starting, !cancellationPending, issued == nil, pairing == nil, !detached else { return nil }
         requestingCode = true
         return perform { [self] in
+            guard requestingCode else { return }
             defer { requestingCode = false }
-            let code = try await client.issuePairing(duration: duration)
-            // Keep a late reply private until status confirms the challenge.
-            if requestingCode { issued = code }
+            do {
+                let code = try await client.issuePairing(duration: duration)
+                // Keep a late reply private until status confirms the challenge.
+                if requestingCode { issued = code }
+            } catch {
+                // A lost reply may have left a valid challenge on the host.
+                // If dismissal already queued cancellation, let that write run.
+                if requestingCode {
+                    hideCode()
+                    try await client.cancelPairing()
+                }
+                throw error
+            }
         }
     }
 
     @objc private func resigning(_ notification: Notification) { cancelPairing() }
 
-    func cancelPairing() {
-        guard pairing != nil || issued != nil || requestingCode || (cancellationPending && !busy) else { return }
-        // Hide immediately and order revocation after any in-flight issuance.
+    func copyPairing(_ displayed: MobilePairing, to clipboard: MetalPrivateClipboard) -> Bool {
+        guard !detached, !statusUnavailable, !cancellationPending, let pairing,
+              displayed.code == pairing.code, displayed.expiresAt == pairing.expiresAt,
+              pairing.expiresAt > now() else { return false }
+        return clipboard.copy(pairing.code)
+    }
+
+    private func hideCode() {
+        if pairing != nil || issued != nil || requestingCode { cancellationPending = true }
         requestingCode = false
         issued = nil
         pairing = nil
-        cancellationPending = true
-        perform { [self] in
-            try await client.cancelPairing()
-            cancellationPending = false
+        expiry?.cancel()
+        expiry = nil
+    }
+
+    func cancelPairing() {
+        guard !detached, pairing != nil || issued != nil || requestingCode || (cancellationPending && !busy) else { return }
+        hideCode()
+        perform { [client] in try await client.cancelPairing() }
+    }
+
+    private func show(_ code: MobilePairing) {
+        issued = nil
+        pairing = code
+        expiry = Task { [weak self, deadline = code.expiresAt, now] in
+            while !Task.isCancelled {
+                let remaining = deadline.timeIntervalSince(now())
+                guard remaining > 0 else { break }
+                do { try await Task.sleep(for: .seconds(remaining)) }
+                catch { return }
+            }
+            guard !Task.isCancelled, self?.pairing?.expiresAt == deadline else { return }
+            self?.cancelPairing()
         }
     }
 
@@ -211,12 +251,14 @@ final class MetalMobileControl: NSObject {
         let task = Task {
             await previous?.value
             do { try await action() }
-            catch { operationError = error.localizedDescription }
+            catch { if revision == version { operationError = error.localizedDescription } }
             guard revision == version else { return }
+            // Serialize writes, but allow cancellation to supersede a stalled status read.
             operation = nil
+            await refresh(version: version)
+            guard revision == version else { return }
             busy = false
             update()
-            await refresh()
         }
         operation = task
         update()
@@ -226,7 +268,11 @@ final class MetalMobileControl: NSObject {
     func refresh() async {
         guard !busy, !detached else { return }
         revision &+= 1
-        let version = revision
+        await refresh(version: revision)
+    }
+
+    private func refresh(version: Int) async {
+        guard !detached else { return }
         let previous = status
         let previousError = statusError
         let previousPairing = pairing?.expiresAt
@@ -240,24 +286,27 @@ final class MetalMobileControl: NSObject {
             }
             status = updated
             statusError = nil
+            // Only status can confirm that a cancelled challenge is gone.
             if !updated.running || updated.pairingExpiresAt == nil {
-                pairing = nil
+                hideCode()
                 cancellationPending = false
             } else if let code = issued ?? pairing, code.expiresAt == updated.pairingExpiresAt,
-                      code.expiresAt > Date(), !cancellationPending {
-                pairing = code
-            } else {
-                pairing = nil
+                      code.expiresAt > now(), !cancellationPending {
+                if issued != nil { show(code) }
+            } else if !cancellationPending {
+                // Cancel expired, replaced or orphaned challenges once. Further
+                // polls wait for confirmation or an explicit retry.
+                hideCode()
+                cancellationPending = true
+                perform { [client] in try await client.cancelPairing() }
             }
-            issued = nil
         } catch {
             guard version == revision, !detached else { return }
             statusError = error.localizedDescription
             if pairing != nil || issued != nil { cancelPairing() }
         }
-        if let code = pairing, code.expiresAt <= Date() { pairing = nil }
         // Preserve focus, selections and scroll position during unchanged status polls.
-        if previous?.warning != warning || previous?.running != status?.running || previous?.origin != status?.origin ||
+        if !busy, previous?.warning != warning || previous?.running != status?.running || previous?.origin != status?.origin ||
             previous?.localPort != status?.localPort || previous?.allowsApprovals != status?.allowsApprovals ||
             previous?.devices != status?.devices || previousError != statusError ||
             previousPairing != pairing?.expiresAt || pending != cancellationPending {

@@ -13,12 +13,22 @@ private final class MobileFixture: MetalMobileService {
     var events = [String]()
     var revoked: UUID?
     var rejectCancellation = false
+    var retainChallenge = false
+    var loseIssueReply = false
+    var failStop = false
+    var nextIssue: (() async -> Void)?
+    var nextStatus: (() async -> Void)?
+    var now = Date()
     let origin = "https://phone.example.invalid"
 
     func status() async throws -> MobileStatus {
         if unavailable { throw ConductorError("Unavailable") }
-        return MobileStatus(running: running, origin: running ? origin : "", localPort: running ? 8787 : nil,
+        let snapshot = MobileStatus(running: running, origin: running ? origin : "", localPort: running ? 8787 : nil,
                             allowsApprovals: false, devices: devices, pairingExpiresAt: pending?.expiresAt, warning: warning)
+        let hook = nextStatus
+        nextStatus = nil
+        await hook?()
+        return snapshot
     }
 
     func start(origin: String, port: UInt16, identity: SecIdentity?, approvals: Bool) async throws -> MobileStatus {
@@ -35,16 +45,19 @@ private final class MobileFixture: MetalMobileService {
 
     func issuePairing(duration: MobileSessionDuration) async throws -> MobilePairing {
         events.append("issue-\(duration.rawValue)")
+        await nextIssue?()
+        nextIssue = nil
         await Task.yield()
-        let code = MobilePairing(code: "TEST-ONLY", expiresAt: Date().addingTimeInterval(60))
+        let code = MobilePairing(code: "TEST-ONLY", expiresAt: now.addingTimeInterval(60))
         pending = code
+        if loseIssueReply { throw ConductorError("Lost reply") }
         return code
     }
 
     func cancelPairing() async throws {
         events.append("cancel")
         if rejectCancellation { throw ConductorError("Cancellation failed") }
-        pending = nil
+        if !retainChallenge { pending = nil }
     }
 
     func setTerminal(_ enabled: Bool, for deviceID: UUID) async throws {
@@ -52,7 +65,11 @@ private final class MobileFixture: MetalMobileService {
     }
 
     func revoke(_ id: UUID) async throws { revoked = id }
-    func stop() async throws { running = false; pending = nil }
+    func stop() async throws {
+        if failStop { throw ConductorError("Lost stop") }
+        running = false
+        pending = nil
+    }
 }
 
 final class MetalMobileTests: XCTestCase {
@@ -76,6 +93,151 @@ final class MetalMobileTests: XCTestCase {
             try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
                 .write(to: folder.appending(path: "mobile-\(name)-\(mode).png"))
         }
+    }
+
+    @MainActor private func makeControl(_ fixture: MobileFixture) async -> MetalMobileControl {
+        fixture.running = true
+        let control = MetalMobileControl(client: fixture, notifications: NotificationCenter(), now: { fixture.now })
+        await control.refresh()
+        return control
+    }
+
+    @MainActor private func drain(_ control: MetalMobileControl) async {
+        for _ in 0..<1000 where control.busy { await Task.yield() }
+        XCTAssertFalse(control.busy)
+    }
+
+    @MainActor func testLostIssueReplyAndSuccessfulCancelRequireFreshStatus() async {
+        let fixture = MobileFixture()
+        let control = await makeControl(fixture)
+        defer { control.detach() }
+        fixture.loseIssueReply = true
+        fixture.retainChallenge = true
+        await control.beginPairing()?.value
+        XCTAssertNotNil(control.error)
+        XCTAssertNotNil(fixture.pending)
+        XCTAssertNil(control.pairing)
+        XCTAssertTrue(control.cancellationPending)
+        XCTAssertFalse(control.readyToDetach)
+        XCTAssertNil(control.beginPairing())
+        for _ in 0..<3 { await control.refresh() }
+        XCTAssertEqual(fixture.events, ["issue-168", "cancel"])
+        fixture.retainChallenge = false
+        fixture.nextStatus = { [weak control] in
+            XCTAssertTrue(control?.cancellationPending == true)
+            XCTAssertFalse(control?.readyToDetach == true)
+        }
+        control.cancelPairing()
+        await drain(control)
+        XCTAssertEqual(fixture.events, ["issue-168", "cancel", "cancel"])
+        XCTAssertNil(fixture.pending)
+        XCTAssertTrue(control.readyToDetach)
+        XCTAssertNil(control.error)
+    }
+
+    @MainActor func testOrphanAndReplacementCancelOnceWithoutPollingLoop() async {
+        let fixture = MobileFixture()
+        fixture.pending = MobilePairing(code: "ORPHAN", expiresAt: Date().addingTimeInterval(60))
+        fixture.rejectCancellation = true
+        let control = await makeControl(fixture)
+        defer { control.detach() }
+        await drain(control)
+        for _ in 0..<3 { await control.refresh() }
+        XCTAssertTrue(control.cancellationPending)
+        XCTAssertEqual(fixture.events, ["cancel"])
+        XCTAssertNil(control.beginPairing())
+        fixture.rejectCancellation = false
+        control.cancelPairing()
+        await drain(control)
+        await control.beginPairing()?.value
+        XCTAssertNotNil(control.pairing)
+        fixture.pending = MobilePairing(code: "REPLACED", expiresAt: fixture.now.addingTimeInterval(120))
+        fixture.retainChallenge = true
+        await control.refresh()
+        await drain(control)
+        XCTAssertNil(control.pairing)
+        XCTAssertTrue(control.cancellationPending)
+        XCTAssertEqual(fixture.events, ["cancel", "cancel", "issue-168", "cancel"])
+        fixture.pending = nil
+        await control.refresh()
+        XCTAssertTrue(control.readyToDetach)
+    }
+
+    @MainActor func testDismissalBeforeIssueStartsSkipsCodeCreation() async {
+        let fixture = MobileFixture()
+        let control = await makeControl(fixture)
+        defer { control.detach() }
+        XCTAssertNotNil(control.beginPairing())
+        control.cancelPairing()
+        await drain(control)
+        XCTAssertEqual(fixture.events, ["cancel"])
+        XCTAssertNil(fixture.pending)
+        XCTAssertTrue(control.readyToDetach)
+    }
+
+    @MainActor func testLateStatusCannotRedisplayCancelledCode() async {
+        let fixture = MobileFixture()
+        let control = await makeControl(fixture)
+        defer { control.detach() }
+        fixture.nextStatus = { [weak control] in
+            guard let control else { return }
+            XCTAssertNil(control.pairing)
+            control.cancelPairing()
+            await self.drain(control)
+        }
+        await control.beginPairing()?.value
+        XCTAssertNil(control.pairing)
+        XCTAssertNil(fixture.pending)
+        XCTAssertEqual(fixture.events, ["issue-168", "cancel"])
+        XCTAssertTrue(control.readyToDetach)
+    }
+
+    @MainActor func testFailedStopCancelsChallengeAndPreservesRetry() async {
+        let fixture = MobileFixture()
+        let control = await makeControl(fixture)
+        defer { control.detach() }
+        await control.beginPairing()?.value
+        fixture.failStop = true
+        fixture.rejectCancellation = true
+        await control.stop()
+        XCTAssertTrue(control.running)
+        XCTAssertNil(control.pairing)
+        XCTAssertTrue(control.cancellationPending)
+        XCTAssertEqual(fixture.events, ["issue-168", "cancel"])
+        fixture.failStop = false
+        await control.stop()
+        XCTAssertFalse(control.running)
+        XCTAssertTrue(control.readyToDetach)
+    }
+
+    @MainActor func testOnlyCurrentUnexpiredCodeCanBeCopied() async throws {
+        let fixture = MobileFixture()
+        let control = await makeControl(fixture)
+        defer { control.detach() }
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let clipboard = MetalPrivateClipboard(board: board, notifications: NotificationCenter())
+        await control.beginPairing()?.value
+        let old = try XCTUnwrap(control.pairing)
+        XCTAssertTrue(control.copyPairing(old, to: clipboard))
+        XCTAssertEqual(board.string(forType: .string), old.code)
+        XCTAssertTrue(board.types?.contains(.init("org.nspasteboard.ConcealedType")) == true)
+        board.clearContents()
+        control.cancelPairing()
+        XCTAssertFalse(control.copyPairing(old, to: clipboard))
+        await drain(control)
+        fixture.now.addTimeInterval(1)
+        await control.beginPairing()?.value
+        let current = try XCTUnwrap(control.pairing)
+        XCTAssertFalse(control.copyPairing(old, to: clipboard))
+        fixture.now.addTimeInterval(60)
+        XCTAssertFalse(control.copyPairing(current, to: clipboard))
+        XCTAssertNil(board.string(forType: .string))
+        await control.refresh()
+        await drain(control)
+        XCTAssertNil(control.pairing)
+        XCTAssertNil(fixture.pending)
+        XCTAssertEqual(fixture.events.filter { $0 == "cancel" }.count, 2)
     }
 
     @MainActor func testPairingReplyAfterShutdownIsNeverDisplayed() async throws {
@@ -184,11 +346,14 @@ final class MetalMobileTests: XCTestCase {
         defer { control.detach() }
         await control.refresh()
         fixture.rejectCancellation = true
+        fixture.nextIssue = { [weak control] in
+            guard let control else { return }
+            notifications.post(name: NSApplication.willResignActiveNotification, object: nil)
+            XCTAssertNil(control.pairing)
+            let timedOut = await control.prepareToDetach(timeout: .zero)
+            XCTAssertFalse(timedOut)
+        }
         let issuance = try XCTUnwrap(control.beginPairing(duration: .sevenDays))
-        notifications.post(name: NSApplication.willResignActiveNotification, object: nil)
-        XCTAssertNil(control.pairing)
-        let timedOut = await control.prepareToDetach(timeout: .zero)
-        XCTAssertFalse(timedOut)
         await issuance.value
         let failed = await control.prepareToDetach()
         XCTAssertFalse(failed)
@@ -217,9 +382,13 @@ final class MetalMobileTests: XCTestCase {
         XCTAssertTrue(control.running)
         XCTAssertTrue(control.statusUnavailable)
         let ready = await control.prepareToDetach()
-        XCTAssertTrue(ready)
+        XCTAssertFalse(ready)
+        XCTAssertTrue(control.cancellationPending)
         XCTAssertEqual(fixture.events, ["issue-168", "cancel"])
         XCTAssertNil(fixture.pending)
+        fixture.unavailable = false
+        await control.refresh()
+        XCTAssertTrue(control.readyToDetach)
     }
 
     @MainActor
