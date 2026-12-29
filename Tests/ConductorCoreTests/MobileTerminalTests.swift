@@ -85,6 +85,7 @@ final class MobileTerminalTests: XCTestCase {
     func testDaemonSignalInheritanceAndAttachedJobs() async throws {
         // Never alter signal dispositions in the shared XCTest runner.
         let key = "CONDUCTOR_PTY_FIXTURE"
+        let completionKey = "CONDUCTOR_PTY_COMPLETION"
         guard ProcessInfo.processInfo.environment[key] == "isolated-xctest" else {
             let process = Process()
             let file = home.appendingPathComponent("completed")
@@ -93,7 +94,7 @@ final class MobileTerminalTests: XCTestCase {
                                  "ConductorCoreTests.MobileTerminalTests/testDaemonSignalInheritanceAndAttachedJobs",
                                  Bundle(for: Self.self).bundlePath]
             process.environment = [key: "isolated-xctest", "PATH": "/usr/bin:/bin", "HOME": home.path,
-                                   "TMPDIR": home.path]
+                                   "TMPDIR": home.path, completionKey: file.path]
             try process.run()
             for _ in 0..<500 where process.isRunning { try await Task.sleep(for: .milliseconds(40)) }
             if process.isRunning {
@@ -160,7 +161,9 @@ final class MobileTerminalTests: XCTestCase {
             XCTAssertEqual(sigaction(number, nil, &action), 0)
             XCTAssertNil(action.__sigaction_u.__sa_handler)
         }
-        try Data().write(to: FileManager.default.temporaryDirectory.appendingPathComponent("completed"))
+        // The child XCTest runner may choose a different temporary directory.
+        let completion = try XCTUnwrap(ProcessInfo.processInfo.environment[completionKey])
+        try Data().write(to: URL(fileURLWithPath: completion), options: .withoutOverwriting)
     }
 
     func testRevokeAndRestart() async throws {
