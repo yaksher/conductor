@@ -6,7 +6,7 @@
     "shared-ui",
     "quit-metal"
   ],
-  "details" : "",
+  "details" : "Integrate committed repairs into primary checkout, reuse pinned cache and build serially. Stage signed dist/fixed/Conductor.app and dist/fixed/metal/Conductor.app. Verify code mode startup, signatures and shared host version, run focused tests. Test paired signed paths in one isolated home, both launch orders, same project host PID, shared post delivery, independent menu/mobile scope and writer lock until last lease. No changes to installed apps or live services.",
   "id" : "bundle-fixed",
   "labels" : [
 
@@ -14,5 +14,5 @@
   "parentID" : "restore-apps",
   "status" : "todo",
   "title" : "P0 Integrate and verify both signed builds in fresh output",
-  "updatedAt" : "2026-12-29T20:43:27.614Z"
+  "updatedAt" : "2026-12-29T20:45:17.872Z"
 }
