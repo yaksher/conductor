@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-dff41f35-007",
   "createdAt" : "2026-12-29T18:51:31.393Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "phone-global",
   "status" : "todo",
   "title" : "Mac interactive terminal and typed terminal protocol",
-  "updatedAt" : "2026-12-29T18:51:31.394Z"
+  "updatedAt" : "2026-12-29T18:51:39.366Z"
 }
