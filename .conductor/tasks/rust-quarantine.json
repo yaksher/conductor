@@ -10,7 +10,7 @@
 
   ],
   "parentID" : "rust-agents",
-  "status" : "todo",
+  "status" : "inProgress",
   "title" : "Retire native threads after ambiguous delivery before resuming",
-  "updatedAt" : "2026-12-29T17:34:59.273Z"
+  "updatedAt" : "2026-12-29T17:34:59.427Z"
 }
