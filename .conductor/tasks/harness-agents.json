@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-bfee062a-d78",
   "createdAt" : "2026-12-29T17:42:30.849Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "harness-research",
   "status" : "todo",
   "title" : "Claude Code, Pi and OpenCode prompt practices",
-  "updatedAt" : "2026-12-29T17:42:30.850Z"
+  "updatedAt" : "2026-12-29T17:42:38.969Z"
 }
