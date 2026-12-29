@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-a99130fe-1c7",
   "createdAt" : "2026-12-29T19:00:31.583Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "metal-style",
   "status" : "todo",
   "title" : "Metal control rendering and interaction",
-  "updatedAt" : "2026-12-29T19:00:31.584Z"
+  "updatedAt" : "2026-12-29T19:00:44.036Z"
 }
