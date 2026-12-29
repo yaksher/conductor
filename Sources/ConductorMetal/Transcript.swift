@@ -57,6 +57,7 @@ private final class MessageBody {
             // Grow forward from the old boundary. Splitting backwards on each
             // token would leave a tiny new fragment behind every frame.
             ends[tail] = nil
+            contexts[tail] = nil
             _ = range(from:tail,backward:false)
         }
         return true
@@ -115,14 +116,31 @@ private final class MessageBody {
         scanned = cursor
     }
 
-    func context(at start: String.Index) -> MetalChatMarkdown.Style {
-        guard start != text.startIndex else { return .prose }
+    func context(in range:Range<String.Index>) -> MetalChatMarkdown.Style {
+        let start = range.lowerBound, end = range.upperBound
+        guard start != text.startIndex || end != text.endIndex else { return .prose }
         if let style = contexts[start] { return style }
         scan(to:start)
         let style: MetalChatMarkdown.Style
         if let marker = fences.last(where:{ $0.0 < start })?.1 { style = .code(marker) }
         else if let header = tableHeaders.last(where:{ $0.0 < start })?.1 { style = .table(header) }
-        else { style = .prose }
+        else {
+            func soft(_ edge:String.Index) -> Bool {
+                edge > text.startIndex && edge < text.endIndex && !text[text.index(before:edge)].isNewline
+            }
+            var before = "", after = ""
+            if soft(start) {
+                let left = String(decoding:text.utf8[..<start].suffix(16384),as:UTF8.self)
+                before = String(left.suffix(from:left.lastIndex(where:\.isNewline).map { left.index(after:$0) } ?? left.startIndex))
+            }
+            if soft(end) {
+                let right = String(decoding:text.utf8[end...].prefix(16384),as:UTF8.self)
+                after = String(right.prefix(while:{ !$0.isNewline }))
+            }
+            let marks:Set<UInt8> = [42,95,96,126,91,93]
+            style = before.utf8.contains(where:marks.contains) || after.utf8.contains(where:marks.contains)
+                ? .inline(before,after) : .prose
+        }
         contexts[start] = style
         return style
     }
@@ -343,7 +361,7 @@ private final class MessageBody {
             let text = body(p.row).text
             let first = p.range.lowerBound == text.startIndex, last = p.range.upperBound == text.endIndex
             let part = Fragment(text:first && last ? text : String(text[p.range]), first:first, last:last,
-                                style:items[p.row].operationSymbol == nil ? body(p.row).context(at:p.range.lowerBound) : .literal,
+                                style:items[p.row].operationSymbol == nil ? body(p.row).context(in:p.range) : .literal,
                                 start:p.range.lowerBound,end:p.range.upperBound)
             fragment = part
             let h = max(1,height(items[p.row]))

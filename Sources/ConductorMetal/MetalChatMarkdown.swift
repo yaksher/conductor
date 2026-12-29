@@ -3,7 +3,7 @@ import ConductorCore
 
 enum MetalChatMarkdown {
     enum Style: Hashable {
-        case plain, prose, code(String), table(String), literal
+        case plain, prose, code(String), table(String), literal, inline(String,String)
     }
 
     static func fence(_ line: Substring) -> String? {
@@ -25,10 +25,42 @@ enum MetalChatMarkdown {
         ["bash","sh","zsh","shell"].contains(language.lowercased()) && LocalCommand.reviewable(source)
     }
 
+    /// A bounded slice of the same paragraph on either side lets the
+    /// Markdown parser resolve emphasis, inline code and link labels across
+    /// hard fragment cuts. Keep context out of glyph layout and selection.
+    static func inlineBlocks(_ text:String, before:String, after:String) -> [MarkdownDocument.Block]? {
+        let marker = "\u{F8FE}"
+        guard !text.contains(marker), !before.contains(marker), !after.contains(marker) else { return nil }
+        var source = before.isEmpty ? text : before + marker + text
+        if !after.isEmpty { source += marker + after }
+        var blocks = MarkdownDocument(source,dark:true).blocks
+        func trim(_ index:Int,leading:Bool) -> Bool {
+            let body:NSAttributedString
+            let quoted:Bool
+            switch blocks[index] {
+            case .prose(let value): body = value; quoted = false
+            case .quote(let value): body = value; quoted = true
+            default: return false
+            }
+            let found = (body.string as NSString).range(of:marker,options:leading ? [] : .backwards)
+            guard found.location != NSNotFound else { return false }
+            let start = leading ? NSMaxRange(found) : 0
+            let end = leading ? body.length : found.location
+            let clipped = body.attributedSubstring(from:NSRange(location:start,length:end-start))
+            blocks[index] = quoted ? .quote(clipped) : .prose(clipped)
+            return true
+        }
+        guard !blocks.isEmpty, before.isEmpty || trim(0,leading:true),
+              after.isEmpty || trim(blocks.count-1,leading:false) else { return nil }
+        return blocks
+    }
+
     static func blocks(_ text: String, style: Style, size: CGFloat) -> [MarkdownDocument.Block] {
         var source = text
         switch style {
         case .code(let opening), .table(let opening): source = opening + "\n" + source
+        case .inline(let before,let after):
+            if let result = inlineBlocks(text,before:before,after:after) { return result }
         case .literal: return [.prose(CodeStyle.format(source, language:"", dark:true))]
         default: break
         }

@@ -45,6 +45,34 @@ final class MetalRichSelectionTests:XCTestCase {
         XCTAssertNil(selection.text(in:transcript))
     }
 
+    @MainActor func testLongInlineSeamsKeepLinkTraitsAndCopy() throws {
+        let label = String(repeating:"long label ",count:900) + "end"
+        let text = "**[" + label + "](https://example.org)**"
+        let row = TranscriptItem(agentID:Agent.mainID,kind:.assistant,text:text)
+        let transcript = Transcript()
+        transcript.reset([row])
+        var pieces = [String]()
+        var first = false
+        for _ in 0..<5 {
+            var current:Transcript.Fragment?
+            transcript.layout(in:Rect(x:0,y:0,width:280,height:100),height:{ _ in 100 }) { _,_,_ in current = transcript.fragment }
+            let part = try XCTUnwrap(current)
+            let blocks = MetalChatMarkdown.blocks(part.text,style:part.style,size:14)
+            guard case .prose(let body) = blocks.first else { return XCTFail("Lost paragraph") }
+            pieces.append(body.string)
+            let attrs = body.attributes(at:0,effectiveRange:nil)
+            XCTAssertEqual((attrs[.link] as? URL)?.absoluteString,"https://example.org")
+            let font = try XCTUnwrap(attrs[.font] as? NSFont)
+            XCTAssertEqual(font,NSFont.systemFont(ofSize:14,weight:.semibold))
+            first = part.first
+            if first { break }
+            transcript.scroll(100)
+        }
+        XCTAssertTrue(first)
+        XCTAssertGreaterThan(pieces.count,1)
+        XCTAssertTrue(pieces.reversed().joined() == label)
+    }
+
     @MainActor func testIndependentWideBlocksAndBoundedHorizontalTiles() throws {
         _ = NSApplication.shared
         guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Metal unavailable") }
