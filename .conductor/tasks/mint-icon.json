@@ -4,12 +4,12 @@
   "dependencies" : [
 
   ],
-  "details" : "P1. Trace alternate desktop icon renderers, correct blue fifth bar, verify color across variants without disturbing other styling.",
+  "details" : "Need screenshot or exact surface that displays the six-bar icon. Current sources, installed ICNS at ten resolutions, and 19 dist bundles contain baton or three-stroke artwork. Menu bar uses waveform.circle.",
   "id" : "mint-icon",
   "labels" : [
 
   ],
-  "status" : "inProgress",
+  "status" : "blocked",
   "title" : "Keep the fifth Conductor icon bar mint",
-  "updatedAt" : "2026-12-29T21:13:34.447Z"
+  "updatedAt" : "2026-12-29T21:14:29.979Z"
 }
