@@ -4,12 +4,12 @@
   "dependencies" : [
 
   ],
-  "details" : "Need screenshot or exact surface that displays the six-bar icon. Current sources, installed ICNS at ten resolutions, and 19 dist bundles contain baton or three-stroke artwork. Menu bar uses waveform.circle.",
+  "details" : "P1. User screenshots identify six vertical bars beside Conductor in selected sidebar row and beside Working above composer. Fix fifth bar blue so all mint throughout animation. Check shared Metal drawing and tests.",
   "id" : "mint-icon",
   "labels" : [
 
   ],
-  "status" : "blocked",
+  "status" : "todo",
   "title" : "Keep the fifth Conductor icon bar mint",
-  "updatedAt" : "2026-12-29T21:14:29.979Z"
+  "updatedAt" : "2026-12-29T21:15:49.239Z"
 }
