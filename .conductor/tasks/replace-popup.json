@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T22:32:42.934Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Verify actual popup presentation, cancellation and confirmation behavior in isolation, preserve live services.",
+  "id" : "replace-popup",
+  "labels" : [
+
+  ],
+  "parentID" : "replace-check",
+  "status" : "todo",
+  "title" : "P0 Repair disable background services popup",
+  "updatedAt" : "2026-12-29T22:32:42.935Z"
+}
