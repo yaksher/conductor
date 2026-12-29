@@ -13,7 +13,7 @@
 
   ],
   "parentID" : "rust-agents",
-  "status" : "review",
+  "status" : "done",
   "title" : "Verify embedded agents and package opt-in build",
-  "updatedAt" : "2026-12-29T17:47:12.389Z"
+  "updatedAt" : "2026-12-29T17:49:55.572Z"
 }
