@@ -4,12 +4,12 @@
   "dependencies" : [
 
   ],
-  "details" : "P1. User screenshots identify six vertical bars beside Conductor in selected sidebar row and beside Working above composer. Fix fifth bar blue so all mint throughout animation. Check shared Metal drawing and tests.",
+  "details" : "P1. Six mint bars in sidebar and Working. Animate Working bar heights during active work, respect reduced motion and verify redraws.",
   "id" : "mint-icon",
   "labels" : [
 
   ],
   "status" : "inProgress",
   "title" : "Keep the fifth Conductor icon bar mint",
-  "updatedAt" : "2026-12-29T21:15:49.481Z"
+  "updatedAt" : "2026-12-29T21:16:17.504Z"
 }
