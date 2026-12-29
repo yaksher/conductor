@@ -79,7 +79,21 @@ final class TerminalSession {
         do {
             while true {
                 if next.action == .start && phase == .closing { return }
-                let reply = try await transport(next)
+                let reply: MobileTerminalResponse
+                do {
+                    reply = try await transport(next)
+                } catch PhoneClientError.rateLimited(let seconds) where next.action == .poll {
+                    // A poll refused before dispatch did not advance the PTY
+                    // cursor. Never repeat input, start or an ambiguous write.
+                    guard seconds <= 15 else { throw PhoneClientError.rateLimited(seconds) }
+                    try await Task.sleep(for: .seconds(max(1, seconds)))
+                    if phase == .closing {
+                        _ = try await transport(.init(action: .close, sessionID: next.sessionID,
+                                                      sequence: next.sequence, offset: next.offset))
+                        return
+                    }
+                    continue
+                }
                 if reply.error != nil {
                     message = "The Mac declined or ended this shell. Check Terminal access in Mobile Control."
                     return

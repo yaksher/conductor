@@ -86,4 +86,20 @@ final class TerminalTests: XCTestCase {
             XCTAssertTrue(shell.message?.contains(denied ? "revoked" : "interrupted") == true)
         }
     }
+
+    func testRateLimitedPollRetainsCursorButInputNeverReplays() async throws {
+        let shell = TerminalSession()
+        let id = UUID()
+        var calls = [MobileTerminalRequest]()
+        shell.start { request in
+            calls.append(request)
+            if calls.count == 2 || request.action == .input { throw PhoneClientError.rateLimited(1) }
+            if calls.count == 3 { shell.input(Data([65])) }
+            return .init(sessionID: id, sequence: request.sequence + 1)
+        }
+        try await finish(shell)
+        XCTAssertEqual(calls.map(\.action), [.start, .poll, .poll, .input])
+        XCTAssertEqual(calls[1], calls[2])
+        XCTAssertTrue(shell.message?.contains("won’t be retried") == true)
+    }
 }

@@ -10,6 +10,7 @@ final class MobileWebTests: XCTestCase {
         let ok = try await view.evaluateJavaScript("""
             !location.search && !location.hash && calls.every(c => !c.urlSuffix) && calls[0].path === '/session' &&
             calls.filter(c => c.path === '/pair').length === 1 &&
+            calls[2].path === '/projects' && calls[2].time - calls[1].time >= 1000 &&
             calls[1].code === '0123456789ABCDEFGHJKMNPQRS' && !document.querySelector('#code').value
             """)
         XCTAssertEqual(ok as? Bool, true)
@@ -73,6 +74,40 @@ final class MobileWebTests: XCTestCase {
             refresh(); void 0
             """)
         try await waitFor("!document.querySelector('#pair').hidden && !projectID && !snapshot && !deviceID")
+    }
+
+    @MainActor
+    func testBootstrapAndPollRespectCooldown() async throws {
+        let (view, waitFor) = try await pairedPhone(restored: true)
+        try await waitFor("""
+            calls.slice(0, 3).map(c => c.path).join() === "/session,/renew,/projects" &&
+            calls[1].time - calls[0].time >= 1000 && calls[2].time - calls[1].time >= 1000
+            """)
+        try await view.evaluateJavaScript("""
+            drafts.set("main", "Keep this"); window.limitPoll = true; refresh(); void 0
+            """)
+        try await waitFor("failures === 1 && deviceID && drafts.get('main') === 'Keep this'")
+        try await view.evaluateJavaScript("refresh(); void 0")
+        try await waitFor("""
+            failures === 0 && drafts.get('main') === 'Keep this' &&
+            calls.at(-1).time - calls.at(-2).time >= 1000
+            """)
+    }
+
+    @MainActor
+    func testUnconfirmedLogoutClearsStateAndWarnsAfterLostRenewalOrRefusal() async throws {
+        for failure in ["window.loseRenewal = true; window.accessSeconds = accessUntil = 0",
+                        "window.loseRenewal = 'invalid'; window.accessSeconds = accessUntil = 0",
+                        "window.logoutStatus = 401", "window.logoutStatus = 429"] {
+            let (view, waitFor) = try await pairedPhone()
+            try await view.evaluateJavaScript("\(failure); signOut(); void 0")
+            try await waitFor("""
+                !deviceID && !snapshot && !expiresAt && !document.querySelector('#pair').hidden &&
+                document.querySelector('#pair-error').textContent === 'Couldn’t confirm revocation. Revoke this device on the Mac.' &&
+                calls.filter(c => c.path === '/forget').length === 1 &&
+                calls.filter(c => c.path === '/logout').length === (window.loseRenewal ? 0 : 1)
+                """)
+        }
     }
 
     @MainActor
@@ -161,9 +196,19 @@ final class MobileWebTests: XCTestCase {
         window.fetch = async (path, options) => {
           const req = JSON.parse(options.body);
           const project = options.headers["X-Mobile-Project"];
-          calls.push({path, device:options.headers["X-Mobile-Device"], project, credentials:options.credentials,
+          calls.push({path, time:performance.now(), device:options.headers["X-Mobile-Device"], project, credentials:options.credentials,
             requestID:options.headers["X-Request-ID"], urlSuffix:location.search + location.hash, ...req});
           if (path === "/pair") paired = true;
+          if (path === "/renew" && window.loseRenewal) {
+            if (window.loseRenewal === "invalid") return new Response("{}");
+            throw new TypeError("Disconnected");
+          }
+          if (path === "/logout") return new Response("{}", {status:window.logoutStatus || 200});
+          if (path === "/forget") return new Response("{}");
+          if (window.limitPoll && req.action === "snapshot") {
+            window.limitPoll = false;
+            return new Response("{}", {status:429, headers:{"Retry-After":"1"}});
+          }
           if (!paired) return new Response("{}", {status:401});
           const reply = {id:req.id, deviceID:window.replacement || "paired", ok:true, expires_in:window.accessSeconds ?? 900, durationHours:168, expiresAt:Date.now()/1000 + (path === "/renew" ? 604800 : 3600)};
           if (path === "/renew") window.accessSeconds = reply.expires_in = 900;
@@ -200,7 +245,7 @@ final class MobileWebTests: XCTestCase {
         let query = (scan || queryCode) ? (scan ? "#" : "?") + "code=0123456789ABCDEFGHJKMNPQRS" : ""
         view.loadHTMLString(html, baseURL: URL(string: "https://localhost/" + query))
         func waitFor(_ expression: String) async throws {
-            for _ in 0..<100 {
+            for _ in 0..<160 {
                 if try await view.evaluateJavaScript("Boolean(\(expression))") as? Bool == true { return }
                 try await Task.sleep(for: .milliseconds(30))
             }

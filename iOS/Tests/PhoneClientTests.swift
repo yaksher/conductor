@@ -16,7 +16,12 @@ final class PhoneClientTests: XCTestCase {
                 self.data = data
             }
         }
-        func clear() { lock.withLock { data = nil } }
+        func clear() throws {
+            try lock.withLock {
+                guard !locked else { throw PhoneClientError.storage }
+                data = nil
+            }
+        }
         func advance(_ seconds: Double) { lock.withLock { date.addTimeInterval(seconds) } }
         func now() -> Date { lock.withLock { date } }
     }
@@ -82,7 +87,8 @@ final class PhoneClientTests: XCTestCase {
     private let vault = Fixture()
     private let server = Server()
     private func makeClient() -> PhoneClient {
-        PhoneClient(vault: vault, transport: server, now: { [vault] in vault.now() })
+        PhoneClient(vault: vault, transport: server, now: { [vault] in vault.now() },
+                    cooldown: { [vault] in vault.advance(1) })
     }
 
     private func paired() async throws -> PhoneClient {
@@ -105,6 +111,43 @@ final class PhoneClientTests: XCTestCase {
         XCTAssertNil(config.urlCredentialStorage)
         XCTAssertFalse(config.httpShouldSetCookies)
         XCTAssertEqual(config.httpCookieAcceptPolicy, .never)
+    }
+
+    func testConcurrentReadsShareOneWaitAfterPairAndRenew() async throws {
+        let before = vault.now()
+        let client = try await paired()
+        for round in 0...1 {
+            if round == 1 { vault.advance(850) }
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                for _ in 0..<8 { group.addTask { _ = try await client.projects() } }
+                try await group.waitForAll()
+            }
+            XCTAssertEqual(vault.now().timeIntervalSince(before), round == 0 ? 1 : 852)
+        }
+        let rotation = await server.rotation
+        XCTAssertEqual(rotation, 1)
+    }
+
+    func testRevocationInterruptedByRenewalOrUnauthorizedResponse() async throws {
+        for interrupted in [true, false] {
+            let client = makeClient()
+            let app = AppSession(client: client)
+            try await app.pair(XCTUnwrap(URL(string: "https://example.invalid")), "fixture", "Test")
+            if interrupted {
+                vault.advance(850)
+                await server.fail(.networkConnectionLost)
+            } else {
+                await server.fail(nil)
+                await server.respond(401)
+            }
+            do { try await app.revoke(); XCTFail("Revocation was not confirmed") } catch {}
+            let path = await server.requests.last?.url?.path
+            XCTAssertEqual(path, interrupted ? "/renew" : "/logout")
+            XCTAssertNil(vault.read())
+            XCTAssertNil(app.connection)
+            XCTAssertEqual(app.pairingNotice, "Couldn’t confirm revocation. Revoke this device on the Mac.")
+            await server.fail(nil)
+        }
     }
 
     func testRotationAndWireContract() async throws {
@@ -141,6 +184,26 @@ final class PhoneClientTests: XCTestCase {
             let id = UUID(uuidString: item.value(forHTTPHeaderField: "X-Request-ID") ?? "")
             XCTAssertTrue(ids.insert(try XCTUnwrap(id)).inserted)
         }
+    }
+
+    func testFailedKeychainRemovalInvalidatesAndRetriesBeforeRestore() async throws {
+        let client = try await paired()
+        vault.setLocked(true)
+        do { try await client.disconnect(); XCTFail() }
+        catch { XCTAssertEqual(error as? PhoneClientError, .storage) }
+        let info = await client.info()
+        XCTAssertNil(info)
+        XCTAssertNotNil(vault.read())
+        do { _ = try await client.restore(); XCTFail() }
+        catch { XCTAssertEqual(error as? PhoneClientError, .storage) }
+        do { _ = try await client.projects(); XCTFail() }
+        catch { XCTAssertEqual(error as? PhoneClientError, .unauthorized) }
+        vault.setLocked(false)
+        let restored = try await client.restore()
+        XCTAssertNil(restored)
+        XCTAssertNil(vault.read())
+        let count = await server.requests.count
+        XCTAssertEqual(count, 1)
     }
 
     func testDisconnectDuringRenewal() async throws {

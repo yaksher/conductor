@@ -72,7 +72,7 @@ struct ConnectionView: View {
             .alert("Couldn’t confirm revocation", isPresented: $failed) {
                 Button("OK") {}
             } message: {
-                Text("Reconnect and try again, or revoke this device directly on your Mac.")
+                Text("Revoke this device on the Mac.")
             }
         }
         .interactiveDismissDisabled(busy)

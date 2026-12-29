@@ -87,6 +87,8 @@ final class MobileTokenTests: XCTestCase {
         }
         instant += .seconds(1)
         await reject(request("/api", original.access_token, id), .unauthorized)
+        await reject(request("/projects", latest.access_token, id), .limited)
+        instant += .seconds(1)
         _ = try await sessions.respond(request("/projects", latest.access_token, id))
         instant += .seconds(1)
         await reject(reuse, .unauthorized)
@@ -100,6 +102,7 @@ final class MobileTokenTests: XCTestCase {
         var grant = try JSONDecoder().decode(Grant.self, from: await pair().body)
         let ids = (0..<256).map { _ in UUID().uuidString }
         for _ in 0..<3 {
+            instant += .seconds(1)
             for id in ids {
                 var headers = request("/projects", grant.access_token, grant.deviceID).headers
                 headers["x-request-id"] = id
@@ -120,19 +123,28 @@ final class MobileTokenTests: XCTestCase {
         let grant = try JSONDecoder().decode(Grant.self, from: await pair().body)
         let other = MobileSessions(limiter: limiter, makeSession: nil)
         let invalid = request("/api/images", "invalid", grant.deviceID)
-        let valid = request("/api/images", grant.access_token, grant.deviceID)
-        try sessions.authorizeImages(valid)
+        var valid = request("/api/images", grant.access_token, grant.deviceID)
+        let read = request("/projects", grant.access_token, grant.deviceID)
+        instant += .milliseconds(999)
+        for req in [valid, invalid] {
+            XCTAssertThrowsError(try sessions.authorizeImages(req)) { XCTAssertEqual($0 as? MobileHTTPError, .limited) }
+        }
+        await reject(read, .limited)
+        await reject(request("/pair", native: false), .limited, on: other)
+        instant += .milliseconds(1)
+        _ = try await sessions.respond(read)
+        valid.imageAdmission = try sessions.authorizeImages(valid)
+        XCTAssertThrowsError(try sessions.authorizeImages(invalid)) { XCTAssertEqual($0 as? MobileHTTPError, .unauthorized) }
+        await reject(read, .limited)
+        // A body already admitted is unaffected by another client's cooldown.
         _ = try await sessions.respond(valid)
         await reject(valid, .replay)
-        await reject(request("/pair", native: false), .limited, on: other)
-        date += 5000
-        instant += .milliseconds(999)
-        XCTAssertThrowsError(try sessions.authorizeImages(invalid)) { XCTAssertEqual($0 as? MobileHTTPError, .limited) }
-        instant += .milliseconds(1)
-        XCTAssertThrowsError(try sessions.authorizeImages(invalid)) { XCTAssertEqual($0 as? MobileHTTPError, .unauthorized) }
         await reject(request("/renew", grant.refresh_token, grant.deviceID), .limited)
         instant += .seconds(1)
+        var pending = request("/api/images", grant.access_token, grant.deviceID)
+        pending.imageAdmission = try sessions.authorizeImages(pending)
         _ = try await sessions.respond(request("/renew", grant.refresh_token, grant.deviceID))
+        await reject(pending, .unauthorized)
         await reject(request("/session", native: false), .limited, on: other)
     }
 
@@ -171,6 +183,7 @@ final class MobileTokenTests: XCTestCase {
     func testTerminalRequiresNativeGrantAndSurvivesOnlyValidRotation() async throws {
         let grant = try JSONDecoder().decode(Grant.self, from: await pair().body)
         let id = grant.deviceID
+        instant += .seconds(1)
         XCTAssertTrue(try XCTUnwrap(sessions.devices.first).isNative)
         XCTAssertFalse(try XCTUnwrap(sessions.devices.first).allowsTerminal)
         await reject(request("/terminal", grant.access_token, id), .forbidden)
@@ -183,6 +196,7 @@ final class MobileTokenTests: XCTestCase {
         instant += .seconds(1)
         let renewal = request("/renew", grant.refresh_token, id)
         let rotated = try JSONDecoder().decode(Grant.self, from: await sessions.respond(renewal).body)
+        instant += .seconds(1)
         _ = try await sessions.respond(request("/terminal", rotated.access_token, id))
         XCTAssertTrue(terminal.valid)
         instant += .seconds(1)
@@ -245,6 +259,7 @@ final class MobileTokenTests: XCTestCase {
             XCTAssertEqual(errno, ESRCH)
         }
 
+        instant += .seconds(1)
         let first = try await startShell(sessions, desktopGrant, "Standard")
         let second = try await startShell(metal, metalGrant, "Metal")
         XCTAssertNotEqual(first, second)
@@ -262,6 +277,7 @@ final class MobileTokenTests: XCTestCase {
         let id = grant.deviceID
         let terminal = Authority()
         try sessions.setTerminal(true, for: id) { terminal }
+        instant += .seconds(1)
         terminal.duringCheck = { [unowned self] in
             do { try self.sessions.setTerminal(false, for: id) }
             catch { XCTFail("Revocation failed") }
@@ -286,6 +302,7 @@ final class MobileTokenTests: XCTestCase {
             let grant = try JSONDecoder().decode(Grant.self, from: response.body)
             let terminal = Authority()
             try sessions.setTerminal(true, for: grant.deviceID) { terminal }
+            instant += .seconds(1)
             switch reason {
             case .logout: _ = try await sessions.respond(request("/logout", grant.access_token, grant.deviceID))
             case .revoke: sessions.revoke(grant.deviceID)
@@ -303,7 +320,73 @@ final class MobileTokenTests: XCTestCase {
         XCTAssertFalse(device.isNative)
         XCTAssertThrowsError(try sessions.setTerminal(true, for: device.id) { Authority() })
         let cookie = String(try XCTUnwrap(response.setCookie).prefix { $0 != ";" })
+        instant += .seconds(1)
         await reject(request("/terminal", cookie, device.id, native: false), .forbidden)
+    }
+
+    func testRefreshOnlyBootstrapRevokesOnlySpentWebFamily() async throws {
+        for includeID in [true, false] {
+            let store = MobileSessions(limiter: MobileTokenLimiter(now: { [unowned self] in self.instant }), makeSession: nil)
+            defer { store.stop() }
+            func webPair(_ host: Authority) async throws -> (UUID, String) {
+                let code = try store.issuePairing(for: host).code
+                let reply = try await store.respond(request("/pair", body: #"{"name":"Web","code":"\#(code)"}"#, native: false))
+                let cookie = String(try XCTUnwrap(reply.setRefreshCookie).prefix { $0 != ";" })
+                instant += .seconds(1)
+                let info = try await store.respond(request("/session", cookie, native: false))
+                let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: info.body) as? [String: Any])
+                instant += .seconds(1)
+                return (try XCTUnwrap(UUID(uuidString: fields["deviceID"] as? String ?? "")), cookie)
+            }
+            let first = Authority(), peer = Authority()
+            let (id, stale) = try await webPair(first)
+            let (otherID, _) = try await webPair(peer)
+            let rotation = try await store.respond(request("/renew", stale, id, native: false))
+            let access = String(try XCTUnwrap(rotation.setCookie).prefix { $0 != ";" })
+            let replay = request("/session", stale, includeID ? id : nil, native: false)
+            await reject(replay, .limited, on: store)
+            XCTAssertTrue(first.valid)
+            instant += .seconds(1)
+            // Access-only traffic ignores accompanying stale refresh cookies.
+            _ = try await store.respond(request("/session", access + "; " + stale, id, native: false))
+            XCTAssertTrue(first.valid)
+            await reject(replay, .unauthorized, on: store)
+            XCTAssertFalse(first.valid)
+            XCTAssertTrue(peer.valid)
+            XCTAssertEqual(store.devices.map(\.id), [otherID])
+        }
+    }
+
+    func testBootstrapDuringWebRotationHonorsGateThenRevokes() async throws {
+        let web = try await pair(native: false)
+        let id = try XCTUnwrap(sessions.devices.first?.id)
+        let cookie = String(try XCTUnwrap(web.setRefreshCookie).prefix { $0 != ";" })
+        instant += .seconds(1)
+        let bootstrap = request("/session", cookie, native: false)
+        authority.duringCheck = { [unowned self] in
+            self.authority.duringCheck = nil
+            self.instant += .milliseconds(999)
+            await self.reject(bootstrap, .limited)
+            XCTAssertTrue(self.authority.valid)
+            self.instant += .milliseconds(1)
+            await self.reject(bootstrap, .unauthorized)
+        }
+        await reject(request("/renew", cookie, id, native: false), .unauthorized)
+        XCTAssertTrue(sessions.devices.isEmpty)
+        XCTAssertFalse(authority.valid)
+    }
+
+    func testForgetClearsOnlyBrowserCookiesWithoutRevokingOrProbing() async throws {
+        let web = try await pair(native: false)
+        let id = try XCTUnwrap(sessions.devices.first?.id)
+        let result = try await sessions.respond(request("/forget", nil, id, native: false))
+        XCTAssertTrue(result.setCookie?.hasSuffix("Max-Age=0") == true)
+        XCTAssertTrue(result.setRefreshCookie?.hasSuffix("Max-Age=0") == true)
+        instant += .seconds(1)
+        let access = String(try XCTUnwrap(web.setCookie).prefix { $0 != ";" })
+        _ = try await sessions.respond(request("/projects", access, id, native: false))
+        XCTAssertTrue(authority.valid)
+        await reject(request("/forget", nil, id), .missing)
     }
 
     func testWebRenewalKeepsSecretsOutOfJSON() async throws {
@@ -319,6 +402,8 @@ final class MobileTokenTests: XCTestCase {
         let info = try await sessions.respond(request("/session", cookie, native: false))
         let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: info.body) as? [String: Any])
         XCTAssertEqual(fields["expires_in"] as? Int, 0)
+        await reject(request("/renew", cookie, id, native: false), .limited)
+        instant += .seconds(1)
         let renewed = try await sessions.respond(request("/renew", cookie, id, native: false))
         XCTAssertNotEqual(renewed.setCookie, access)
         XCTAssertNotEqual(renewed.setRefreshCookie, refresh)

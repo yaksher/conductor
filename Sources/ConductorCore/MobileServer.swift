@@ -129,7 +129,7 @@ public final class MobileServer {
                     guard let self, let server, self.listener === server,
                           let sessions = self.sessions else { throw MobileHTTPError.unavailable }
                     try request.validate(origin: endpoint, proxy: proxy)
-                    try sessions.authorizeImages(request)
+                    return try sessions.authorizeImages(request)
                 }) { [weak self] in
                     self?.connections.removeValue(forKey: id)
                 }
@@ -240,7 +240,7 @@ private extension NWEndpoint {
 @MainActor
 private final class MobileConnection {
     let connection: NWConnection
-    private let authorizeImages: (MobileHTTPRequest) throws -> Void
+    private let authorizeImages: (MobileHTTPRequest) throws -> MobileSessions.ImageAdmission
     private let finished: () -> Void
     private var reader = MobileHTTPRequest.Reader()
     private var timeout: Task<Void, Never>?
@@ -248,7 +248,7 @@ private final class MobileConnection {
     private var closed = false
     typealias Handler = @MainActor (MobileHTTPRequest) async throws -> MobileHTTPResponse
 
-    init(connection: NWConnection, authorizeImages: @escaping (MobileHTTPRequest) throws -> Void,
+    init(connection: NWConnection, authorizeImages: @escaping (MobileHTTPRequest) throws -> MobileSessions.ImageAdmission,
          finished: @escaping () -> Void) {
         self.connection = connection
         self.authorizeImages = authorizeImages
