@@ -186,11 +186,15 @@ extension Desktop {
         catch { return notify(error.localizedDescription) }
         let bounds = window.screen?.visibleFrame ?? window.frame
         let dialog = Dialog(file.lastPathComponent, icon: "globe", width: min(960, max(360, bounds.width-180)))
-        let status = NSTextField(wrappingLabelWithString: "Offline preview")
+        let status = MetalField(wrappingLabelWithString: "Offline preview")
+        status.textColor = muted.native
         status.isSelectable = true
         dialog.custom(status, height: 34)
         let session = PreviewSession(file: file, root: root) { [weak status] error in
-            status?.stringValue = error ?? "Offline preview"
+            guard let status else { return }
+            status.stringValue = error ?? "Offline preview"
+            status.textColor = error == nil ? muted.native : MetalColor.trouble.native
+            MetalChrome.refresh(in: status)
         }
         let web = session.makeWebView()
         dialog.custom(web, height: min(620, max(240, bounds.height-290)))

@@ -124,8 +124,25 @@ struct MetalOutline: Sendable {
             field.delegate = self
             field.controlSize = .large
             field.setAccessibilityLabel(field.placeholderString)
+            // Keep AppKit's text editor, cancel action and accessible button cells.
+            // The surface paints their chrome at the same hit-test coordinates.
+            field.focusRingType = .none
+            field.isBordered = false
+            field.isBezeled = false
+            field.drawsBackground = false
+            field.textColor = ink.native
+            if let cell = field.cell as? NSSearchFieldCell {
+                for button in [cell.searchButtonCell, cell.cancelButtonCell].compactMap({ $0 }) {
+                    let blank = NSImage(size: button.image?.size ?? NSSize(width: 15, height: 15))
+                    button.image = blank
+                    button.alternateImage = blank
+                }
+            }
         }
     }
+
+    func controlTextDidBeginEditing(_ obj: Notification) { surface?.refresh() }
+    func controlTextDidEndEditing(_ obj: Notification) { surface?.refresh() }
 
     func controlTextDidChange(_ obj: Notification) {
         guard let field = obj.object as? NSSearchField, field.superview != nil else { return }
@@ -205,6 +222,17 @@ extension Surface {
             if field.superview == nil { addSubview(field) }
             field.frame = Rect(x:x,y:y,width:max(0,edge-x),height:32)
             field.isEnabled = !loading
+            let focused = field.currentEditor() != nil
+            canvas.box(field.frame, focused ? accent : line, 8)
+            canvas.box(field.frame.insetBy(dx: 1, dy: 1), MetalColor.raised, 7)
+            func searchIcon(_ name: String, _ bounds: Rect) {
+                guard !bounds.isEmpty, field.bounds.contains(bounds) else { return }
+                let box = field.convert(bounds, to: self)
+                canvas.label(name, box.midX - 7, box.midY - 7, 14, 14,
+                             loading ? MetalColor.disabled : muted, icon: true)
+            }
+            searchIcon("magnifyingglass", field.searchButtonBounds)
+            if !field.stringValue.isEmpty { searchIcon("xmark.circle.fill", field.cancelButtonBounds) }
             y += 47
             if tickets {
                 let n = pages.rows(snapshot.tickets).matching

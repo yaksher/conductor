@@ -168,7 +168,7 @@ extension Surface {
                 self?.action?(.inspect(.askForWidget))
             })
         }
-        NSMenu.popUpContextMenu(menu,with:event,for:self)
+        MetalMenu.popUp(menu, at: convert(event.locationInWindow, from: nil), in: self)
     }
 
     func widgetDrop(_ sender: NSDraggingInfo) -> (ProjectWidget, URL)? {

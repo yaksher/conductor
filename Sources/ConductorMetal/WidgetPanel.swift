@@ -43,7 +43,7 @@ extension Desktop {
                   self.engine === engine, self.view.localWidgets else { return }
             self.run { try await engine.removeWidget(widget) }
         })
-        NSMenu.popUpContextMenu(menu, with: event, for: view)
+        MetalMenu.popUp(menu, at: view.convert(event.locationInWindow, from: nil), in: view)
     }
 
     func runWidget(_ widget: ProjectWidget, file: URL?) {
@@ -86,7 +86,7 @@ extension Desktop {
     private let command: LocalCommand
     private let dialog: Dialog
     let text: NSTextView
-    let caption = NSTextField(wrappingLabelWithString: "")
+    let caption = MetalField(wrappingLabelWithString: "")
     private let trust: NSButton?
     var run: NSButton { dialog.buttons[0] }
     private var cancel: NSButton { dialog.buttons[1] }
@@ -124,6 +124,7 @@ extension Desktop {
             trust = nil
         }
         super.init()
+        caption.textColor = muted.native
         caption.isSelectable = true
         dialog.custom(caption, height: 35)
     }
@@ -136,6 +137,7 @@ extension Desktop {
             if let job = self.job {
                 self.cancel.isEnabled = false
                 self.caption.stringValue = "Stopping…"
+                MetalChrome.refresh(in: self.caption)
                 job.cancel()
                 return false
             }
@@ -151,6 +153,7 @@ extension Desktop {
 
     private func launch() {
         guard job == nil, !run.isHidden else { return }
+        defer { MetalChrome.refresh(in: caption) }
         guard available?() == true, MetalCommand.checkedDirectory(command.directory) == command.directory,
               LocalCommand.reviewable(command.source) else {
             caption.stringValue = grant == nil ? "The command or its working directory is no longer available."
@@ -190,6 +193,7 @@ extension Desktop {
             cancel.toolTip = cancel.title
             cancel.isEnabled = true
             job = nil
+            MetalChrome.refresh(in: caption)
         }
     }
 
