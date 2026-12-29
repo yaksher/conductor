@@ -294,8 +294,10 @@ public struct Agent: Identifiable, Hashable, Codable, Sendable {
     public var parentID: String?
     public var workspaceID: String?
     public var model = ModelSelection()
+    // Resolved selection at thread/start, independent of turn-level reroutes.
+    var sessionModel: String?
     public var threadID: String? {
-        didSet { if threadID != oldValue { deliveredContext = nil } }
+        didSet { if threadID != oldValue { deliveredContext = nil; sessionModel = nil } }
     }
     var deliveredContext: DeliveredContext?
     public internal(set) var toolsetVersion: Int?

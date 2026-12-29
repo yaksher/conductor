@@ -3,12 +3,31 @@ import Foundation
 import XCTest
 @testable import ConductorCore
 
+func verifyRoleBaseOnWire(_ transport: CodexTransport) async throws {
+    let provider = CodexProvider(transport: transport) { model, role in
+        model == "fixture" && role == .conductor ? "Role fixture" : nil
+    }
+    try await provider.connect()
+    var agent = Agent.main
+    agent.model.model = "fixture"
+    let config = ThreadConfiguration(agent: agent, directory: URL(fileURLWithPath: "/tmp"), instructions: "Policy",
+                                     permissions: .init(), tools: ProjectTools.definitions(.conductor),
+                                     environment: [:], systemPrompt: "Saved")
+    let session = try await provider.open(config)
+    XCTAssertEqual(session.id, "thread")
+    await provider.stop()
+}
+
 final class CodexTransportTests: XCTestCase {
     // Isolated Python is supplied with Xcode's developer tools. Use real pipes
     // so argument handling, cancellation and shutdown run through production I/O.
     private func server(_ mode: String = "normal") -> CodexTransport {
         CodexTransport(executable: URL(fileURLWithPath: "/usr/bin/python3"),
                        arguments: ["-I", "-u", "-c", Self.script, mode])
+    }
+
+    func testStdioRoleBaseOnWire() async throws {
+        try await verifyRoleBaseOnWire(server())
     }
 
     func testManagementInitialAccountBoundaryUsesWireOrder() async throws {
@@ -70,6 +89,15 @@ final class CodexTransportTests: XCTestCase {
             if sys.argv[1] == "account-events":
                 send({"method":"account/updated","params":{"phase":"later"}})
                 send({"method":"barrier"})
+        elif method == "config/read":
+            assert params == {"cwd": "/tmp"}
+            respond(req, {"config": {"personality": "pragmatic", "instructions": None}})
+        elif method == "thread/start":
+            assert params["baseInstructions"] == "Role fixture"
+            assert params["developerInstructions"] == "Policy\n\nSaved"
+            assert params["config"]["agents"]["enabled"] is False
+            assert params["config"]["features"]["multi_agent_v2"] is False
+            respond(req, {"thread": {"id": "thread", "ephemeral": True}, "modelProvider": "openai", "cwd": "/tmp"})
         elif method == "account/rateLimits/read":
             assert params == {"excludeResetCreditDetails": True}
             respond(req, {"accountId": "account", "rateLimits": {"primary": {"usedPercent": 7}}})

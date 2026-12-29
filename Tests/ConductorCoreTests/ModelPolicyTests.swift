@@ -156,7 +156,14 @@ final class ModelPolicyTests: XCTestCase {
         let opened = await provider.openedModels
         XCTAssertEqual(opened, started)
         let turns = await provider.turns
-        XCTAssertEqual(turns.first?.thread, turns.last?.thread)
+        XCTAssertNotEqual(turns.first?.thread, turns.last?.thread)
+        let restored = await provider.receivedPrompts[turns[1].message.id]
+        XCTAssertTrue(restored?.contains("Original answer") == true)
+        XCTAssertTrue(restored?.contains("First") == true)
+        await engine.handle(.threadClosed(turns[0].thread), from: provider)
+        let afterClose = await engine.snapshot().state.conductor
+        XCTAssertEqual(afterClose.threadID, turns[1].thread)
+        XCTAssertEqual(afterClose.run?.turnID, turns[1].turn)
         let history = try await engine.history("main")
         XCTAssertEqual(history.first { $0.text == "Original answer" }?.producingModel, old.id)
     }
@@ -177,12 +184,41 @@ final class ModelPolicyTests: XCTestCase {
         let started = await provider.startedModels
         let prompts = await provider.receivedPrompts
         let prompt = try XCTUnwrap(prompts.values.first)
-        XCTAssertEqual(opened, [.init(model: old.id, effort: "high")])
+        XCTAssertEqual(opened, [.init(model: old.id, effort: "high"), .init(model: quick.id)])
+        let retired = await provider.released
+        XCTAssertEqual(retired, ["session-main"])
         XCTAssertEqual(started, [.init(model: quick.id)])
         XCTAssertTrue(prompt.contains("\(quick.id) [low]"))
         XCTAssertFalse(prompt.contains(old.id))
         let state = await engine.snapshot().state
         XCTAssertEqual(state.conductor.actualModel, quick.id)
+    }
+
+    func testSteeringAndSameModelPromptEffortAndSpeedChangesKeepSession() async throws {
+        var model = old
+        model.efforts.append("low")
+        model.supportsFast = true
+        let (engine, provider) = try await setup([model, quick])
+        try await engine.submit("First")
+        try await eventually { await engine.snapshot().state.conductor.run?.turnID != nil }
+        try await engine.selectModel(.init(model: quick.id), for: "main")
+        try await engine.submit("Still active")
+        try await eventually { await provider.steers.first?.turn == "turn-0" }
+        try await provider.complete("main")
+        try await eventually { await engine.snapshot().state.conductor.run == nil }
+        var settings = ProjectSettings()
+        settings.instructions = "Use the updated prompt"
+        try await engine.configure(settings)
+        let choice = ModelSelection(model: model.id, effort: "low", fastMode: true)
+        try await engine.selectModel(choice, for: "main")
+        try await engine.submit("Next")
+        try await eventually { await provider.turns.count == 2 }
+        let threads = await provider.turns.map(\.thread)
+        let last = await provider.startedModels.last
+        let released = await provider.released
+        XCTAssertTrue(released.isEmpty)
+        XCTAssertEqual(threads.first, threads.last)
+        XCTAssertEqual(last, choice)
     }
 
     func testEmptyAccountCatalogRejectsDispatchBeforeWorkerCreation() async throws {

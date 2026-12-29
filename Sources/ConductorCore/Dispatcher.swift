@@ -134,24 +134,44 @@ extension ProjectEngine {
                     publish()
                 }
             }
-            let config = try configuration(for: agent)
-            let session = try await provider.open(config)
-            guard self.provider === provider, state.agents[id]?.run?.id == runID else { return }
-            if agent.threadID != session.id {
-                forgetEphemeralSession(id)
-                state.agents[id]?.toolsetVersion = Agent.currentToolset
+            // Base instructions are pinned at thread/start. Recheck after every
+            // await, including policy changes while opening a replacement.
+            var session: ThreadSession
+            var latest: ThreadConfiguration
+            var current: Agent
+            while true {
+                guard self.provider === provider, let pending = state.agents[id], pending.run?.id == runID else { return }
+                guard !isSuspended(id) else { finish(id, .interrupted); return }
+                let config = try configuration(for: pending)
+                let slug = config.agent.model.model
+                if let old = pending.threadID, pending.sessionModel != slug {
+                    // Detach first so a delayed thread/closed cannot fail the new run.
+                    forgetEphemeralSession(id)
+                    await provider.release(thread: old)
+                    continue
+                }
+                session = try await provider.open(config)
+                guard self.provider === provider, state.agents[id]?.run?.id == runID else {
+                    if session.id != pending.threadID { await provider.release(thread: session.id) }
+                    return
+                }
+                if pending.threadID != session.id {
+                    forgetEphemeralSession(id)
+                    state.agents[id]?.toolsetVersion = Agent.currentToolset
+                }
+                threadMap[session.id] = id
+                state.agents[id]?.threadID = session.id
+                state.agents[id]?.sessionModel = slug
+                guard let updated = state.agents[id] else { return }
+                current = updated
+                latest = try configuration(for: current)
+                if latest.agent.model.model == slug { break }
             }
-            threadMap[session.id] = id
-            state.agents[id]?.threadID = session.id
-            // Opening a thread may wait on Codex. Use settings as of actual
-            // dispatch, including any prompt edits made while it was opening.
-            guard let current = state.agents[id] else { return }
             if run.message.origin == .capacity && !capacityStillCurrent(run.message) {
                 state.agents[id]?.run = nil
                 if checkpoint() { pump() }
                 return
             }
-            let latest = try configuration(for: current)
             state.agents[id]?.actualModel = latest.agent.model.model ?? session.model
             guard checkpoint() else { return }
             guard !isSuspended(id) else { finish(id, .interrupted); return }

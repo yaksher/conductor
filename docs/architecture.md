@@ -59,6 +59,12 @@ Worktrees isolate ordinary edits. They are not security boundaries between proce
 
 Every agent uses `thread/start` with `ephemeral: true` and its current dynamic tools. Conductor checks the returned `thread.ephemeral` flag before sending any turn. The live thread supports follow-ups, steering and approvals. It receives no Codex chat title. Older saved thread IDs are discarded locally, leaving existing Codex chats untouched.
 
+For both stdio and embedded sessions, Conductor disables Codex delegation with `agents.enabled = false` and `features.multi_agent_v2 = false`. Agents delegate through `project_dispatch`. Toolset 8 adds `project_frontend_design` to retrieve frontend guidance on demand.
+
+When the local Codex 0.178.0 model cache contains a compatible template for the exact selected model, Conductor customizes the role introduction, moves frontend advice to the tool and sets the worker update interval to five minutes. It omits the base override if the cache or effective configuration is unavailable or it finds custom base instructions, including in the selected profile. Stock personalities receive the role edits. Project prompts and standing instructions remain developer messages.
+
+The resolved model is fixed for the session’s base instructions. Switching models opens a fresh ephemeral thread on the next turn and restores the same bounded references used after reconnecting. Changes to reasoning effort, Fast mode and editable prompts keep the session. Steering continues on the active turn.
+
 Reopening the UI while the host is still connected leaves the live thread intact. After a host restart, Codex disconnect or thread closure, the next turn includes a short text reference from the local journal. [PrivateSession.swift](../Sources/ConductorCore/PrivateSession.swift) selects up to 12 recent excerpts within 16 KiB. Conductor restores only user-visible rows. Workers and coordinators can restore their own prior coordination. It uses confirmed user inputs, assistant replies and delivered reports. Older projects lack input delivery records, so their earlier user requests remain available only in local history. Command output, attachments and provider state are excluded. **New Codex Session…** starts a clean context and keeps the local transcript.
 
 Ephemeral mode keeps new conversations out of durable Codex thread history. Model inputs, including restored excerpts, still go to Codex and use the signed-in account. The project journal remains on disk.

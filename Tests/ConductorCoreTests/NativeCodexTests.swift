@@ -27,18 +27,36 @@ final class NativeCodexTests: XCTestCase {
         return executable
     }
 
-    func testOnlyEmbeddedThreadsDisableBothDelegationFeatures() {
+    func testBothTransportsDisableNativeDelegationAndRespectInstructionOverrides() {
         let config = ThreadConfiguration(agent: .main, directory: URL(fileURLWithPath: "/tmp"), instructions: "Test",
                                          permissions: .init(), tools: ProjectTools.definitions(.conductor), environment: [:])
-        var expected = CodexProvider.openParams(config)
-        XCTAssertEqual(expected["config"]["features"], ["multi_agent": false])
-        XCTAssertNil(expected["config"].object?["agents"])
-        expected["config"]["agents"] = ["enabled": false]
-        expected["config"]["features"]["multi_agent_v2"] = false
-        let native = CodexProvider.openParams(config, embedded: true)
-        XCTAssertEqual(native, expected)
-        XCTAssertTrue(native["dynamicTools"].array?.contains { $0["name"] == "project_dispatch" } == true)
-        XCTAssertNil(native.object?["baseInstructions"])
+        for embedded in [false, true] {
+            func params(_ effective: JSONValue) -> JSONValue {
+                CodexProvider.openParams(config, embedded: embedded, base: "Role template", effectiveConfig: effective)
+            }
+            let wire = params([:])
+            XCTAssertEqual(wire["config"]["agents"], ["enabled": false])
+            XCTAssertEqual(wire["config"]["features"], ["multi_agent_v2": false])
+            XCTAssertEqual(wire["baseInstructions"], "Role template")
+            XCTAssertEqual(wire["developerInstructions"], "Test")
+            for name in ["project_dispatch", "project_frontend_design"] {
+                XCTAssertTrue(wire["dynamicTools"].array?.contains { $0["name"].string == name } == true)
+            }
+            XCTAssertNil(params(.null).object?["baseInstructions"])
+            XCTAssertNil(CodexProvider.openParams(config, embedded: embedded).object?["baseInstructions"])
+            XCTAssertEqual(params(["personality": "none"])["baseInstructions"], "Role template")
+            XCTAssertEqual(params(["profile": "work", "profiles": ["work": ["model": "test"]]])["baseInstructions"], "Role template")
+            XCTAssertNil(params(["profile": "work", "profiles": ["work": ["model_instructions_file": "user.md"]]])
+                .object?["baseInstructions"])
+            for key in ["instructions", "model_instructions_file", "base_instructions", "profile"] {
+                XCTAssertNil(params(.object([key: "User"])).object?["baseInstructions"])
+            }
+        }
+    }
+
+    func testNativeRoleBaseOnWire() async throws {
+        let library = try NativeCodexLibrary(executable: fixture(), environment: [:])
+        try await verifyRoleBaseOnWire(CodexTransport(nativeLibrary: { library }))
     }
 
     func testSelectionAndLoader() throws {
@@ -321,7 +339,14 @@ final class NativeCodexTests: XCTestCase {
             released[i] = p[@"threadId"];
             if ([mode[i] isEqual:@"extraRoot"]) mode[i] = @"unsubscribed";
             if (![mode[i] isEqual:@"liveFailedRelease"]) result = @{@"status":@"unsubscribed"};
+        } else if ([m isEqual:@"config/read"]) {
+            result = @{@"config":@{@"personality":@"pragmatic", @"instructions":[NSNull null]}};
         } else if ([m isEqual:@"thread/start"]) {
+            if ([p[@"model"] isEqual:@"fixture"] &&
+                (![p[@"baseInstructions"] isEqual:@"Role fixture"] ||
+                 ![p[@"developerInstructions"] isEqual:@"Policy\n\nSaved"] ||
+                 ![p[@"config"][@"agents"][@"enabled"] isEqual:@NO] ||
+                 ![p[@"config"][@"features"][@"multi_agent_v2"] isEqual:@NO])) return -2;
             NSString *thread = [mode[i] hasPrefix:@"live"] ? [NSString stringWithFormat:@"thread-%d", ++threads[i]] : @"thread";
             NSArray *roots = [mode[i] isEqual:@"extraRoot"] ? @[p[@"cwd"], @"/"] : p[@"runtimeWorkspaceRoots"];
             result = @{@"modelProvider":@"openai", @"cwd":p[@"cwd"], @"runtimeWorkspaceRoots":roots ?: @[],

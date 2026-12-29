@@ -48,6 +48,8 @@ actor HostProviderRouter: InferenceProvider {
     private var principal: ProviderPrincipal?
     private var retirement: (id: UUID, task: Task<Void, Error>)?
     private var threads = [String: Owner]()
+    // Keep release routing while suppressing callbacks from parked coordinators.
+    private var parked = [String: Owner]()
     private var stopped = false
 
     init(local: any InferenceProvider = CodexProvider(), invoke: @escaping Invoke = {
@@ -142,6 +144,7 @@ actor HostProviderRouter: InferenceProvider {
         // conductor's ephemeral conversation and pending approvals.
         let affected = threads.compactMap { $0.value.source == .management(id) ? $0.key : nil }
         for thread in affected { threads[thread] = nil }
+        parked = parked.filter { $0.value.source != .management(id) }
         if !affected.isEmpty { sink.yield(.unconfirmed(affected)) }
         retirement = (id, Task { [invoke] in
             _ = try await invoke(.init(session: id, operation: .stop))
@@ -189,9 +192,10 @@ actor HostProviderRouter: InferenceProvider {
             session = opened
         }
         guard !stopped else { throw CancellationError() }
-        if let existing = threads[session.id], existing.source != source || existing.agent != config.agent.id {
+        if let existing = threads[session.id] ?? parked[session.id], existing.source != source || existing.agent != config.agent.id {
             throw ConductorError("The provider thread belongs to another agent.")
         }
+        parked[session.id] = nil
         threads[session.id] = Owner(source: source, agent: config.agent.id)
         return session
     }
@@ -248,6 +252,7 @@ actor HostProviderRouter: InferenceProvider {
 
     func suspend(thread: String) async {
         guard let owner = threads.removeValue(forKey: thread) else { return }
+        parked[thread] = owner
         switch owner.source {
         case .host: await local.suspend(thread: thread)
         case .management(let id): _ = try? await call(id, .suspend(thread))
@@ -255,7 +260,7 @@ actor HostProviderRouter: InferenceProvider {
     }
 
     func release(thread: String) async {
-        guard let owner = threads.removeValue(forKey: thread) else { return }
+        guard let owner = threads.removeValue(forKey: thread) ?? parked.removeValue(forKey: thread) else { return }
         switch owner.source {
         case .host: await local.release(thread: thread)
         case .management(let id): _ = try? await call(id, .release(thread))
@@ -282,6 +287,7 @@ actor HostProviderRouter: InferenceProvider {
         case .limits:
             guard source == .host else { return }
         case .threadClosed(let thread):
+            if parked[thread]?.source == source { parked[thread] = nil }
             guard threads[thread]?.source == source else { return }
             threads[thread] = nil
         case .started(let thread, _), .rerouted(let thread, _, _), .ended(let thread, _, _),
@@ -321,6 +327,7 @@ actor HostProviderRouter: InferenceProvider {
         relay?.cancel()
         sink.finish()
         threads.removeAll()
+        parked.removeAll()
         let session = remote
         remote = nil
         session?.reader?.cancel()

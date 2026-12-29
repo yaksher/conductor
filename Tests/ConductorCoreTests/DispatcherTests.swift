@@ -66,7 +66,8 @@ actor TestProvider: InferenceProvider {
     func login() async throws -> URL { URL(string: "https://example.invalid")! }
     func cancelLogin() async throws {}
     func open(_ config: ThreadConfiguration) async throws -> ThreadSession {
-        let sessionID = config.agent.threadID ?? "session-\(config.agent.id)"
+        let initial = "session-\(config.agent.id)"
+        let sessionID = config.agent.threadID ?? (released.contains(initial) ? UUID().uuidString : initial)
         sessions[config.agent.id] = sessionID
         openedModels.append(config.agent.model)
         if let gate = openGate {

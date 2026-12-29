@@ -133,8 +133,13 @@ actor CodexProvider: InferenceProvider {
     private var retiredThreads = Set<String>()
     private var retirements = [String: Task<Bool, Never>]()
     private let deliveryTimeout: TimeInterval
+    private let roleBase: @Sendable (String?, AgentRole) -> String?
 
-    init(transport: CodexTransport = CodexTransport(), deliveryTimeout: TimeInterval = 60) {
+    init(transport: CodexTransport = CodexTransport(), deliveryTimeout: TimeInterval = 60,
+         roleBase: @escaping @Sendable (String?, AgentRole) -> String? = {
+             ConductorPromptCatalog.base(model: $0, role: $1)
+         }) {
+        self.roleBase = roleBase
         self.deliveryTimeout = deliveryTimeout
         (events, sink) = AsyncStream.makeStream()
         self.transport = transport
@@ -258,7 +263,21 @@ actor CodexProvider: InferenceProvider {
         self.loginID = nil
     }
 
-    static func openParams(_ config: ThreadConfiguration, embedded: Bool = false) -> JSONValue {
+    // A thread override wins over instruction files and inline instructions.
+    // Stock personality is the section we intentionally replace.
+    private static func allowsRoleBase(_ config: JSONValue) -> Bool {
+        func uncustomized(_ value: JSONValue) -> Bool {
+            value.object != nil && ["model_instructions_file", "instructions", "base_instructions"]
+                .allSatisfy { value[$0] == .null }
+        }
+        guard uncustomized(config) else { return false }
+        if config["profile"] == .null { return true }
+        guard let name = config["profile"].string else { return false }
+        return uncustomized(config["profiles"][name])
+    }
+
+    static func openParams(_ config: ThreadConfiguration, embedded: Bool = false,
+                           base: String? = nil, effectiveConfig: JSONValue = .null) -> JSONValue {
         let agent = config.agent
         let settings = config.permissions
         var params: JSONValue = [
@@ -270,18 +289,18 @@ actor CodexProvider: InferenceProvider {
             "developerInstructions": .string([config.instructions, config.systemPrompt]
                 .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")),
             "config": [
-                "features": ["multi_agent": false],
+                "agents": ["enabled": false],
+                "features": ["multi_agent_v2": false],
                 "shell_environment_policy": ["set": .object(config.environment.mapValues(JSONValue.string))]
             ]
         ]
-        if embedded {
-            if settings.sandbox(for: agent) == .workspace {
-                params["runtimeWorkspaceRoots"] = [.string(physicalRoot(config.directory.path) ?? config.directory.path)]
-                // Legacy workspace-write config can also grant paths independently of runtime roots.
-                params["config"]["sandbox_workspace_write"] = ["writable_roots": []]
-            }
-            params["config"]["agents"] = ["enabled": false]
-            params["config"]["features"]["multi_agent_v2"] = false
+        if embedded, settings.sandbox(for: agent) == .workspace {
+            params["runtimeWorkspaceRoots"] = [.string(physicalRoot(config.directory.path) ?? config.directory.path)]
+            // Legacy workspace-write config can also grant paths independently of runtime roots.
+            params["config"]["sandbox_workspace_write"] = ["writable_roots": []]
+        }
+        if let base, allowsRoleBase(effectiveConfig) {
+            params["baseInstructions"] = .string(base)
         }
         if let model = agent.model.model { params["model"] = .string(model) }
         params["ephemeral"] = true
@@ -329,7 +348,13 @@ actor CodexProvider: InferenceProvider {
             return existing.session
         }
         try await requireChatGPT()
-        var params = Self.openParams(config, embedded: transport.isEmbedded)
+        let base = roleBase(agent.model.model, agent.role)
+        var effective: JSONValue = .null
+        if base != nil {
+            effective = (try? await transport.call("config/read", params: ["cwd": .string(config.directory.path)],
+                                                   timeout: 10)["config"]) ?? .null
+        }
+        var params = Self.openParams(config, embedded: transport.isEmbedded, base: base, effectiveConfig: effective)
         if let root = config.projectRoot {
             params["projectId"] = .string(try await CodexProject.resolve(root, transport: transport))
         }

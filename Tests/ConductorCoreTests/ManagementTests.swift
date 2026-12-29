@@ -37,6 +37,28 @@ final class ManagementTests: XCTestCase {
         return (engine, main, delegated)
     }
 
+    func testParkedCoordinatorSwitchesModelThroughManagement() async throws {
+        let (engine, main, delegated) = try await setup()
+        await main.setModels([.init(id: "test", name: "Test", efforts: [], isDefault: true),
+                              .init(id: "other", name: "Other", efforts: [])])
+        try await engine.refreshAccount()
+        let lead = try await engine.delegate(.init(name: "Lead", prompt: "Plan", role: .coordinator))
+        try await eventually { await delegated.turns.count == 1 }
+        try await delegated.complete(lead.id, "Prior plan")
+        try await eventually { await delegated.suspended.count == 1 }
+        try await engine.selectModel(.init(model: "other"), for: lead.id)
+        try await engine.submit("Continue", to: lead.id)
+        try await eventually { await delegated.turns.count == 2 }
+        let turns = await delegated.turns
+        let released = await delegated.released
+        let last = await delegated.startedModels.last
+        let prompt = await delegated.receivedPrompts[turns[1].message.id]
+        XCTAssertEqual(released, [turns[0].thread])
+        XCTAssertNotEqual(turns[0].thread, turns[1].thread)
+        XCTAssertEqual(last?.model, "other")
+        XCTAssertTrue(prompt?.contains("Prior plan") == true)
+    }
+
     func testNestedResultsCoordinatorResumeAndInterrupt() async throws {
         let (engine, main, delegated) = try await setup()
         try await engine.submit("Plan")
