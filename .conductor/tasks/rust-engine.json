@@ -10,7 +10,7 @@
 
   ],
   "parentID" : "rust-agents",
-  "status" : "inProgress",
+  "status" : "review",
   "title" : "Pin upstream Rust components and implement embedded engine",
-  "updatedAt" : "2026-12-29T17:19:52.346Z"
+  "updatedAt" : "2026-12-29T17:30:34.516Z"
 }
