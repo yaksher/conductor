@@ -33,6 +33,61 @@ final class MobileStoreTests: XCTestCase {
         XCTAssertTrue(store.hasOlderMessages)
     }
 
+    func testRepeatedEmptyLatestPagePreservesOlderRowsAndCursor() async {
+        let client = StoreFixture()
+        await client.hideLatest(before: "5")
+        let store = await open(client)
+        XCTAssertTrue(store.messages.isEmpty && store.posts.isEmpty)
+        await store.loadOlderMessages()
+        await store.loadOlderPosts()
+        await store.refresh()
+        XCTAssertEqual(store.messages.map(\.id), ["4"])
+        XCTAssertEqual(store.posts.map(\.id), ["4"])
+        await store.loadOlderMessages()
+        await store.loadOlderPosts()
+        await store.refresh()
+        XCTAssertEqual(store.messages.map(\.id), ["3", "4"])
+        XCTAssertEqual(store.posts.map(\.id), ["3", "4"])
+        XCTAssertFalse(store.hasOlderMessages)
+        XCTAssertFalse(store.hasOlderPosts)
+
+        await client.hideLatest(before: "6")
+        await store.refresh()
+        XCTAssertTrue(store.messages.isEmpty && store.posts.isEmpty)
+        XCTAssertTrue(store.hasOlderMessages && store.hasOlderPosts)
+        await store.loadOlderMessages()
+        await store.loadOlderPosts()
+        XCTAssertEqual(store.messages.first?.id, "5")
+        XCTAssertEqual(store.posts.first?.id, "5")
+        await client.hideLatest(before: nil)
+        await store.refresh()
+        XCTAssertTrue(store.messages.isEmpty && store.posts.isEmpty)
+        XCTAssertFalse(store.hasOlderMessages || store.hasOlderPosts)
+    }
+
+    func testMatchingEmptyPageCursorDoesNotCarryRowsAcrossScopes() async {
+        let client = StoreFixture()
+        await client.hideLatest(before: "5")
+        let store = await open(client)
+        await store.loadOlderMessages()
+        await store.loadOlderPosts()
+        store.selectAudience(.fullStream)
+        await store.refresh()
+        XCTAssertTrue(store.messages.isEmpty)
+        XCTAssertEqual(store.posts.first?.id, "4")
+        await store.loadOlderMessages()
+        store.selectThread(nil)
+        store.selectThread("main")
+        await store.refresh()
+        XCTAssertTrue(store.messages.isEmpty)
+        await store.loadOlderMessages()
+        store.selectProject("two")
+        await store.refresh()
+        store.selectThread("main")
+        await store.refresh()
+        XCTAssertTrue(store.messages.isEmpty && store.posts.isEmpty)
+    }
+
     func testSwitchWhileReadingAndDraftLifetime() async {
         let client = StoreFixture()
         let store = await open(client)
@@ -178,6 +233,12 @@ private actor StoreFixture: PhoneAPI, PhoneTerminalAPI {
     }
 
     private var advanced = false
+    private var hiddenLatest = false
+    private var hiddenCursor: String?
+    func hideLatest(before cursor: String?) {
+        hiddenLatest = true
+        hiddenCursor = cursor
+    }
     private var failure: PhoneClientError?
     private var heldAction: MobileRequest.Action?
     private var blocked: CheckedContinuation<Void, Never>?
@@ -218,6 +279,20 @@ private actor StoreFixture: PhoneAPI, PhoneTerminalAPI {
             throw failure
         }
         var response = MobileResponse(id: request.id)
+        if hiddenLatest, request.action == .history || request.action == .board {
+            let ids = request.before.flatMap(Int.init).map { [String($0 - 1)] } ?? []
+            response.before = request.before == nil ? hiddenCursor : ids.first.flatMap { $0 == "3" ? nil : $0 }
+            if request.action == .history {
+                response.history = ids.map {
+                    MobileMessage(id: $0, kind: "text", text: projectID, timestamp: 0, streaming: false, truncated: false)
+                }
+            } else {
+                response.board = ids.map {
+                    MobilePost(id: $0, sender: "main", recipient: nil, tags: [], text: projectID, timestamp: 0, truncated: false)
+                }
+            }
+            return response
+        }
         switch request.action {
         case .snapshot:
             let thread = MobileThread(id: "main", name: "Main", role: "conductor", status: "ready",

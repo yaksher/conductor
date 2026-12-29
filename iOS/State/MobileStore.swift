@@ -386,8 +386,13 @@ final class MobileStore {
 private struct Feed<Row> {
     var rows = [Row]()
     var before: String?
+    // An empty filtered head has no row IDs to overlap. Remember its
+    // boundary separately as paging moves 'before' toward older rows.
+    private var emptyHeadCursor: String?
 
     mutating func update(_ page: [Row], before cursor: String?, id: KeyPath<Row, String>) {
+        if page.isEmpty, let cursor, cursor == emptyHeadCursor { return }
+        emptyHeadCursor = page.isEmpty ? cursor : nil
         if cursor != nil, let first = page.first,
            let overlap = rows.firstIndex(where: { $0[keyPath: id] == first[keyPath: id] }) {
             rows.replaceSubrange(overlap..., with: page)
