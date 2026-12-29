@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T19:24:37.880Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Merged aeb3280 iPhone/iPad and unsigned release. Reuse retained disposable test devices. No accounts.",
+  "id" : "phone-ios-final",
+  "labels" : [
+
+  ],
+  "parentID" : "phone-global",
+  "status" : "todo",
+  "title" : "Verify merged iOS paste, networking and logout on both simulators",
+  "updatedAt" : "2026-12-29T19:24:37.881Z"
+}
