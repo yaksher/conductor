@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-cd35833f-3d1",
   "createdAt" : "2026-12-29T21:56:37.092Z",
   "dependencies" : [
     "metal-message-actions",
@@ -13,5 +14,5 @@
   "parentID" : "metal-message-controls",
   "status" : "todo",
   "title" : "P1 Integrate, verify and package Metal chat fixes",
-  "updatedAt" : "2026-12-29T21:56:37.093Z"
+  "updatedAt" : "2026-12-29T22:07:14.775Z"
 }
