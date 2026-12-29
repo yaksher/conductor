@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-cc0402ea-a4e",
   "createdAt" : "2026-12-29T18:13:40.642Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "metal-full",
   "status" : "todo",
   "title" : "Shell, responsive layout and action routing",
-  "updatedAt" : "2026-12-29T18:13:40.643Z"
+  "updatedAt" : "2026-12-29T18:13:53.449Z"
 }
