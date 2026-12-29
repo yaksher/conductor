@@ -6,7 +6,7 @@
     "rust-swift",
     "rust-steer"
   ],
-  "details" : "P0. Combine bridge and Swift, address integration bugs, opt-in packaging for app/host/management and Metal, benchmarks, docs and known limitations. Verify sandbox and approvals, concurrent synthetic tools, steer and stop without live account changes. No installation.",
+  "details" : "P0. Combine bridge and Swift, address integration bugs, opt-in packaging for app/host/management and Metal, benchmarks, docs and known limitations. Verify sandbox and approvals, concurrent synthetic tools, steer and stop without live account changes. No installation. Verify initial account/updated ordering vs account/read, signed regular colocated helper and library with no symlink escape, bounded shared runtime threads across connections, sustained event flood with prompt user steer and approval, no missing or reordered events. Measure latency and idle overhead.",
   "id" : "rust-verify",
   "labels" : [
 
@@ -14,5 +14,5 @@
   "parentID" : "rust-agents",
   "status" : "todo",
   "title" : "Verify embedded agents and package opt-in build",
-  "updatedAt" : "2026-12-29T17:19:43.707Z"
+  "updatedAt" : "2026-12-29T17:27:28.400Z"
 }
