@@ -7,6 +7,8 @@ import ServiceManagement
 @MainActor
 final class DaemonMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let service = BackgroundAgent.service
+    private let name = ConductorInstallation.displayName
+    private var openError: String?
     private var item: NSStatusItem?
     private let status = NSMenuItem(title: "Connecting…", action: nil, keyEquivalent: "")
     private var monitor: Task<Void, Never>?
@@ -34,13 +36,13 @@ final class DaemonMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func installMenu() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         self.item = item
-        item.button?.image = NSImage(systemSymbolName: "waveform.circle", accessibilityDescription: "Conductor")
-        item.button?.toolTip = "Conductor"
+        item.button?.image = NSImage(systemSymbolName: "waveform.circle", accessibilityDescription: name)
+        item.button?.toolTip = name
         let menu = NSMenu()
         menu.delegate = self
         menu.addItem(status)
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Open Conductor", action: #selector(openConductor), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Open " + name, action: #selector(openConductor), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Background Settings…", action: #selector(openSettings), keyEquivalent: "").target = self
         item.menu = menu
 
@@ -64,9 +66,14 @@ final class DaemonMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func menuWillOpen(_ menu: NSMenu) {
+        if let openError {
+            status.title = openError
+            self.openError = nil
+            return
+        }
         Task {
             status.title = await DaemonRuntime.menuConnected()
-                ? "Conductor services are running" : "Reconnecting to Conductor…"
+                ? "\(name) services are running" : "Reconnecting to \(name)…"
         }
     }
 
@@ -75,7 +82,7 @@ final class DaemonMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func openApp(settings: Bool) {
         guard let url = ConductorInstallation.appURL else { return }
-        let executable = ConductorInstallation.executable("Conductor")
+        let executable = ConductorInstallation.appExecutable
         if let app = NSWorkspace.shared.runningApplications.first(where: {
             $0.executableURL?.resolvingSymlinksInPath() == executable && !$0.isTerminated
         }) {
@@ -97,7 +104,7 @@ final class DaemonMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             do {
                 _ = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
             } catch {
-                NSAlert(error: error).runModal()
+                openError = error.localizedDescription
             }
         }
     }
