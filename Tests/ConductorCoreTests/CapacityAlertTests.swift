@@ -3,7 +3,7 @@ import XCTest
 @testable import ConductorCore
 
 extension ProjectEngine {
-    func shortenCapacityDelay() { capacity.delay = .milliseconds(100); capacity.interval = .milliseconds(220) }
+    func shortenCapacityDelay(interval: Duration = .milliseconds(220)) { capacity.delay = .milliseconds(100); capacity.interval = interval }
 
     func setCapacityMode(_ mode: MultiplayerMode, remoteActive: Int = 0) {
         multiplayer.status.mode = mode
@@ -51,7 +51,7 @@ final class CapacityAlertTests: XCTestCase {
         for _ in 0..<5 { await engine.publish() }
         let first = await iterator.next()
         let check = try XCTUnwrap(first)
-        XCTAssertEqual(check.model.model, "gpt-6-luna")
+        XCTAssertEqual(check.model, .init(model: "gpt-6-luna", effort: "low", fastMode: false))
         XCTAssertEqual(check.idleReview, true)
         XCTAssertTrue(check.context.contains("held") && check.context.contains("review"))
         XCTAssertFalse(check.context.contains("Private body") || check.context.contains("closed"))
@@ -71,6 +71,64 @@ final class CapacityAlertTests: XCTestCase {
         let turns = await provider.turns
         XCTAssertTrue(turns.isEmpty)
         do { _ = try await check.access?.read("read_agents", [:]); XCTFail() } catch {}
+    }
+
+    func testIdleFailuresAreQuietUntilActionableAndOnlyReportedOncePerOutage() {
+        var monitor = CapacityMonitor()
+        XCTAssertNil(monitor.recordFailure(.timeout))
+        XCTAssertNil(monitor.recordFailure(.noAnswer))
+        XCTAssertTrue(monitor.recordFailure(.instructions)?.contains("AGENTS.md") == true)
+        XCTAssertNil(monitor.recordFailure(.instructions))
+        monitor.cancel()
+        XCTAssertNil(monitor.recordFailure(.instructions))
+        XCTAssertNotNil(monitor.recordFailure(.signedOut))
+        monitor.recovered()
+        XCTAssertNotNil(monitor.recordFailure(.instructions))
+    }
+
+    func testTransientFailureRetriesWithoutWakingConductor() async throws {
+        actor Attempts {
+            var count = 0
+            func reply() throws -> String {
+                count += 1
+                if count == 1 { throw SideChatFailure.timeout }
+                return ""
+            }
+        }
+        let attempts = Attempts()
+        let (engine, provider) = try await lunaProject { _ in try await attempts.reply() }
+        try await engine.saveTickets([Ticket(id: "task", title: "Task")])
+        try await eventually { await attempts.count >= 2 }
+        await assertNoIssues(engine)
+        let turns = await provider.turns
+        XCTAssertTrue(turns.isEmpty)
+    }
+
+    private func assertNoIssues(_ engine: ProjectEngine) async {
+        await engine.issue("end of check")
+        for await event in engine.events {
+            if case .issue(let message) = event {
+                XCTAssertEqual(message, "end of check")
+                return
+            }
+        }
+        XCTFail("Missing end of check")
+    }
+
+    func testStaleFailureCannotAlertAfterTicketChange() async throws {
+        let gate = AsyncStream<Void>.makeStream()
+        defer { gate.continuation.finish() }
+        let (engine, _) = try await lunaProject { _ in
+            for await _ in gate.stream { break }
+            throw SideChatFailure.isolation
+        }
+        await engine.shortenCapacityDelay(interval: .seconds(30))
+        try await engine.saveTickets([Ticket(id: "task", title: "Task")])
+        try await eventually { await engine.capacity.activeReview != nil }
+        try await engine.saveTickets([Ticket(id: "other", title: "Other")])
+        gate.continuation.yield(())
+        try await eventually { await engine.capacity.activeReview == nil }
+        await assertNoIssues(engine)
     }
 
     func testLateReviewCannotWakeAfterPause() async throws {

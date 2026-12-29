@@ -1,10 +1,33 @@
 import Foundation
 
 enum SideChatFailure: String, Codable, Error {
-    case isolation, timeout, noAnswer, signedOut
+    case isolation, timeout, noAnswer, signedOut, instructions
+
+    case management, connection, threadSetup, turnStart, turnFailed, usageLimit, modelUnavailable, rejected
+
+    // Only fixed categories cross the management boundary. RPC messages,
+    // additionalDetails and unrecognized server strings may contain project data.
+    static func turnFailure(_ info: JSONValue) -> Self {
+        switch info {
+        case "modelNotFound": .modelUnavailable
+        case "unauthorized": .signedOut
+        case "usageLimitExceeded", "rateLimitExceeded": .usageLimit
+        case "badRequest": .rejected
+        default: .turnFailed
+        }
+    }
 
     var message: String {
         switch self {
+        case .management: "The side chat service is unavailable."
+        case .connection: "Couldn’t connect to Codex for this side chat."
+        case .threadSetup: "Codex couldn’t start a private side chat."
+        case .turnStart: "Codex couldn’t start the side chat turn."
+        case .turnFailed: "Codex couldn’t finish the side chat turn."
+        case .usageLimit: "Codex reached a usage or rate limit."
+        case .modelUnavailable: "The selected side chat model is unavailable."
+        case .rejected: "Codex rejected the side chat request."
+        case .instructions: "Codex loaded external instructions. Check your global AGENTS.md and AGENTS.override.md files."
         case .isolation: "Codex couldn’t provide a scoped side chat. Check your Codex version and policies."
         case .timeout: "The side chat timed out."
         case .noAnswer: "Codex didn’t return a complete text reply."
@@ -48,16 +71,22 @@ struct SideChatRPC: Sendable {
     let transport: CodexTransport
     let directory: URL
 
+    // In Codex 0.178, a code_mode_only model hides ordinary dynamic
+    // functions even with code mode disabled. Keep the host disabled and
+    // expose only our callback namespace directly to the model.
+    static let namespace = "conductor_side"
     static let disabled = [
-        "shell_tool", "shell_snapshot", "view_image", "code_mode", "code_mode_host", "apps",
+        "shell_tool", "shell_snapshot", "view_image", "code_mode", "code_mode_host", "code_mode_only_strict_3p_tools", "apps",
         "plugins", "remote_plugin", "hooks", "multi_agent", "multi_agent_v2", "browser_use",
         "browser_use_external", "in_app_browser", "computer_use", "image_generation", "memories",
         "goals", "search_tool", "tool_suggest", "sleep_tool"
     ]
     static let arguments = [
         "app-server", "--stdio", "-c", "history.persistence=\"none\"", "-c", "project_doc_max_bytes=0",
-        "-c", "web_search=\"disabled\"", "-c", "mcp_servers={}", "--enable", "skip_host_skill_discovery"
-    ] + disabled.flatMap { ["--disable", $0] }
+        "-c", "web_search=\"disabled\"", "-c", "mcp_servers={}", "-c", "agents.enabled=false",
+        "-c", "features.code_mode={enabled=false,direct_only_tool_namespaces=[\"\(namespace)\"]}",
+        "-c", "tools.experimental_request_user_input.enabled=false", "--enable", "skip_host_skill_discovery"
+    ] + disabled.filter { $0 != "code_mode" }.flatMap { ["--disable", $0] }
 
     private static let instructions = """
         You are a text-only side chat subagent. Answer the latest user question concisely in plain text.
@@ -77,17 +106,29 @@ struct SideChatRPC: Sendable {
         return input.compact
     }
 
+    private func atStage<T>(_ stage: SideChatFailure, _ operation: () async throws -> T) async throws -> T {
+        do { return try await operation() }
+        catch let failure as SideChatFailure { throw failure }
+        catch is CancellationError { throw CancellationError() }
+        catch CodexTransportError.timedOut { throw SideChatFailure.timeout }
+        catch { throw stage }
+    }
+
     func reply(to chat: SideChat) async throws -> String {
-        try await transport.start()
-        let provider = CodexProvider(transport: transport)
-        guard try await provider.account() != nil else { throw SideChatFailure.signedOut }
+        try await atStage(.connection) {
+            try await transport.start()
+            let provider = CodexProvider(transport: transport)
+            guard try await provider.account() != nil else { throw SideChatFailure.signedOut }
+        }
         let review = chat.idleReview == true
         if review {
             guard chat.model.model == CapacityMonitor.model, chat.access != nil else { throw SideChatFailure.isolation }
         }
         let tools = review ? CapacityMonitor.tools : (chat.access == nil ? [] : SideAccess.tools)
-        let thread = try await isolatedThread(model: chat.model, root: chat.projectRoot, tools: tools,
-                                              instructions: review ? CapacityMonitor.instructions : Self.instructions)
+        let thread = try await atStage(.threadSetup) {
+            try await isolatedThread(model: chat.model, root: chat.projectRoot, tools: tools,
+                                     instructions: review ? CapacityMonitor.instructions : Self.instructions)
+        }
         try Task.checkCancellation()
         var turn: JSONValue = [
             "threadId": thread, "environments": [], "approvalPolicy": "never", "approvalsReviewer": "user",
@@ -96,28 +137,41 @@ struct SideChatRPC: Sendable {
         ]
         chat.model.applySpeed(to: &turn)
         if let effort = chat.model.effort { turn["effort"] = .string(effort) }
-        let response = try await transport.call("turn/start", params: turn)
+        let response = try await atStage(.turnStart) { try await transport.call("turn/start", params: turn) }
         let turnID = response["turn"]["id"]
         guard turnID.string?.isEmpty == false else { throw SideChatFailure.noAnswer }
-        return try await answer(thread: thread, turn: turnID, access: chat.access, tools: tools, review: review)
+        return try await atStage(.turnFailed) {
+            try await answer(thread: thread, turn: turnID, access: chat.access, tools: tools, review: review)
+        }
     }
 
     private func isolatedThread(model: ModelSelection, root: URL?, tools: [JSONValue], instructions: String) async throws -> JSONValue {
         let cwd = JSONValue.string(directory.path)
         let config = try await transport.call("config/read", params: ["cwd": cwd])["config"]
-        guard config["web_search"] == "disabled", config["history"]["persistence"] == "none",
-              let servers = config["mcp_servers"].object else { throw SideChatFailure.isolation }
+        let mode = config["features"]["code_mode"]
+        guard mode["enabled"] == false, mode["direct_only_tool_namespaces"] == [.string(Self.namespace)],
+              config["web_search"] == "disabled", config["history"]["persistence"] == "none",
+              config["agents"]["enabled"] == false, let servers = config["mcp_servers"].object else { throw SideChatFailure.isolation }
         // CLI table overrides merge. Disable every inherited server by name
         // before opening the thread, then check the actual runtime below.
+        let namespace: JSONValue = [
+            "type": "namespace", "name": .string(Self.namespace),
+            "description": "Scoped Conductor tools for this request.", "tools": .array(tools)
+        ]
         var params: JSONValue = [
-            "cwd": cwd, "modelProvider": "openai", "ephemeral": true, "environments": [], "dynamicTools": .array(tools),
+            "cwd": cwd, "modelProvider": "openai", "ephemeral": true, "environments": [], "dynamicTools": tools.isEmpty ? [] : [namespace],
             "sandbox": "read-only", "approvalPolicy": "never", "approvalsReviewer": "user",
             "baseInstructions": .string(instructions), "developerInstructions": .string(instructions),
             "config": ["mcp_servers": .object(servers.mapValues { _ in ["enabled": false] })]
         ]
         if let root { params["projectId"] = .string(try await CodexProject.resolve(root, transport: transport)) }
         if let name = model.model { params["model"] = .string(name) }
+        if model.model == CapacityMonitor.model {
+            if let effort = model.effort { params["config"]["model_reasoning_effort"] = .string(effort) }
+            if model.fastMode == false { params["serviceTier"] = "default" }
+        }
         let response = try await transport.call("thread/start", params: params)
+        if response["instructionSources"].array?.isEmpty == false { throw SideChatFailure.instructions }
         let thread = response["thread"]["id"]
         guard root == nil || params["projectId"] == response["thread"]["projectId"],
               thread.string?.isEmpty == false, response["modelProvider"] == "openai",
@@ -138,14 +192,19 @@ struct SideChatRPC: Sendable {
     }
 
     private func answer(thread: JSONValue, turn: JSONValue, access: SideAccess?, tools: [JSONValue], review: Bool) async throws -> String {
+        func allowedTool(_ payload: JSONValue) -> String? {
+            guard payload["namespace"].string == Self.namespace,
+                  let name = payload["tool"].string, tools.contains(where: { $0["name"].string == name })
+            else { return nil }
+            return name
+        }
         var answer: String?
         for await event in transport.events {
             try Task.checkCancellation()
             switch event {
             case .request(let id, let method, let params):
                 guard method == "item/tool/call", let access, params["threadId"] == thread,
-                      params["turnId"] == turn, let name = params["tool"].string,
-                      tools.contains(where: { $0["name"].string == name }) else {
+                      params["turnId"] == turn, let name = allowedTool(params) else {
                     throw SideChatFailure.isolation
                 }
                 if review, name == "send_to_conductor" {
@@ -167,10 +226,12 @@ struct SideChatRPC: Sendable {
                 guard params["threadId"] == thread else { continue }
                 if method == "thread/closed" { throw SideChatFailure.noAnswer }
                 if method == "turn/completed", params["turn"]["id"] == turn {
-                    if review, params["turn"]["status"] == "completed" { return "" }
-                    guard params["turn"]["status"] == "completed", let answer, !answer.isEmpty else {
-                        throw SideChatFailure.noAnswer
+                    if params["turn"]["status"] == "failed" {
+                        throw SideChatFailure.turnFailure(params["turn"]["error"]["codexErrorInfo"])
                     }
+                    guard params["turn"]["status"] == "completed" else { throw SideChatFailure.noAnswer }
+                    if review { return "" }
+                    guard let answer, !answer.isEmpty else { throw SideChatFailure.noAnswer }
                     return answer
                 }
                 guard params["turnId"] == turn, method == "item/started" || method == "item/completed" else { continue }
@@ -178,8 +239,7 @@ struct SideChatRPC: Sendable {
                 switch item["type"] {
                 case "userMessage", "reasoning": continue
                 case "dynamicToolCall":
-                    guard access != nil, tools.contains(where: { $0["name"] == item["tool"] })
-                    else { throw SideChatFailure.isolation }
+                    guard access != nil, allowedTool(item) != nil else { throw SideChatFailure.isolation }
                 case "agentMessage":
                     if method == "item/completed", item["phase"] == .null || item["phase"] == "final_answer" {
                         answer = item["text"].string?.trimmed

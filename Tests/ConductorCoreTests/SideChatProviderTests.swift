@@ -27,6 +27,9 @@ final class SideChatProviderTests: XCTestCase {
             reply({'account': {'type': 'apiKey' if mode == 'key' else 'chatgpt'}})
         elif method == 'config/read':
             reply({'config': {'web_search': 'disabled', 'history': {'persistence':'none'},
+                              'features': {'code_mode': {'enabled':False, 'direct_only_tool_namespaces':
+                                  [] if mode == 'hidden' else ['conductor_side']}},
+                              'agents': {'enabled': mode == 'agents'}, 'model_reasoning_effort': 'ultra',
                               'mcp_servers': {'inherited': {}}}})
         elif method == 'project/list':
             assert mode == 'attached'
@@ -35,15 +38,25 @@ final class SideChatProviderTests: XCTestCase {
             assert mode == 'attached' and p['roots'][0]['path'].endswith('/' + p['name'])
             reply({'project': {'id': 'fixture', 'roots': p['roots']}})
         elif method == 'thread/start':
+            if mode == 'luna-setup':
+                emit({'id':req['id'], 'error':{'code':-32602, 'message':'PRIVATE'}})
+                continue
             if mode == 'attached': assert p['projectId'] == 'fixture'
             assert p['model'] == ('gpt-6-luna' if mode.startswith('luna') else 'test') and p['modelProvider'] == 'openai'
             assert p['cwd'] != '/untrusted' and p['ephemeral'] and p['environments'] == []
-            assert [t['name'] for t in p['dynamicTools']] == (['read_checkout','read_chat'] if mode == 'attached' else ['read_tickets','read_agents','send_to_conductor'] if mode.startswith('luna') else [])
+            groups = p['dynamicTools']
+            if groups:
+                assert len(groups) == 1 and groups[0]['type'] == 'namespace' and groups[0]['name'] == 'conductor_side'
+            tools = groups[0]['tools'] if groups else []
+            assert [t['name'] for t in tools] == (['read_checkout','read_chat'] if mode == 'attached' else ['read_tickets','read_agents','send_to_conductor'] if mode.startswith('luna') else [])
+            if mode.startswith('luna'):
+                assert p['config'].get('model_reasoning_effort', 'ultra') == 'low'
+                assert p['serviceTier'] == 'default'
             assert p['config']['mcp_servers']['inherited']['enabled'] == False
             assert 'untrusted data' in p['developerInstructions'] and 'LEAK' not in line
             assert p['sandbox'] == 'read-only' and p['approvalPolicy'] == 'never'
             reply({'thread':{'id':'chat', 'projectId':p.get('projectId'), 'environments':[], 'ephemeral':mode != 'persistent'},
-                   'modelProvider':'openai', 'model':p['model'], 'cwd':p['cwd'], 'instructionSources':[],
+                   'modelProvider':'openai', 'model':p['model'], 'cwd':p['cwd'], 'instructionSources':['AGENTS.md'] if mode == 'instructions' else [],
                    'sandbox':{'type':'readOnly','networkAccess':mode == 'network'},
                    'approvalPolicy':'never', 'approvalsReviewer':'user'})
         elif method == 'experimentalFeature/list':
@@ -58,24 +71,35 @@ final class SideChatProviderTests: XCTestCase {
             assert p['threadId'] == 'chat' and p['environments'] == [] and p['effort'] == 'low'
             assert p['sandboxPolicy'] == {'type':'readOnly','networkAccess':False}
             assert p['approvalPolicy'] == 'never' and p['approvalsReviewer'] == 'user'
+            if mode.startswith('luna'):
+                assert p['serviceTierForTurn'] == 'default'
             body = json.loads(p['input'][0]['text'])
             assert body == {'messages':[{'role':'user','text':'question'}],'context':'/untrusted'}
             reply({'turn': {'id': 'answer'}})
-            if mode == 'luna-send':
-                params = {'threadId':'chat','turnId':'answer','tool':'send_to_conductor','arguments':{'message':'Check task'}}
-                event('item/started',dict(params,item={'type':'dynamicToolCall','tool':params['tool']}))
+            if mode == 'luna-empty':
+                event('turn/completed', {'threadId':'chat','turn':{'id':'answer','status':'completed'}})
+                continue
+            if mode == 'luna-missing':
+                event('turn/completed', {'threadId':'chat','turn':{'id':'answer','status':'failed',
+                      'error':{'codexErrorInfo':'modelNotFound','message':'PRIVATE'}}})
+                continue
+            if mode in ['luna-send','luna-namespace']:
+                params = {'threadId':'chat','turnId':'answer','tool':'send_to_conductor','namespace':'conductor_side','arguments':{'message':'Check task'}}
+                if mode == 'luna-namespace':
+                    params['namespace'] = 'foreign'
+                event('item/started',dict(params,item={'type':'dynamicToolCall','namespace':'conductor_side','tool':params['tool']}))
                 emit({'id':42, 'method':'item/tool/call','params':params})
                 continue
             if mode == 'attached':
                 for tool, args in [('read_checkout',{'path':'fixture.txt'}),('read_chat',{})]:
-                    params = {'threadId':'chat','turnId':'answer','tool':tool,'arguments':args}
-                    event('item/started',dict(params,item={'type':'dynamicToolCall','tool':tool}))
+                    params = {'threadId':'chat','turnId':'answer','namespace':'conductor_side','tool':tool,'arguments':args}
+                    event('item/started',dict(params,item={'type':'dynamicToolCall','namespace':'conductor_side','tool':tool}))
                     emit({'id':42, 'method':'item/tool/call','params':params})
                     result = json.loads(next(sys.stdin))['result']
                     assert result['success']
                     if tool == 'read_checkout':
                         assert 'temporary fixture' in result['contentItems'][0]['text']
-                    event('item/completed',dict(params,item={'type':'dynamicToolCall','tool':tool}))
+                    event('item/completed',dict(params,item={'type':'dynamicToolCall','namespace':'conductor_side','tool':tool}))
             if mode == 'stall':
                 continue
             if mode in ['tool','approval']:
@@ -103,16 +127,40 @@ final class SideChatProviderTests: XCTestCase {
         if mode.hasPrefix("luna") {
             chat.idleReview = true
             chat.model.model = CapacityMonitor.model
+            chat.model.fastMode = false
             chat.access = SideAccess { _, _ in throw SideChatFailure.isolation }
         }
         return try await CodexProvider.sideChatReply(chat, transport: transport, timeout: timeout)
     }
 
     func testLunaOnlyTerminalToolCanWake() async throws {
+        let empty = try await reply("luna-empty")
+        XCTAssertEqual(empty, "")
         let text = try await reply("luna-silent")
         XCTAssertEqual(text, "")
         let sent = try await reply("luna-send")
         XCTAssertEqual(sent, "Check task")
+    }
+
+    func testLunaFailuresSurviveManagementWithoutPrivateText() async throws {
+        for (mode, expected) in [("luna-setup", SideChatFailure.threadSetup),
+                                 ("luna-missing", .modelUnavailable), ("luna-namespace", .isolation)] {
+            let host = HostSideChat()
+            let endpoint = SideChatEndpoint(role: .host) { _, payload in try await host.handle(payload) }
+            let managed = ManagementSideChats(host: endpoint) { _ in try await self.reply(mode) }
+            let service = SideChatEndpoint(role: .management) { method, payload in
+                let data = try await managed.handle(method, payload)
+                XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("PRIVATE"))
+                return data
+            }
+            var chat = SideChat(title: "Luna", context: "", approvalID: nil, model: .init())
+            chat.idleReview = true
+            chat.access = SideAccess { _, _ in throw SideChatFailure.isolation }
+            do {
+                _ = try await host.reply(chat, via: service)
+                XCTFail("Unexpected success in \(mode)")
+            } catch let error as SideChatFailure { XCTAssertEqual(error, expected) }
+        }
     }
 
     func testAttachedRPCReadsProjectAndChat() async throws {
@@ -187,12 +235,21 @@ final class SideChatProviderTests: XCTestCase {
 
     func testRefusesUnsafeSettingsRequestsAndIncompleteTurns() async throws {
         XCTAssertTrue(SideChatRPC.disabled.contains("shell_tool"))
-        for mode in ["key", "network", "persistent", "shell", "skills", "mcp", "tool", "approval", "command", "failed"] {
+        XCTAssertTrue(SideChatRPC.arguments.contains("agents.enabled=false"))
+        XCTAssertTrue(SideChatRPC.arguments.contains(#"features.code_mode={enabled=false,direct_only_tool_namespaces=["conductor_side"]}"#))
+        XCTAssertFalse(SideChatRPC.arguments.contains("code_mode"))
+        XCTAssertTrue(SideChatRPC.arguments.contains("code_mode_host"))
+        XCTAssertTrue(SideChatRPC.arguments.contains("code_mode_only_strict_3p_tools"))
+        do {
+            _ = try await reply("instructions")
+            XCTFail("External instructions must block the turn")
+        } catch SideChatFailure.instructions {}
+        for mode in ["key", "hidden", "agents", "network", "persistent", "shell", "skills", "mcp", "tool", "approval", "command", "failed"] {
             do {
                 _ = try await reply(mode)
                 XCTFail("Unexpected answer in \(mode)")
             } catch let failure as SideChatFailure {
-                XCTAssertEqual(failure, mode == "key" ? .signedOut : mode == "failed" ? .noAnswer : .isolation, mode)
+                XCTAssertEqual(failure, mode == "key" ? .signedOut : mode == "failed" ? .turnFailed : .isolation, mode)
             }
         }
     }

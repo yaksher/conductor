@@ -114,7 +114,7 @@ actor ManagementSideChats {
                 }
                 let text = try await answer(chat)
                 return chat.idleReview == true ? .idleDecision(text) : .answer(text)
-            } catch { return .failure((error as? SideChatFailure) ?? .noAnswer) }
+            } catch { return .failure((error as? SideChatFailure) ?? .management) }
         }
         running[token] = task
         defer { running[token] = nil }

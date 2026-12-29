@@ -1,9 +1,29 @@
 import Foundation
+import OSLog
 
 /// One timer per uninterrupted idle period. The opaque token also revokes
 /// callbacks from a cancelled management process, even after a quick resume.
 struct CapacityMonitor {
     static let model = "gpt-6-luna"
+    static let logger = Logger(subsystem: "Conductor", category: "IdleReview")
+    private var reported = Set<SideChatFailure>()
+
+    mutating func recordFailure(_ failure: SideChatFailure) -> String? {
+        guard reported.insert(failure).inserted else { return nil }
+        Self.logger.warning("Luna review failed (\(failure.rawValue, privacy: .public)). Will retry while idle.")
+        switch failure {
+        case .timeout, .noAnswer, .management, .connection, .threadSetup, .turnStart, .turnFailed, .usageLimit:
+            return nil
+        case .modelUnavailable: return "Codex couldn’t find gpt-6-luna for idle checks. Check your account’s available models."
+        case .rejected: return "Codex rejected Luna’s idle check. Check the installed Codex version and model settings."
+        case .signedOut: return "Luna needs a signed-in ChatGPT account to check idle projects."
+        case .instructions: return "Luna skipped the idle check because Codex loaded external instructions. Check your global AGENTS.md and AGENTS.override.md files."
+        case .isolation: return "Luna couldn’t verify an isolated Codex session. Check the installed Codex version and policies."
+        }
+    }
+
+    mutating func recovered() { reported.removeAll() }
+
     var delay: Duration = .seconds(30)
     var interval: Duration = .seconds(300)
     var timer: Task<Void, Never>?
@@ -94,8 +114,12 @@ extension ProjectEngine {
             "workerStopRecipient": .string(state.settings.workerStopRecipient ?? Agent.mainID),
             "lastWake": capacity.lastWake.map { .string($0.reason) } ?? .null
         ]
+        // A bare model ID inherits the CLI's global effort, which may belong
+        // to a different model (e.g. ultra is unsupported by Luna).
+        guard let luna = catalog.enabled.first(where: { $0.id == CapacityMonitor.model }) else { return }
+        let effort = luna.supports("low") ? "low" : luna.validDefaultEffort ?? luna.efforts.first
         var chat = SideChat(title: "Luna", context: overview.compact, approvalID: nil,
-                            model: .init(model: CapacityMonitor.model))
+                            model: .init(model: luna.id, effort: effort, fastMode: false))
         chat.projectRoot = location.root
         chat.idleReview = true
         chat.access = SideAccess { [weak self] name, args in
@@ -105,7 +129,9 @@ extension ProjectEngine {
         do {
             // The isolated provider returns text only for a terminal tool call.
             let reason = try await sideChatReply(chat).trimmed
-            guard !reason.isEmpty, reason.count <= 1000, !Task.isCancelled, capacity.token == token,
+            guard !Task.isCancelled, capacity.token == token else { return }
+            capacity.recovered()
+            guard !reason.isEmpty, reason.count <= 1000,
                   canReview(), state.conductor.run == nil, capacity.lastWake?.evidence != evidence,
                   reviewEvidence(schedulingOverview()) == evidence else { return }
             let message = DispatchMessage(reason, origin: .capacity)
@@ -113,8 +139,11 @@ extension ProjectEngine {
             state.agents[Agent.mainID]?.queue.append(message)
             pump()
         } catch {
-            if capacity.token == token, !Task.isCancelled {
-                issue("Luna couldn’t check the idle project. It will retry in five minutes.")
+            guard capacity.token == token, !Task.isCancelled, !(error is CancellationError),
+                  canReview(), state.conductor.run == nil,
+                  reviewEvidence(schedulingOverview()) == evidence else { return }
+            if let message = capacity.recordFailure((error as? SideChatFailure) ?? .management) {
+                issue(message)
             }
         }
     }
