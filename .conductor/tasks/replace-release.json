@@ -6,7 +6,7 @@
     "replace-peer",
     "replace-links"
   ],
-  "details" : "Build from verified chat-controls release with accepted fixes. Verify isolated UI, restart, signatures and widget behavior. Stage without changing installation.",
+  "details" : "Integrate on chat-controls baseline including dd27ed9 test. Cherry-pick accepted fixes. Verify visible controls in isolated default layout long local chat, popup, links, restart, signatures and widget. Stage without changing installation.",
   "id" : "replace-release",
   "labels" : [
 
@@ -14,5 +14,5 @@
   "parentID" : "replace-check",
   "status" : "todo",
   "title" : "P0 Integrate and verify corrected Metal release and widget",
-  "updatedAt" : "2026-12-29T22:34:18.912Z"
+  "updatedAt" : "2026-12-29T22:34:47.194Z"
 }
