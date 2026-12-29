@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T21:56:12.194Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Match Standard behavior for latest eligible message including queue and guard drafts and normal navigation. Test actual key routing.",
+  "id" : "metal-edit-key",
+  "labels" : [
+
+  ],
+  "parentID" : "metal-message-controls",
+  "status" : "todo",
+  "title" : "P0 Restore empty composer Up Arrow editing",
+  "updatedAt" : "2026-12-29T21:56:12.195Z"
+}

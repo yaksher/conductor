@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T21:56:12.194Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Verify real AppKit event path on sidebar chat and message text/bubble, context menu presentation and action selection. Test and preserve other controls.",
+  "id" : "metal-context-input",
+  "labels" : [
+
+  ],
+  "parentID" : "metal-message-controls",
+  "status" : "todo",
+  "title" : "P0 Restore right-click on chats and messages",
+  "updatedAt" : "2026-12-29T21:56:12.195Z"
+}
