@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T22:34:18.911Z",
+  "dependencies" : [
+
+  ],
+  "details" : "User-clicked ordinary external checkout file links open without prompt. Keep separate application launch confirmation and unrelated checks. Test both paths.",
+  "id" : "replace-links",
+  "labels" : [
+
+  ],
+  "parentID" : "replace-check",
+  "status" : "todo",
+  "title" : "P1 Remove outside-checkout link prompt in both editions",
+  "updatedAt" : "2026-12-29T22:34:18.912Z"
+}
