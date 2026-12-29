@@ -6,13 +6,13 @@
     "metal-context-input",
     "metal-edit-key"
   ],
-  "details" : "Combine approved commits atop 4e938c7. Test actual context menu and keyboard events and regressions, stage signed release in dist/chat-controls with matching helper, smoke test isolated clients. Preserve previous builds and live data.",
+  "details" : "Combined 77092a5, 6d20ec7 and 95292f6 on a 4e938c7 source baseline with ticket files preserved. Final dd27ed9 adds opposite-action context menu event regression coverage over pencil and trash. Passed 157 Metal and 103 Core tests, offline lifecycle, both paired launch orders, 10k-message benchmark and strict signatures. Ad-hoc arm64 release staged at /Users/yaksher/Desktop/projects/conductor/dist/chat-controls/metal/Conductor.app with Standard sibling in dist/chat-controls/Conductor.app. Reused signed 4e938c7 sibling, engine and helpers after verifying unchanged sources, stopped redundant Rust recompilation. No live project, login, installed app or prior release touched.",
   "id" : "metal-chat-release",
   "labels" : [
 
   ],
   "parentID" : "metal-message-controls",
-  "status" : "done",
+  "status" : "review",
   "title" : "P1 Integrate, verify and package Metal chat fixes",
-  "updatedAt" : "2026-12-29T22:14:07.106Z"
+  "updatedAt" : "2026-12-29T22:14:50.313Z"
 }
