@@ -11,13 +11,13 @@
     "mint-icon",
     "desktop-switch"
   ],
-  "details" : "",
+  "details" : "Integrated ae8d78d, 826aada, 4e268ca, 97b6aff, 98392cf, bd15fc6, cb621cc and 4e938c7 on conductor/desktop-integration-ce1e9ee8-38b. Architecture review clear. Staged ad-hoc signed Standard and Metal releases in primary dist/desktop-polish/Conductor.app and dist/desktop-polish/metal/Conductor.app. Reused verified pinned Rust cache. 204 passed, 0 failed, 1 SwiftUI accessibility skip (MacImageIntakeTests.testAttachmentPreviewAndRemoveControls). Seven Metal regressions passed three repeats. Both strict signatures, Code Mode PINGs, paired startup orders, isolated host/reconnect/restart checks passed. Logs at /tmp/desktop-polish-5d7-*.log. Older helpers retain cursor paging until restart. Installed and running copies untouched.",
   "id" : "desktop-verify",
   "labels" : [
     "P1"
   ],
   "parentID" : "desktop-polish",
-  "status" : "inProgress",
+  "status" : "review",
   "title" : "Integrate desktop fixes and verify both editions",
-  "updatedAt" : "2026-12-29T21:29:23.398Z"
+  "updatedAt" : "2026-12-29T21:36:38.404Z"
 }
