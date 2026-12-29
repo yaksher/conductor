@@ -38,6 +38,7 @@ struct ProviderRequest: Codable, Sendable {
 enum ProviderReply: Codable, Sendable {
     case ok
     case rejected(String)
+    case unconfirmed
     case opened(ThreadSession)
     case started(String)
     case events([ProviderEvent])
@@ -158,6 +159,9 @@ actor ManagementProviders {
     }
 
     private static func rejection(_ error: Error) throws -> ProviderReply {
+        // A typed delivery failure concerns this mutation alone. The shared
+        // management channel can still serve other threads.
+        if error is UnconfirmedDelivery { return .unconfirmed }
         // Only a JSON-RPC error is evidence the provider rejected the turn.
         // A timeout, malformed reply or lost pipe may follow a successful write.
         guard case CodexTransportError.rpc = error else { throw error }

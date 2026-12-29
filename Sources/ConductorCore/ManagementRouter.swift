@@ -156,6 +156,7 @@ actor HostProviderRouter: InferenceProvider {
             throw UnconfirmedDelivery()
         }
         switch (operation, result) {
+        case (_, .unconfirmed): throw UnconfirmedDelivery()
         case (_, .rejected(let message)): throw ConductorError(message)
         case (.start, .started), (.steer, .ok): return result
         default:
