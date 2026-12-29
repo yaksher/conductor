@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-02d14345-a3a",
   "createdAt" : "2026-12-29T18:45:13.994Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "phone-global",
   "status" : "todo",
   "title" : "Full phone project commands and shared DTOs",
-  "updatedAt" : "2026-12-29T18:45:13.995Z"
+  "updatedAt" : "2026-12-29T18:45:29.043Z"
 }
