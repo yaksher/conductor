@@ -31,6 +31,14 @@ Run one command at a time in the same shell. Quit the interactive demo before st
 
 The demo uses a synthetic conversation with 10,000 messages. Try scrolling away from the latest message and resizing the window. The benchmark renders offscreen, prints frame timings and exits. It still needs Metal and a graphical macOS session. The optional argument is a file prefix in an existing writable directory. The example writes `conductor-metal-home.png` and `conductor-metal.png`, replacing files with those names. Timings describe this workload on the current machine.
 
+## Switch from the standard app
+
+On the first launch of the bundled app, Conductor copies compatible preferences from the standard edition. Demo and benchmark runs skip this step. The standard app’s preferences stay intact. Existing choices in the Metal edition take priority, including history-only projects. Recent projects from both editions appear together, with existing Metal entries first. Removing a project or clearing an imported preference later is permanent unless you add it again.
+
+The transfer includes appearance, new-project prompts and turn limits, sidebar width, chat expansion, widget rail layout, human chat read counts, and the main window position when available. Each project remembers its own **For You** or **Full Stream** selection. Compatible local reading positions reopen at the saved message. Pixel offsets and ambiguous last-message bookmarks are skipped.
+
+Both editions already use the same project settings, journals and usage history. The transfer does not copy credentials, device access, approvals, widget trust, active sessions or login item registration. Review background operation separately for this copy of Conductor.
+
 ## Open a project
 
 Replace the example path with the folder of an existing project. Choose one mode.

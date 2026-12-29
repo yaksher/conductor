@@ -7,6 +7,7 @@ import ConductorCore
     var view: Surface!
     static func main() {
         let app = NSApplication.shared
+        MetalPreferenceImport.onLaunch(bundleID: Bundle.main.bundleIdentifier, arguments: CommandLine.arguments)
         MetalSettingsDefaults.applyAppearance()
         let delegate = Desktop()
         do {
@@ -257,7 +258,9 @@ import ConductorCore
             view.canvas.selection.clear()
             view.filtered.toggle()
             prepareReadingPosition()
-            preferences.set(!view.filtered, forKey: "metal.fullStream")
+            if let location {
+                preferences.set(view.filtered ? "forYou" : "fullStream", forKey: "conductorStream." + location.id)
+            }
             session?.reload()
         case .latest: if view.page == .thread { restoringAnchor = nil; view.items.latest(); view.refresh() }
         case .sidebar:
@@ -318,7 +321,9 @@ import ConductorCore
         if let hidden = preferences.stringArray(forKey: "hiddenProjects"), hidden.contains(folder.id) {
             preferences.set(hidden.filter { $0 != folder.id }, forKey: "hiddenProjects")
         }
-        view.recent = [folder.id] + view.recent.filter { $0 != folder.id }.prefix(11)
+        // Keep both editions’ recent projects through the first automatic reopen.
+        let capacity = max(12, view.recent.count)
+        view.recent = [folder.id] + view.recent.filter { $0 != folder.id }.prefix(capacity-1)
         if history { historyPaths.insert(folder.id) } else { historyPaths.remove(folder.id) }
         historyPaths.formIntersection(view.recent)
         preferences.set(view.recent, forKey: "metal.recent")
@@ -389,6 +394,7 @@ import ConductorCore
                 notice?.cancel()
                 if let next, let candidate {
                     view.projectName = next.name
+                    view.filtered = MetalPreferenceImport.filtered(project: next.id, defaults: preferences)
                     remember(next, history: view.preview)
                     prepareReadingPosition()
                     candidate.start(snapshot)
