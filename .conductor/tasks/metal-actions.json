@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T17:05:00.881Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Implement remaining desktop actions and useful controls for real use. Own new Sources/ConductorMetal/Actions.swift and Dialogs.swift only. AppKit dialogs/menus allowed, no SwiftUI. extension Desktop func performAction(_ action: Action) and func editLastMessage(). Handle .pause .stop .control .model .send .attach .search .message .addAgent .review .usage .tickets .board .more .queue .removeFile. Full chat edit/delete/copy/attachments/link handling, model, approval presentation safe exact-reviews incl forms, tickets and agents. Call view.send?(true) for send. Other cases default: break. Desktop worker supplies @MainActor Desktop var engine: ProjectEngine?, var reader: HistoryReader?, var location: ProjectLocation?, func showThread(_ id: String), func notify(_ text: String), func run(_ operation: @escaping @MainActor () async throws -> Void), existing view: Surface!, window: NSWindow!. Use temporary uncommitted stubs to build, remove before commit.",
+  "id" : "metal-actions",
+  "labels" : [
+
+  ],
+  "parentID" : "metal-experiment",
+  "status" : "todo",
+  "title" : "Metal actions",
+  "updatedAt" : "2026-12-29T17:05:00.883Z"
+}

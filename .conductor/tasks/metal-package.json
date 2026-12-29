@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T17:05:00.881Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P1. Own only scripts/build-metal.sh and docs/metal.md. Create repeatable standalone signed experimental build script for dist/metal/Conductor Metal.app (dedicated bundle ID, regular Dock, ConductorMetal executable, conductorctl helper and core resources, icon; no stable bundle changes, daemon launch, installation or SwiftUI linkage). Use swift build --build-system swiftbuild. Verify script/build and package. Document --demo, --benchmark optional prefix, --project PATH, --browse PATH and in-process lock limits, experimental status, runtime permissions. Do not claim feature parity or measure speedup vs SwiftUI.",
+  "id" : "metal-package",
+  "labels" : [
+
+  ],
+  "parentID" : "metal-experiment",
+  "status" : "todo",
+  "title" : "Metal packaging",
+  "updatedAt" : "2026-12-29T17:05:00.883Z"
+}

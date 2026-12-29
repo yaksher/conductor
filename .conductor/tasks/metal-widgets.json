@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T17:05:00.881Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P1. Own Sources/ConductorMetal/Surface.swift, Scene.swift, new Widget*.swift/MetalCommand.swift in ConductorMetal, plus a small NEW ConductorCore extension for package access if needed. Implement the requested existing project widget rail in Metal (snap closed/icons/labels depending width, interactive and drag/drop .app input, review panel, run and cancel with project tools). Reuse existing scripts/bridge by extracting shared non-SwiftUI execution code if possible without editing Package.swift, stable app must keep working. Add case widget(ProjectWidget, URL?) to Action. Implement extension Desktop func runWidget(_ widget: ProjectWidget, file: URL?). Lifecycle worker will route this. Desktop provides @MainActor var engine: ProjectEngine?, var reader: HistoryReader?, var location: ProjectLocation?, func notify(_ text: String), func run(_ operation: @escaping @MainActor () async throws -> Void), existing view: Surface!, window: NSWindow!. Preserve existing Scene and Surface APIs. Test with temporary stubs if needed. No real installs.",
+  "id" : "metal-widgets",
+  "labels" : [
+
+  ],
+  "parentID" : "metal-experiment",
+  "status" : "todo",
+  "title" : "Metal widgets",
+  "updatedAt" : "2026-12-29T17:05:00.883Z"
+}

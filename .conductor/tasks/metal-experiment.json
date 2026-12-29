@@ -1,0 +1,14 @@
+{
+  "createdAt" : "2026-12-29T17:05:00.881Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Independent signed executable. Direct GPU chat, local live and read-only modes, responsive interaction, verified tests and offscreen latency measurements.",
+  "id" : "metal-experiment",
+  "labels" : [
+
+  ],
+  "status" : "todo",
+  "title" : "Experimental native Metal Conductor frontend",
+  "updatedAt" : "2026-12-29T17:05:00.883Z"
+}

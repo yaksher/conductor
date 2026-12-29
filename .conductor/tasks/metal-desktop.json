@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T17:05:00.881Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Implement app lifecycle, live engine and runtime. Own Sources/ConductorMetal/Desktop.swift and optional new Session.swift only. Keep existing benchmark entry intact. Build out the NSApplication window, first responder, menu shortcuts, opening existing Git projects or read-only Browse History via HistoryReader (including if another app owns it), recent folders and project switch, live ProjectEngine.open/connect + events (coalesce, avoid lost updates), thread selection + earlier paging, For You/full, draft preservation, read state, submission and queue vs steer, quit safeguards and shutdown. Handle all main navigation actions (.open,.browse,.recent,.sample,.projects,.thread,.stream,.latest,.sidebar,.retry). --demo and --project PATH and --browse PATH. Contract on @MainActor Desktop: provide var engine: ProjectEngine?, var reader: HistoryReader?, var location: ProjectLocation?, func showThread(_ id: String), func notify(_ text: String), func run(_ operation: @escaping @MainActor () async throws -> Void). Existing view: Surface!, window: NSWindow!. For other actions call self.performAction(action) implemented by another worker. Wire view.input.edit to self.editLastMessage() also by actions worker. For .widget(let widget, let file) call self.runWidget(widget, file: file) implemented by widgets worker; see coordination below. Use temporary uncommitted stubs to test missing interfaces, remove before commit. Coordinate via board.",
+  "id" : "metal-desktop",
+  "labels" : [
+
+  ],
+  "parentID" : "metal-experiment",
+  "status" : "todo",
+  "title" : "Metal desktop",
+  "updatedAt" : "2026-12-29T17:05:00.883Z"
+}

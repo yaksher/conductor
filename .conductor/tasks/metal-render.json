@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T17:05:00.881Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Own only Sources/ConductorMetal/Canvas.swift, Transcript.swift, Benchmark.swift and a new renderer self-test file if useful. Review performance/rendering for long threads and correctness. Fix clipping/memory issues for very long messages, ensure bounded layout/scroll, faster incremental streaming, preserve existing APIs. Test offscreen benchmark and scroll anchoring, long text and resize. Keep --benchmark output and optional screenshot ability. No SwiftUI or live project calls.",
+  "id" : "metal-render",
+  "labels" : [
+
+  ],
+  "parentID" : "metal-experiment",
+  "status" : "todo",
+  "title" : "Metal rendering",
+  "updatedAt" : "2026-12-29T17:05:00.883Z"
+}
