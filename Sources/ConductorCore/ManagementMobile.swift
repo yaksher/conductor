@@ -105,7 +105,8 @@ public struct MobileClient: Sendable {
 final class ManagementMobile {
     typealias Host = @Sendable (HostMobileRequest) async throws -> Data
 
-    @MainActor private final class Listener {
+    @MainActor final class Listener {
+        let id = UUID()
         let server: MobileServer
         let origin: String
         let localPort: UInt16?
@@ -114,14 +115,14 @@ final class ManagementMobile {
         var monitor: Task<Void, Never>?
         var authorities = [ForwardedMobileSession]()
         var issuing: UUID?
+        var closing: Task<Bool, Never>?
 
         init(support: URL, origin: String, localPort: UInt16?, approvals: Bool, host: @escaping Host) {
             server = MobileServer(support: support)
             self.origin = origin
             self.localPort = localPort
             self.approvals = approvals
-            let id = UUID()
-            send = { try await host(HostMobileRequest(listener: id, action: $0)) }
+            send = { [id] in try await host(HostMobileRequest(listener: id, action: $0)) }
         }
 
         var status: MobileStatus {
@@ -129,10 +130,14 @@ final class ManagementMobile {
                          devices: server.devices, pairingExpiresAt: server.pairingExpiresAt)
         }
 
-        func flushRevocations() async {
-            let revoked = authorities.filter { !$0.valid }
-            authorities.removeAll { !$0.valid }
-            for session in revoked { await session.waitForRevocation() }
+        /// A concurrent flush must observe the same outstanding work. Keep
+        /// each authority until the host has acknowledged its exact ID.
+        func flushRevocations() async -> Bool {
+            while let session = authorities.first(where: { !$0.valid }) {
+                guard await session.waitForRevocation() else { return false }
+                authorities.removeAll { $0 === session }
+            }
+            return true
         }
     }
 
@@ -140,6 +145,8 @@ final class ManagementMobile {
     private let support: URL
     private let host: Host
     private var stopping = false
+    private var unconfirmed: Listener?
+    private let uncertain = ConductorError("Mobile access stopped locally. The host did not confirm revocation. An in-flight action may still complete.")
 
     init(support: URL = .applicationSupportDirectory, host: @escaping Host = { try await DaemonRPC.call(.host, "mobile.session", $0) }) {
         self.support = support
@@ -160,10 +167,8 @@ final class ManagementMobile {
             let origin = try MobileServer.normalizedOrigin(origin)
             let listener = Listener(support: support, origin: origin, localPort: identity == nil ? port : nil,
                                     approvals: approvals, host: host)
-            active = listener
             do {
-                _ = try await listener.send(.begin(approvals: approvals))
-                guard active === listener else { throw CancellationError() }
+                try await begin(listener)
                 try await listener.server.listen(origin: origin, port: port, identity: identity)
                 try await validate(listener)
                 // Keep checking the host lease after the GUI detaches.
@@ -172,17 +177,17 @@ final class ManagementMobile {
                         do {
                             try await Task.sleep(for: .seconds(3))
                             guard let self, let listener else { return }
-                            try await self.validate(listener)
+                            try await self.heartbeat(listener)
                         } catch { return }
                     }
                 }
                 return .status(listener.status)
             } catch {
-                await close(listener)
+                try await close(listener)
                 throw error
             }
         case .status:
-            guard let listener = active, listener.monitor != nil else { return .status(.stopped) }
+            guard let listener = active, listener.monitor != nil, listener.closing == nil else { return .status(.stopped) }
             do { try await validate(listener) }
             catch { return .status(.stopped) }
             return .status(listener.status)
@@ -195,28 +200,28 @@ final class ManagementMobile {
             defer { if listener.issuing == session.id { listener.issuing = nil } }
             do {
                 try await validate(listener)
+                listener.authorities.append(session)
                 _ = try await listener.send(.issue(session.id))
                 guard active === listener, listener.issuing == session.id else { throw CancellationError() }
                 let pairing = try listener.server.issuePairing(for: session, duration: duration ?? .sevenDays)
-                listener.authorities.append(session)
-                await listener.flushRevocations()
+                try await flush(listener)
                 return .pairing(pairing)
             } catch {
                 session.invalidate()
-                await session.waitForRevocation()
+                try await flush(listener)
                 throw error
             }
         case .cancelPairing:
             if let listener = active {
                 listener.issuing = nil
                 listener.server.cancelPairing()
-                await listener.flushRevocations()
+                try await flush(listener)
             }
         case .revoke(let id):
             if let listener = active {
                 listener.server.revoke(id)
-                await listener.flushRevocations()
-            }
+                try await flush(listener)
+            } else if unconfirmed != nil { throw uncertain }
         case .setTerminal(let enabled, let id):
             // Apply in order on the management actor. In particular, never
             // suspend a grant across a later revocation, or wait for a
@@ -224,9 +229,42 @@ final class ManagementMobile {
             guard let listener = active else { throw MobileHTTPError.unavailable }
             try listener.server.setTerminal(enabled, for: id)
         case .stop:
-            if let listener = active { await close(listener) }
+            if let listener = active { try await close(listener) }
+            else if unconfirmed != nil { throw uncertain }
         }
         return .ok
+    }
+
+    /// Establish the host lease before binding any network endpoint.
+    func begin(_ listener: Listener) async throws {
+        guard active == nil, !stopping else { throw MobileHTTPError.unavailable }
+        active = listener
+        _ = try await listener.send(.begin(approvals: listener.approvals))
+        guard active === listener, listener.closing == nil else { throw CancellationError() }
+        unconfirmed = nil
+    }
+
+    private func flush(_ listener: Listener) async throws {
+        guard await listener.flushRevocations() else {
+            try await close(listener)
+            throw ConductorError("The host could not confirm this device’s revocation. Mobile access stopped for all devices.")
+        }
+        guard listener.closing == nil, active === listener else {
+            try await close(listener)
+            throw MobileHTTPError.unavailable
+        }
+    }
+
+    /// Only this periodic pulse extends the lease. Status reads and pairing
+    /// checks cannot keep an unconfirmed grant alive.
+    func heartbeat(_ listener: Listener) async throws {
+        try await flush(listener)
+        let pulse = HostMobileRequest.Action.heartbeat(sentAt: ProcessInfo.processInfo.systemUptime)
+        guard listener.closing == nil, active === listener,
+              await ForwardedMobileSession.confirm(pulse, expecting: listener.id, attempts: 1, send: listener.send) else {
+            try await close(listener)
+            throw MobileHTTPError.unavailable
+        }
     }
 
     private func validate(_ listener: Listener) async throws {
@@ -236,23 +274,36 @@ final class ManagementMobile {
                 throw ConductorError("The mobile listener stopped.")
             }
         } catch {
-            await close(listener)
+            try await close(listener)
             throw error
         }
     }
 
-    private func close(_ listener: Listener) async {
-        if active === listener { active = nil }
-        listener.monitor?.cancel()
-        listener.server.stop()
-        if !stopping { _ = try? await listener.send(.stop) }
+    private func close(_ listener: Listener) async throws {
+        if listener.closing == nil {
+            listener.monitor?.cancel()
+            listener.server.stop()
+            listener.issuing = nil
+            for session in listener.authorities { session.invalidate() }
+            listener.closing = Task { [send = listener.send, id = listener.id] in
+                await ForwardedMobileSession.confirm(.stop, expecting: id, send: send)
+            }
+        }
+        let confirmed = await listener.closing?.value == true
+        if active === listener {
+            active = nil
+            if !confirmed { unconfirmed = listener }
+        }
+        guard confirmed else { throw uncertain }
+        listener.authorities.removeAll()
     }
 
     func cancelPairings() async {
         guard let listener = active else { return }
         listener.issuing = nil
         listener.server.cancelPairing()
-        await listener.flushRevocations()
+        // No app client remains. flush closes the listener on failure.
+        try? await flush(listener)
     }
 
     func stop() {
