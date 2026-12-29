@@ -3,6 +3,7 @@ import SwiftUI
 struct ConnectionView: View {
     let origin: URL
     let deviceName: String
+    let deviceID: UUID
     let expiresAt: Date
     let isOffline: Bool
     let onRetry: @MainActor () -> Void
@@ -21,6 +22,7 @@ struct ConnectionView: View {
                 Section("Mac") {
                     Text(verbatim: origin.absoluteString).font(.body.monospaced())
                     LabeledContent("Device", value: deviceName)
+                    LabeledContent("Device ID", value: String(deviceID.uuidString.prefix(8)))
                     if isOffline {
                         Label("Offline", systemImage: "wifi.slash")
                         Text("Check your network or VPN and make sure Mobile Control is running on your Mac.")
@@ -30,7 +32,8 @@ struct ConnectionView: View {
                 }
                 Section {
                     LabeledContent("Access expires", value: expiresAt.formatted(date: .abbreviated, time: .shortened))
-                    Text("This device can access all current and future projects hosted by this Mac.")
+                    Text("This device can read chats and control all projects hosted by this edition of Conductor, including background and future projects.")
+                    Text("Terminal access starts off. Compare the device ID before enabling it on the Mac. It gives this device full shell access as the Mac user.")
                 } header: {
                     Label("Security", systemImage: "lock.shield")
                 } footer: {

@@ -2,7 +2,7 @@ import SwiftUI
 
 struct PairingView: View {
     let onPair: @MainActor (URL, String, String) async throws -> Void
-    @State private var input = PairingInput()
+    @State private var input = PairingInput(name: UIDevice.current.userInterfaceIdiom == .pad ? "My iPad" : "My iPhone")
     @State private var scanProblem: String?
     @State private var scanning = false
     @State private var pending: PairingInput.Confirmation?
@@ -83,7 +83,8 @@ struct PairingView: View {
                             LabeledContent("Device", value: request.name)
                         }
                         Section("Project access") {
-                            Text("This device will be able to read chats and control all projects hosted by this Mac, including projects hosted in the future.")
+                            Text("This device will be able to read chats and control all projects hosted by this edition of Conductor, including background and future projects.")
+                            Text("Terminal access is separate and off by default. Enabling it for this device on the Mac gives full shell access as the Mac user.")
                             Text("Only pair with a Mac you trust. You can revoke access in Mobile Control.")
                                 .foregroundStyle(.secondary)
                         }
