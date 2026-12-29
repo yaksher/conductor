@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T19:00:31.583Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Own MetalDialog.swift Dialogs.swift and new MetalSheet*.swift. Replace generic AppKit visible sheets with direct Metal background, header, body, footer, controls through shared renderer. Keep native editing, secure entry, focus/IME, escape/return, nested sheet and approval guards. Coordinate renderer & form workers.",
+  "id" : "skin-dialog",
+  "labels" : [
+
+  ],
+  "parentID" : "metal-style",
+  "status" : "todo",
+  "title" : "Metal sheet rendering",
+  "updatedAt" : "2026-12-29T19:00:31.584Z"
+}

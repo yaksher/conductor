@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T19:00:31.583Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Own MetalColor.swift, palette tests and only if needed Scene.swift palette-specific edits. Compare fbb3f73 and pre-a1c2824. Restore prior deep graphite/navy mint look, text and surfaces across all semantic roles. Keep light variant harmonious and explicit System/Light available. Coordinate with settings for defaults.",
+  "id" : "skin-theme",
+  "labels" : [
+
+  ],
+  "parentID" : "metal-style",
+  "status" : "todo",
+  "title" : "Restore original dark Metal design",
+  "updatedAt" : "2026-12-29T19:00:31.584Z"
+}
