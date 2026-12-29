@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-0e07310e-f4d",
   "createdAt" : "2026-12-29T18:45:13.994Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "phone-global",
   "status" : "todo",
   "title" : "Mac-wide phone setup and consent",
-  "updatedAt" : "2026-12-29T18:45:13.995Z"
+  "updatedAt" : "2026-12-29T18:45:29.231Z"
 }
