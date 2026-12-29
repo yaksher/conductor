@@ -11,7 +11,7 @@ extension Desktop {
         MetalSettings(self, engine, page).present()
     }
 
-    func showGlobalSettings() { MetalSettingsGlobal().present(window) }
+    func showGlobalSettings() { MetalSettingsGlobal(preferences: preferences).present(window) }
 }
 
 @MainActor final class MetalSettings: NSObject {
@@ -100,7 +100,8 @@ extension Desktop {
         defaults.isHidden = page != .prompts && !draft.useForNewProjects
         if page == .prompts {
             let editor = MetalPromptEditor(library: draft.settings.prompts, standing: draft.settings.instructions,
-                                           role: role, selectedID: promptID) { [weak self] library in
+                                           role: role, selectedID: promptID,
+                                           savedDefaults: MetalPromptDefaults.load(from: desktop.preferences)) { [weak self] library in
                 self?.draft.settings.prompts = library
                 self?.update()
             }
@@ -121,6 +122,7 @@ extension Desktop {
             scroll.contentView.scroll(to: origin)
             scroll.reflectScrolledClipView(scroll.contentView)
         }
+        dialog.panel.recalculateKeyViewLoop()
         update()
     }
 
@@ -130,6 +132,7 @@ extension Desktop {
         save.toolTip = save.title
         save.isEnabled = draft.hasValidLimits && !dialog.busy
         dialog.problem(draft.hasValidLimits ? "" : MetalSettingsDefaults.invalidMessage)
+        MetalChrome.refresh(in: body)
     }
 
     private func shouldClose(_ index: Int?) -> Bool {
@@ -153,7 +156,7 @@ extension Desktop {
     private func save() {
         perform {
             guard self.desktop.engine === self.engine else { throw ConductorError("This project is no longer open.") }
-            let done = try await self.draft.save { proposed, initial in
+            let done = try await self.draft.save(defaults: self.desktop.preferences) { proposed, initial in
                 try proposed.prompts.validate(standingInstructions: proposed.instructions)
                 try await self.engine.configure(proposed, replacing: initial)
             }
@@ -170,14 +173,14 @@ extension Desktop {
         // Detach the editors while awaiting the dispatcher, including nested
         // prompt controls that aren't managed by the dialog's footer.
         body.subviews.forEach { $0.removeFromSuperview() }
-        let spinner = NSProgressIndicator(frame: NSRect(x: body.bounds.midX - 12, y: body.bounds.midY - 12,
-                                                       width: 24, height: 24))
-        spinner.style = .spinning
-        body.addSubview(spinner)
-        spinner.startAnimation(nil)
+        let status = MetalField(labelWithString: "Working…")
+        status.alignment = .center
+        status.frame = NSRect(x: 0, y: body.bounds.midY - 12, width: body.bounds.width, height: 24)
+        status.textColor = muted.native
+        body.addSubview(status)
+        MetalChrome.refresh(in: body)
         Task {
             defer {
-                spinner.stopAnimation(nil)
                 tabs.isEnabled = true
                 defaults.isEnabled = true
             }
