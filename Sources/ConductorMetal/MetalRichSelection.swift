@@ -27,8 +27,13 @@ import AppKit
         let layout:MetalRichLayout
         let origin:CGPoint
         let visible:Rect
+        var offsets = [Int:CGFloat]()
+        @MainActor func offset(at y:CGFloat) -> CGFloat {
+            guard let block = layout.overflow.first(where:{ $0.contains(y) }) else { return 0 }
+            return offsets[block.ordinal] ?? 0
+        }
         @MainActor func position(_ p:CGPoint) -> Int {
-            layout.position(CGPoint(x:p.x-origin.x,y:p.y-origin.y))
+            layout.position(CGPoint(x:p.x-origin.x+offset(at:p.y-origin.y),y:p.y-origin.y))
         }
     }
     struct Endpoint {
@@ -37,6 +42,18 @@ import AppKit
     }
 
     var regions = [Region]()
+    private var offsets = [Key:[Int:CGFloat]]()
+
+    func scroll(at point:CGPoint, delta:CGFloat) -> Bool {
+        guard delta.isFinite, delta != 0,
+              let region = regions.last(where:{ $0.visible.contains(point) }),
+              let block = region.layout.overflow.first(where:{ $0.contains(point.y-region.origin.y) }) else { return false }
+        if offsets.count > 128 { offsets.removeAll() }
+        let current = region.offsets[block.ordinal] ?? 0
+        let limit = block.width-region.layout.size.width
+        offsets[region.key,default:[:]][block.ordinal] = min(limit,max(0,current-delta))
+        return true
+    }
     var scope:Scope?
     var anchor:Endpoint?
     var cursor:Endpoint?
@@ -59,6 +76,7 @@ import AppKit
         if scope != current {
             clear()
             regions.removeAll()
+            offsets.removeAll()
             scope = current
         } else if let row = anchor?.region.key.row, !view.containsRichMessage(row) {
             clear()
@@ -103,15 +121,21 @@ import AppKit
         return value
     }
 
-    func add(_ layout:MetalRichLayout,origin:CGPoint,row:Source,fragment:Transcript.Fragment?,canvas:Canvas) {
+    func add(_ layout:MetalRichLayout,origin:CGPoint,row:Source,fragment:Transcript.Fragment?,canvas:Canvas) -> Region {
         let key = Key(row:row,start:fragment?.start)
         let frame = Rect(origin:origin,size:layout.size).intersection(canvas.clip)
-        let region = Region(key:key,end:fragment?.end,layout:layout,origin:origin,visible:frame)
-        regions.append(region)
-        guard let range = range(in:region) else { return }
-        for rect in layout.selectionRects(range) {
-            canvas.box(rect.offsetBy(dx:origin.x,dy:origin.y),0x355677)
+        var region = Region(key:key,end:fragment?.end,layout:layout,origin:origin,visible:frame)
+        if let saved = offsets[key] {
+            for block in layout.overflow {
+                region.offsets[block.ordinal] = min(saved[block.ordinal] ?? 0,max(0,block.width-layout.size.width))
+            }
         }
+        regions.append(region)
+        guard let range = range(in:region) else { return region }
+        for rect in layout.selectionRects(range) {
+            canvas.box(rect.offsetBy(dx:origin.x-region.offset(at:rect.midY),dy:origin.y).intersection(frame),0x355677)
+        }
+        return region
     }
 
     func update(_ point:CGPoint) {
@@ -199,7 +223,16 @@ extension Surface {
 
     @objc func copy(_ sender:Any?) { copyRichSelection() }
 
-    func scrollRich(at point:CGPoint,event:NSEvent) -> Bool { false }
+    func scrollRich(at point:CGPoint,event:NSEvent) -> Bool {
+        canvas.selection.validate(self)
+        let dx = event.scrollingDeltaX, dy = event.scrollingDeltaY
+        let shift = event.modifierFlags.contains(.shift)
+        guard abs(dx) > abs(dy) || shift else { return false }
+        let delta = (shift && dx == 0 ? dy : dx) * (event.hasPreciseScrollingDeltas ? 1 : 30)
+        guard canvas.selection.scroll(at:point,delta:delta) else { return false }
+        refresh()
+        return true
+    }
 
     func finishRichFrame() {
         let selection = canvas.selection

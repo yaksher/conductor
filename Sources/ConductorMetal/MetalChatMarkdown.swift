@@ -57,7 +57,14 @@ enum MetalChatMarkdown {
     private var controls = [NSRange]()
     private var pending = [(NSRange,Target)]()
     private(set) var targets = [(Rect,Target)]()
+    struct Overflow {
+        let top, bottom, width:CGFloat
+        let ordinal:Int
+        func contains(_ y:CGFloat) -> Bool { y >= top && y < bottom }
+    }
+    private(set) var overflow = [Overflow]()
     private(set) var size = CGSize.zero
+    private(set) var rasterWidth:CGFloat = 0
 
     init(text:String, style:MetalChatMarkdown.Style, width:CGFloat, pt:CGFloat) {
         container = NSTextContainer(size:CGSize(width:max(1,width),height:.greatestFiniteMagnitude))
@@ -66,6 +73,7 @@ enum MetalChatMarkdown {
         manager.addTextContainer(container)
         let body = NSMutableAttributedString()
         var fullWidth = false
+        var spans = [(NSRange,CGFloat)]()
         var codeOrdinal = 0
         func heading(_ title:String, target: Target) {
             let start = body.length
@@ -91,6 +99,8 @@ enum MetalChatMarkdown {
                 codeOrdinal += 1
                 let start = body.length
                 body.append(value)
+                let natural = ceil(value.size().width)+6
+                if natural > width { spans.append((NSRange(location:start,length:value.length),natural)) }
                 body.addAttribute(.backgroundColor,value:NSColor(white:1,alpha:0.07),
                                   range:NSRange(location:start,length:value.length))
             case .equation(let formula,let source):
@@ -99,13 +109,43 @@ enum MetalChatMarkdown {
             case .table(let value,let columns):
                 fullWidth = true
                 heading("Copy table",target:.copy(MarkdownTableClipboard.tabularText(value,columns:columns),table:true))
+                let natural = min(CGFloat(columns)*106,4096)
+                if natural > width { spans.append((NSRange(location:body.length,length:value.length),natural)) }
                 body.append(value)
             }
+        }
+        rasterWidth = max(width,spans.map(\.1).max() ?? 0)
+        if rasterWidth > width {
+            container.size = CGSize(width:rasterWidth,height:.greatestFiniteMagnitude)
+            // Constrain ordinary paragraphs to the viewport while the wide
+            // table/code paragraphs share a horizontally tiled text container.
+            var updates = [(NSRange,NSMutableParagraphStyle)]()
+            body.enumerateAttribute(.paragraphStyle,in:NSRange(location:0,length:body.length)) { value,range,_ in
+                let style = (value as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle ?? NSMutableParagraphStyle()
+                if let span = spans.first(where:{ NSLocationInRange(range.location,$0.0) }) {
+                    if let cell = style.textBlocks.first as? NSTextTableBlock {
+                        cell.table.setContentWidth(span.1,type:.absolute)
+                    }
+                } else {
+                    style.tailIndent = max(1,width)
+                    updates.append((range,style))
+                }
+            }
+            for (range,style) in updates { body.addAttribute(.paragraphStyle,value:style,range:range) }
         }
         storage.setAttributedString(body)
         manager.ensureLayout(for:container)
         let bounds = manager.usedRect(for:container)
-        size = CGSize(width:fullWidth ? width : min(width,ceil(bounds.maxX)+2),height:ceil(bounds.maxY)+2)
+        for (ordinal,span) in spans.enumerated() {
+            let glyphs = manager.glyphRange(forCharacterRange:span.0,actualCharacterRange:nil)
+            let rect = manager.boundingRect(forGlyphRange:glyphs,in:container)
+            let style = body.attribute(.paragraphStyle,at:span.0.location,effectiveRange:nil) as? NSParagraphStyle
+            let padding:CGFloat = style?.textBlocks.first is NSTextTableBlock ? 7 : 0
+            overflow.append(Overflow(top:floor(rect.minY)-padding,bottom:ceil(rect.maxY)+padding,
+                                     width:span.1,ordinal:ordinal))
+        }
+        size = CGSize(width:fullWidth || !overflow.isEmpty ? width : min(width,ceil(bounds.maxX)+2),height:ceil(bounds.maxY)+2)
+        if overflow.isEmpty { rasterWidth = size.width }
         body.enumerateAttribute(.link,in:NSRange(location:0,length:body.length)) { value,range,_ in
             if let link = value as? URL { self.pending.append((range,.link(link))) }
         }

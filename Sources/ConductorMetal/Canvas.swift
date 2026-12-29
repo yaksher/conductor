@@ -44,7 +44,7 @@ private struct LabelKey: Hashable {
 
 private struct TileKey: Hashable {
     let label: LabelKey
-    let strip: Int
+    let strip, column: Int
 }
 
 private final class Tile {
@@ -150,7 +150,7 @@ private final class Tile {
     func label(_ text: String, _ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ pt: CGFloat = 14,
                _ color: Int = 0xe9ebf2, bold: Bool = false, wrap: Bool = false,
                icon: Bool = false, measure: Bool = false, style: MetalChatMarkdown.Style = .plain,
-               lineSpacing: CGFloat = 3) -> CGSize {
+               lineSpacing: CGFloat = 3, rasterWidth:CGFloat? = nil) -> CGSize {
         guard width > 0, !text.isEmpty else { return .zero }
         let key = LabelKey(text: text, width: floor(width), size: pt, bold: bold, wrap: wrap, icon: icon, lineSpacing: lineSpacing, style: style, scale: scale)
         let size: CGSize
@@ -163,7 +163,8 @@ private final class Tile {
         }
         guard !measure else { return size }
         let origin = CGPoint(x: (x*scale).rounded()/scale, y: (y*scale).rounded()/scale)
-        let visible = Rect(origin: origin, size: size).intersection(clip)
+        let raster = CGSize(width:rasterWidth ?? size.width,height:size.height)
+        let visible = Rect(origin: origin, size: raster).intersection(clip)
         guard !visible.isEmpty else { return size }
 
         // Shape at full height, but only rasterize strips intersecting the viewport.
@@ -171,21 +172,27 @@ private final class Tile {
         let stripHeight = 1024
         let first = max(0, Int(floor((visible.minY - origin.y)*scale)) / stripHeight)
         let last = max(first, (Int(ceil((visible.maxY - origin.y)*scale))-1) / stripHeight)
-        for strip in first...last {
-            let tileKey = TileKey(label: key, strip: strip)
+        let columnWidth = rasterWidth == nil ? max(1,Int(ceil(raster.width*scale))) : 2048
+        let left = max(0,Int(floor((visible.minX-origin.x)*scale))/columnWidth)
+        let right = max(left,(Int(ceil((visible.maxX-origin.x)*scale))-1)/columnWidth)
+        for column in left...right {
+          for strip in first...last {
+            let tileKey = TileKey(label: key, strip: strip, column: column)
+            let pixelX = column * columnWidth
             let pixelY = strip * stripHeight
             let tile: Tile
             if let existing = cache[tileKey] { tile = existing }
             else {
-                guard let next = makeTile(key, size: size, pixelY: pixelY, limit: stripHeight) else { continue }
+                guard let next = makeTile(key,size:raster,pixelX:pixelX,pixelY:pixelY,width:columnWidth,limit:stripHeight) else { continue }
                 cache[tileKey] = next
                 cost += next.bytes
                 misses += 1
                 tile = next
             }
             tile.used = frame
-            let point = CGPoint(x: origin.x, y: origin.y + CGFloat(pixelY)/scale)
+            let point = CGPoint(x: origin.x + CGFloat(pixelX)/scale, y: origin.y + CGFloat(pixelY)/scale)
             box(Rect(origin: point, size: tile.size), color, image: tile.texture)
+          }
         }
         return size
     }
@@ -227,14 +234,14 @@ private final class Tile {
         return CGSize(width: ceil(width*scale)/scale, height: ceil(height*scale)/scale)
     }
 
-    private func makeTile(_ key: LabelKey, size: CGSize, pixelY: Int, limit: Int) -> Tile? {
-        let w = Int((size.width*scale).rounded())
+    private func makeTile(_ key: LabelKey, size: CGSize, pixelX:Int, pixelY: Int, width:Int, limit: Int) -> Tile? {
+        let w = min(width,Int(ceil(size.width*scale))-pixelX)
         let h = min(limit, Int((size.height*scale).rounded()) - pixelY)
         guard w > 0, h > 0, let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
                   bytesPerRow: w*4, space: CGColorSpaceCreateDeviceRGB(),
                   bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue),
               let data = context.data else { return nil }
-        context.translateBy(x: 0, y: CGFloat(h + pixelY))
+        context.translateBy(x: -CGFloat(pixelX), y: CGFloat(h + pixelY))
         context.scaleBy(x: scale, y: -scale)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
@@ -247,7 +254,7 @@ private final class Tile {
                       from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         } else {
             if key.style != .plain {
-                let region = Rect(x:0,y:CGFloat(pixelY)/scale,width:size.width,height:CGFloat(h)/scale)
+                let region = Rect(x:CGFloat(pixelX)/scale,y:CGFloat(pixelY)/scale,width:CGFloat(w)/scale,height:CGFloat(h)/scale)
                 NSAppearance(named:.darkAqua)?.performAsCurrentDrawingAppearance { layout(key).draw(in:region) }
             } else {
                 attributedString(key).draw(with: rect, options: drawingOptions(key))

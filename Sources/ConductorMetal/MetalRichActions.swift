@@ -25,12 +25,41 @@ extension Surface {
         if let row, let revision = items.revision(row.id) { source = .thread(row.id,revision) }
         else if let messageID { source = agentID == nil ? .human(messageID) : .side(messageID) }
         else { source = nil }
-        if let source {
-            canvas.selection.add(layout,origin:CGPoint(x:x,y:y),row:source,fragment:row == nil ? nil : items.fragment,canvas:canvas)
+        let registered = source.map {
+            canvas.selection.add(layout,origin:CGPoint(x:x,y:y),row:$0,fragment:row == nil ? nil : items.fragment,canvas:canvas)
         }
-        canvas.label(text,x,y,width,pt,ink,wrap:true,style:style)
+        let previous = canvas.clip
+        defer { canvas.clip = previous }
+        let viewport = previous.intersection(Rect(x:x,y:y,width:size.width,height:size.height))
+        if layout.overflow.isEmpty {
+            canvas.label(text,x,y,width,pt,ink,wrap:true,style:style)
+        } else {
+            // Composite the visible columns of each overflow block separately.
+            // Prose, headings and copy controls remain fixed while panning.
+            func paint(_ top:CGFloat,_ bottom:CGFloat,_ dx:CGFloat) {
+                guard bottom > top else { return }
+                canvas.clip = viewport.intersection(Rect(x:x,y:y+top,width:size.width,height:bottom-top))
+                if !canvas.clip.isEmpty {
+                    canvas.label(text,x-dx,y,width,pt,ink,wrap:true,style:style,rasterWidth:layout.rasterWidth)
+                }
+            }
+            var top:CGFloat = 0
+            for block in layout.overflow {
+                let dx = registered?.offsets[block.ordinal] ?? 0
+                paint(top,block.top,0)
+                paint(block.top,block.bottom,dx)
+                let track = size.width-4, thumb = max(10,track*size.width/block.width)
+                let progress = dx/max(1,block.width-size.width)
+                canvas.clip = viewport
+                canvas.box(Rect(x:x+2+(track-thumb)*progress,y:y+block.bottom-2,width:thumb,height:2),faint,1)
+                top = block.bottom
+            }
+            paint(top,size.height,0)
+            canvas.clip = previous
+        }
         for (region,target) in layout.targets {
-            let rect = region.offsetBy(dx:x,dy:y).intersection(canvas.clip)
+            let dx = registered?.offset(at:region.midY) ?? 0
+            let rect = region.offsetBy(dx:x-dx,dy:y).intersection(viewport)
             let action:MetalRichAction
             switch target {
             case .link(let url):

@@ -45,6 +45,55 @@ final class MetalRichSelectionTests:XCTestCase {
         XCTAssertNil(selection.text(in:transcript))
     }
 
+    @MainActor func testIndependentWideBlocksAndBoundedHorizontalTiles() throws {
+        _ = NSApplication.shared
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Metal unavailable") }
+        let canvas = try Canvas(device)
+        let view = Surface(canvas:canvas)
+        let text = """
+        Prose wraps within the available viewport even with a very wide table and code.
+
+        | A | B | C | D |
+        |---|---|---|---|
+        | x | y | z | [url](https://example.org) |
+
+        ```swift
+        \(String(repeating:"W",count:2400))
+        ```
+        """
+        let row = TranscriptItem(agentID:Agent.mainID,kind:.assistant,text:text)
+        view.items.reset([row])
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.bgra8Unorm,width:360,height:920,mipmapped:false)
+        descriptor.usage = .renderTarget
+        let texture = try XCTUnwrap(device.makeTexture(descriptor:descriptor))
+        func draw() throws -> MetalRichSelection.Region {
+            view.hits.removeAll()
+            let command = try XCTUnwrap(canvas.render(texture,scale:2) {
+                _ = view.richLabel(text,0,0,180,row:row)
+            })
+            command.waitUntilCompleted()
+            XCTAssertEqual(command.status,.completed)
+            return try XCTUnwrap(canvas.selection.regions.first)
+        }
+        let first = try draw()
+        XCTAssertEqual(first.layout.size.width,180)
+        XCTAssertEqual(first.layout.overflow.count,2)
+        let table = first.layout.overflow[0], code = first.layout.overflow[1]
+        XCTAssertGreaterThan(table.top,35)
+        XCTAssertGreaterThan(code.width,16000)
+        XCTAssertLessThan(code.bottom-code.top,35)
+        XCTAssertTrue(canvas.selection.scroll(at:CGPoint(x:40,y:table.top+12),delta:-500))
+        let panned = try draw()
+        XCTAssertEqual(panned.offset(at:table.top+12),244)
+        XCTAssertEqual(panned.offset(at:code.top+5),0)
+        XCTAssertTrue(view.hits.contains { if case .chat(.rich(.link)) = $0.1 { return true }; return false })
+        let misses = canvas.misses
+        XCTAssertTrue(canvas.selection.scroll(at:CGPoint(x:40,y:code.top+5),delta:-99999))
+        let last = try draw()
+        XCTAssertEqual(last.offset(at:code.top+5),code.width-180)
+        XCTAssertLessThanOrEqual(canvas.misses-misses,2)
+    }
+
     @MainActor func testScopeResetInvalidatesSelectionBeforeRepaint() throws {
         _ = NSApplication.shared
         guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Metal unavailable") }
