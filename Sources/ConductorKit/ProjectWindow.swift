@@ -56,7 +56,6 @@ final class ProjectWindow {
     let client: ProjectClient
     let location: ProjectLocation
     let artifacts: ProjectArtifacts
-    let mobile: ProjectMobileControl
     private(set) var conversation: Conversation
     private(set) var streamMode: StreamMode
     private let preferences: UserDefaults
@@ -112,10 +111,9 @@ final class ProjectWindow {
     @ObservationIgnored private var isCurrent = true
     @ObservationIgnored private var hasPresented = false
 
-    init(client: ProjectClient, mobileClient: MobileClient? = nil, preferences: UserDefaults = .standard) {
+    init(client: ProjectClient, preferences: UserDefaults = .standard) {
         let initial = client.initialSnapshot
         self.client = client
-        self.mobile = ProjectMobileControl(client: mobileClient ?? MobileClient(projectID: client.location.id))
         self.location = client.location
         self.artifacts = ProjectArtifacts(location: client.location)
         self.snapshot = initial
@@ -233,7 +231,6 @@ final class ProjectWindow {
             }
         }
         run { try await self.client.connect() }
-        await mobile.refresh()
     }
 
     // Restoring the list of open projects must not mark their unseen messages as read.
@@ -263,7 +260,6 @@ final class ProjectWindow {
         snapshot = next
         humanChat.update(next, resync: resync)
         if resync {
-            Task { await mobile.refresh() }
             // A gap in the event stream may include edits to already displayed rows.
             // Rebuild from the host, keeping the selected thread, draft and history target.
             artifacts.resetHistory()
@@ -291,7 +287,6 @@ final class ProjectWindow {
         historyTask?.cancel()
         replyLookup?.cancel()
         client.detach()
-        mobile.detach()
     }
 
     func refreshBranch() {

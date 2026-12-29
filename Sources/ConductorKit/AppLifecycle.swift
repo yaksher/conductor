@@ -61,6 +61,14 @@ final class AppLifecycle: NSObject, NSApplicationDelegate {
 
     private func approveTermination() async -> Bool {
         background.refresh()
+        // The listener can outlive every project. Verify it even on the welcome screen.
+        if !background.enabled, let studio {
+            let checked = await beforeDeadline(.seconds(2)) {
+                await studio.mobile.refresh()
+                return true
+            }
+            if checked == nil { studio.mobile.markStatusUnavailable() }
+        }
         let review = background.enabled ? QuitReview(studio: studio) : await QuitReview.checked(studio: studio)
         background.refresh()
         var optIn = false
@@ -143,7 +151,7 @@ struct QuitReview {
         if hosting { reasons.append("Quitting stops multiplayer hosting and disconnects guests.") }
         if mobile { reasons.append("Quitting stops mobile control.") }
         if pending { reasons.append("Project changes are still in progress. Quitting may interrupt work.") }
-        if uncertain { reasons.append("Conductor couldn’t check all projects. Quitting may interrupt work.") }
+        if uncertain { reasons.append("Conductor couldn’t verify all background activity. Quitting may interrupt work.") }
         return reasons.isEmpty ? nil : reasons.joined(separator: "\n")
     }
 
@@ -158,12 +166,13 @@ extension QuitReview {
     @MainActor init(studio: Studio?) {
         guard let studio else { return }
         uncertain = studio.restoring || studio.restoreIncomplete || studio.opening != nil
+        mobile = studio.mobile.running || studio.mobile.starting || studio.mobile.busy
+        uncertain = uncertain || studio.mobile.statusUnavailable
         for project in studio.projects.values {
             // activeCount includes reserved subagent slots, including side chat replies.
             active += project.snapshot.activeCount
             hosting = hosting || project.snapshot.multiplayer.mode == .hosting
-            mobile = mobile || project.mobile.running || project.mobile.starting
-            uncertain = uncertain || project.reconnecting || project.mobile.statusUnavailable
+            uncertain = uncertain || project.reconnecting
             pending = pending || project.client.hasPendingActivity || project.hasPendingSends
             drafts += project.unsentDraftCount
             sending = sending || project.hasPendingSends

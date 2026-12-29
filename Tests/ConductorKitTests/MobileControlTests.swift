@@ -5,8 +5,39 @@ import XCTest
 @testable import ConductorKit
 
 final class MobileControlTests: XCTestCase {
+    func testRenewalLabelsMatchActualHours() {
+        let labels = Dictionary(uniqueKeysWithValues: MobileSessionDuration.allCases.map { ($0.rawValue, $0.renewalLabel) })
+        XCTAssertEqual(labels, [12: "12 hours", 24: "1 day", 72: "3 days", 168: "7 days"])
+    }
+
+    func testTerminalConfirmationIsBoundToAnUnexpiredNativePairing() throws {
+        let id = UUID()
+        let now = Date(timeIntervalSinceReferenceDate: 1000)
+        func device(_ deviceID: UUID, native: Bool = true, enabled: Bool = false,
+                    paired: Int = 800, expiry: Int = 1200) throws -> MobileDevice {
+            let data = try JSONSerialization.data(withJSONObject: [
+                "id": deviceID.uuidString, "name": "Same name", "pairedAt": paired,
+                "duration": 168, "expiresAt": expiry, "lastSeen": 900,
+                "isNative": native, "allowsTerminal": enabled
+            ])
+            return try JSONDecoder().decode(MobileDevice.self, from: data)
+        }
+        let native = try device(id)
+        let grant = try XCTUnwrap(TerminalGrant(native))
+        XCTAssertEqual(grant.shortID, String(id.uuidString.prefix(8)))
+        XCTAssertTrue(grant.isCurrent(in: [native], now: now))
+        XCTAssertFalse(grant.isCurrent(in: [], now: now))
+        XCTAssertFalse(try grant.isCurrent(in: [device(UUID())], now: now))
+        XCTAssertFalse(try grant.isCurrent(in: [device(id, paired: 950)], now: now))
+        XCTAssertFalse(try grant.isCurrent(in: [device(id, expiry: 1000)], now: now))
+        XCTAssertFalse(try grant.isCurrent(in: [device(id, native: false)], now: now))
+        XCTAssertFalse(try grant.isCurrent(in: [device(id, enabled: true)], now: now))
+        XCTAssertNil(try TerminalGrant(device(id, native: false)))
+        XCTAssertNil(try TerminalGrant(device(id, enabled: true)))
+    }
+
     @MainActor
-    func testProjectListenerAndPrivatePairingSheet() async throws {
+    func testMacListenerAndPrivatePairingSheet() async throws {
         _ = NSApplication.shared
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -28,16 +59,21 @@ final class MobileControlTests: XCTestCase {
         let chat = SideChat(title: "Side chat", context: "", approvalID: nil, model: .init())
         snapshot.sideChats = [chat]
         snapshot.state.agents["main"]?.run = Run(message: .init("Review", origin: .conductor))
-        let client = MobileClient(local: engine)
-        let project = ProjectWindow(engine: engine, initial: snapshot, mobileClient: client)
-        let mobile = project.mobile
+        let client = MobileClient(local: engine, support: root)
+        let suite = "MobileControlTests-" + UUID().uuidString
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let project = ProjectWindow(engine: engine, initial: snapshot, preferences: preferences)
+        let studio = Studio(mobileClient: client, preferences: preferences)
+        let mobile = studio.mobile
+        XCTAssertNil(studio.current)
         addTeardownBlock { try? await client.stop() }
         XCTAssertFalse(mobile.running)
         XCTAssertFalse(mobile.allowsApprovals)
         await mobile.beginPairing()?.value
         XCTAssertNil(mobile.pairing)
 
-        let sheet = NSHostingView(rootView: MobileControlSheet(project: project))
+        let sheet = NSHostingView(rootView: MobileControlSheet(mobile: mobile))
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: sheet.fittingSize),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -59,7 +95,11 @@ final class MobileControlTests: XCTestCase {
         }
         try await render("mobile-setup")
         let address = "https://orbit.example.invalid/"
-        await mobile.start(address: address, proxyPort: "0", approvals: true)
+        let consent = MobileConsent(allProjects: true, approvals: true)
+        XCTAssertFalse(MobileConsent(allProjects: true).approvals)
+        await mobile.start(address: address, proxyPort: "0", consent: MobileConsent(approvals: true))
+        XCTAssertNil(mobile.error, "No validation or listener startup without project consent")
+        await mobile.start(address: address, proxyPort: "0", consent: consent)
         XCTAssertNotNil(mobile.error)
         XCTAssertFalse(mobile.starting)
         XCTAssertFalse(mobile.running)
@@ -67,16 +107,16 @@ final class MobileControlTests: XCTestCase {
         // Use only the IPv4 loopback proxy backend. No provider, public host or Keychain is contacted.
         for _ in 0..<3 where !mobile.running {
             await mobile.start(address: address,
-                               proxyPort: String(UInt16.random(in: 49152...65535)), approvals: true)
+                               proxyPort: String(UInt16.random(in: 49152...65535)), consent: consent)
         }
         XCTAssertTrue(mobile.running, mobile.error ?? "")
         XCTAssertTrue(mobile.allowsApprovals)
         XCTAssertEqual(mobile.origin, "https://orbit.example.invalid")
         XCTAssertTrue(mobile.devices.isEmpty)
+        XCTAssertTrue(QuitReview(studio: studio).mobile)
         try await render("mobile-running")
         // Keep the stream selector, multiplayer and mobile controls reachable
         // at the minimum window width with a side chat open.
-        let studio = Studio()
         studio.recent = [location.id]
         studio.projects[location.id] = project
         studio.selected = location.id
@@ -94,8 +134,19 @@ final class MobileControlTests: XCTestCase {
             try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
                 .write(to: URL(fileURLWithPath: path).appendingPathComponent("side-chat-mobile.png"))
         }
+        studio.selected = nil
+        studio.projects.removeAll()
+        XCTAssertTrue(studio.mobile === mobile)
+        XCTAssertTrue(mobile.running)
         window.contentView = sheet
         await mobile.beginPairing()?.value
+        let code = try XCTUnwrap(mobile.pairing?.code)
+        XCTAssertEqual(MobileControlSheet.qrAddress(origin: mobile.origin, code: nil), mobile.origin)
+        let qr = MobileControlSheet.qrAddress(origin: mobile.origin, code: code)
+        let parsed = try XCTUnwrap(URLComponents(string: qr))
+        XCTAssertNil(parsed.query)
+        XCTAssertEqual(parsed.fragment, "code=" + code.replacingOccurrences(of: "-", with: ""))
+        XCTAssertEqual(MobileControlSheet.qrAddress(origin: mobile.origin, code: "bad?code"), mobile.origin)
         XCTAssertNotNil(mobile.pairing)
         NotificationCenter.default.post(name: NSApplication.willResignActiveNotification, object: NSApp)
         XCTAssertNil(mobile.pairing)
@@ -122,7 +173,7 @@ final class MobileControlTests: XCTestCase {
         let detached = try await client.status()
         XCTAssertTrue(detached.running)
         XCTAssertNil(detached.pairingExpiresAt)
-        let resumed = ProjectMobileControl(client: client)
+        let resumed = MacMobileControl(client: client)
         await resumed.refresh()
         XCTAssertTrue(resumed.running)
         XCTAssertTrue(resumed.allowsApprovals)
@@ -132,9 +183,8 @@ final class MobileControlTests: XCTestCase {
         XCTAssertNotNil(resumed.pairing)
         await engine.disconnectMultiplayer()
         await resumed.beginPairing()?.value
-        XCTAssertFalse(resumed.running)
-        XCTAssertNil(resumed.pairing)
-        XCTAssertNotNil(resumed.error)
+        XCTAssertTrue(resumed.running, "The listener is independent of any one project")
+        XCTAssertNotNil(resumed.pairing)
         await resumed.stop()
         XCTAssertFalse(resumed.running)
         XCTAssertFalse(resumed.allowsApprovals)
@@ -142,8 +192,5 @@ final class MobileControlTests: XCTestCase {
         XCTAssertNil(resumed.localPort)
         XCTAssertTrue(resumed.origin.isEmpty)
         await engine.shutdown()
-        await resumed.start(address: address, proxyPort: "8787", approvals: false)
-        XCTAssertFalse(resumed.running)
-        XCTAssertNotNil(resumed.error)
     }
 }
