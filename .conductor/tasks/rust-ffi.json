@@ -10,7 +10,7 @@
 
   ],
   "parentID" : "rust-agents",
-  "status" : "review",
+  "status" : "done",
   "title" : "Small C ABI and concurrent Rust bridge",
-  "updatedAt" : "2026-12-29T17:22:28.891Z"
+  "updatedAt" : "2026-12-29T17:23:32.972Z"
 }
