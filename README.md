@@ -144,7 +144,7 @@ The [mobile setup guide](docs/mobile.md) covers building the iOS app, trusted HT
 
 ## Build and check
 
-The deployment target is macOS 14 or later. Use a recent Xcode toolchain with SwiftPM’s `swiftbuild` build system, Git and a local Codex CLI or supported desktop installation. The development machine used Swift 6.4, Xcode 27 and Codex CLI 0.178.0. SwiftMath is pinned in [Package.resolved](Package.resolved).
+The deployment target is macOS 14 or later. Use a recent Xcode toolchain with SwiftPM’s `swiftbuild` build system, Git and Rust stable via rustup. Both Mac editions bundle the pinned Rust Codex engine (0.178.0). The first build downloads its dependencies and needs several GB of disk space. SwiftMath is pinned in [Package.resolved](Package.resolved).
 
 ```sh
 scripts/build-app.sh release
@@ -157,7 +157,7 @@ swift test -c release
 
 The build script produces an ad-hoc signed app for local use. The [service smoke test](docs/daemons.md#verification) uses an isolated copy and leaves Login Items unchanged. The doctor command checks account type and available models without starting a turn. Standard tests use temporary Git repositories, simulated provider events and native rendering checks. [Live integration tests](docs/architecture.md#verification) require explicit opt-in.
 
-For experimental in-process Codex sessions, see the [opt-in build and offline checks](Native/CodexBridge/ENGINE.md#staging-and-activation). Ordinary builds still use the installed Codex app server.
+Run the packaged app for account access and model sessions. Both debug and release bundles include the engine, sandbox helper and licenses. A missing or incompatible engine blocks new sessions. See [packaging and offline verification](Native/CodexBridge/ENGINE.md#packaging-and-upgrades).
 
 ## Boundaries
 

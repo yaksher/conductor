@@ -35,8 +35,7 @@ import Foundation
         try await wait("Expected app and menu leases did not converge") {
             let host = try await DaemonRuntime.status(.host)
             let management = try await DaemonRuntime.status(.management)
-            let embedded = ProcessInfo.processInfo.environment["CONDUCTOR_CODEX_BACKEND"] == "embedded"
-            try require(host.embeddedCodex == embedded && management.embeddedCodex == embedded,
+            try require(host.embeddedCodex == true && management.embeddedCodex == true,
                         "Unexpected Codex backend in host or management")
             pids = [host.pid, management.pid]
             return host.hasApp && management.hasApp && host.hasMenu == menu && management.hasMenu == menu

@@ -235,11 +235,16 @@ final class SideChatProviderTests: XCTestCase {
 
     func testRefusesUnsafeSettingsRequestsAndIncompleteTurns() async throws {
         XCTAssertTrue(SideChatRPC.disabled.contains("shell_tool"))
-        XCTAssertTrue(SideChatRPC.arguments.contains("agents.enabled=false"))
-        XCTAssertTrue(SideChatRPC.arguments.contains(#"features.code_mode={enabled=false,direct_only_tool_namespaces=["conductor_side"]}"#))
-        XCTAssertFalse(SideChatRPC.arguments.contains("code_mode"))
-        XCTAssertTrue(SideChatRPC.arguments.contains("code_mode_host"))
-        XCTAssertTrue(SideChatRPC.arguments.contains("code_mode_only_strict_3p_tools"))
+        let settings = SideChatRPC.overrides
+        XCTAssertEqual(settings["agents.enabled"], false)
+        XCTAssertEqual(settings["features.code_mode"], ["enabled": false, "direct_only_tool_namespaces": ["conductor_side"]])
+        XCTAssertEqual(settings["features.skip_host_skill_discovery"], true)
+        XCTAssertEqual(settings["features.code_mode_host"], false)
+        XCTAssertEqual(settings["features.code_mode_only_strict_3p_tools"], false)
+        XCTAssertEqual(settings["history.persistence"], "none")
+        XCTAssertEqual(settings["project_doc_max_bytes"], 0)
+        XCTAssertEqual(settings["web_search"], "disabled")
+        XCTAssertEqual(settings["mcp_servers"], [:])
         do {
             _ = try await reply("instructions")
             XCTFail("External instructions must block the turn")

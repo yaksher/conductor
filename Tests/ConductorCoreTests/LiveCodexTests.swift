@@ -2,6 +2,17 @@ import Foundation
 import XCTest
 @testable import ConductorCore
 
+// XCTest runs outside the application. Only explicitly opted-in live tests
+// load the signed engine from the standard bundle built in this checkout.
+func liveCodexTransport() -> CodexTransport {
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let executable = root.appending(path: "dist/Conductor.app/Contents/MacOS/Conductor")
+    return CodexTransport(nativeLibrary: {
+        try NativeCodexLibrary(executable: executable, environment: ProcessInfo.processInfo.environment)
+    })
+}
+
 /// Explicitly opt in to this smoke test. It uses a small amount of ChatGPT
 /// plan usage, a disposable Git repository and a single ephemeral thread.
 final class LiveCodexTests: XCTestCase {
@@ -14,7 +25,7 @@ final class LiveCodexTests: XCTestCase {
         let journal = try ProjectJournal(storage: location.storage)
         try journal.save(ProjectState())
         _ = try journal.post(BoardPost(sender: "/user", tags: ["smoke"], text: "CLI_OK_109"))
-        let client = CodexProvider()
+        let client = CodexProvider(transport: liveCodexTransport())
         try await client.connect()
         do {
             let profile = try await client.account()

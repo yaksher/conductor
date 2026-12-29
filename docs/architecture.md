@@ -44,9 +44,9 @@ The journal filters the main transcript and search results before applying page 
 
 ## Codex integration
 
-The [Codex app-server protocol](https://learn.chatgpt.com/docs/app-server) supplies sign-in, account and model information, thread and turn operations, stream events, approvals and dynamic tools. The app uses the experimental tool API. Use a compatible Codex version if the server rejects a field or method.
+The [Codex app-server protocol](https://learn.chatgpt.com/docs/app-server) supplies sign-in, account and model information, thread and turn operations, stream events, approvals and dynamic tools. The app uses the experimental tool API. The bundled Rust version is pinned with the bridge.
 
-- [CodexTransport.swift](../Sources/ConductorCore/CodexTransport.swift) discovers the executable in standard installation locations, strips API-key and token overrides, and manages JSON-RPC framing, timeouts and process lifetimes.
+- [CodexTransport.swift](../Sources/ConductorCore/CodexTransport.swift) opens the signed in-process Rust engine and manages JSON-RPC framing, timeouts and session lifetimes. The loader rejects credential and endpoint overrides.
 - [Provider.swift](../Sources/ConductorCore/Provider.swift) implements `InferenceProvider`. A new provider can implement the same actor protocol and emit typed events. Only Codex is wired to the app. It uses `account/read` and the ChatGPT browser login flow, checks the account before starting turns, and verifies the returned model provider and checkout.
 - [Tools.swift](../Sources/ConductorCore/Tools.swift) registers role-specific schemas. [ToolBatch.swift](../Sources/ConductorCore/ToolBatch.swift) preflights tool names and checks every call’s active turn. System prompt text is assembled in [PromptLibrary.swift](../Sources/ConductorCore/PromptLibrary.swift). Changes to a live thread are delivered as a developer message before the next turn.
 - [Approval.swift](../Sources/ConductorCore/Approval.swift) and [ApprovalCard.swift](../Sources/ConductorKit/ApprovalCard.swift) translate app-server requests into native prompts. Supported requests include shell commands, file changes, scoped permissions, user questions and MCP elicitation. Unknown or stale requests fail closed. The app does not auto-approve requests that require human review.
@@ -59,7 +59,7 @@ Worktrees isolate ordinary edits. They are not security boundaries between proce
 
 Every agent uses `thread/start` with `ephemeral: true` and its current dynamic tools. Conductor checks the returned `thread.ephemeral` flag before sending any turn. The live thread supports follow-ups, steering and approvals. It receives no Codex chat title. Older saved thread IDs are discarded locally, leaving existing Codex chats untouched.
 
-For both stdio and embedded sessions, Conductor disables Codex delegation with `agents.enabled = false` and `features.multi_agent_v2 = false`. Agents delegate through `project_dispatch`. Toolset 8 adds `project_frontend_design` to retrieve frontend guidance on demand.
+Conductor disables Codex delegation with `agents.enabled = false` and `features.multi_agent_v2 = false`. Agents delegate through `project_dispatch`. Toolset 8 adds `project_frontend_design` to retrieve frontend guidance on demand.
 
 When the local Codex 0.178.0 model cache contains a compatible template for the exact selected model, Conductor customizes the role introduction, moves frontend advice to the tool and sets the worker update interval to five minutes. It omits the base override if the cache or effective configuration is unavailable or it finds custom base instructions, including in the selected profile. Stock personalities receive the role edits. Project prompts and standing instructions remain developer messages.
 
@@ -85,7 +85,7 @@ Only an active reply reserves capacity. A busy chat offers **Retry** and holds n
 | Journal and project settings | `~/Library/Application Support/Conductor/Projects/<path-hash>/conductor.sqlite` |
 | Managed worktrees | `worktrees/<workspace-id>` under the same project data directory |
 | Recent paths and optional default prompts | The app’s macOS preferences |
-| Codex credentials and persistent sessions | Managed by the installed Codex client |
+| Codex credentials and persistent sessions | Managed by the bundled Codex engine |
 
 Use **Project Settings → Project → Show local project data** to locate the journal. The key is derived from the checkout’s canonical path. Moving the checkout changes that key. Before backing up the project data directory, [stop background operation](daemons.md#stopping-services) and quit Conductor. Wait for the host to exit. Preserve linked worktree directories and Git metadata together. Deleting project data can destroy uncommitted worker edits.
 
@@ -107,7 +107,7 @@ Conversation history loads 60 entries at a time. The editor, viewport and ticket
 
 Use the [bundled lifecycle test](daemons.md#verification) to check IPC and shutdown. Run `swift test` and `swift test -c release` on macOS with a graphical session available for AppKit and WebKit. The suite covers native views, scrollbar behavior, prompt changes, delivery races, concurrency, durable queues, batching, Git isolation, approvals, shell transport and preview restrictions. To capture the sample screens, set `CONDUCTOR_CAPTURE_DIR` to a new temporary directory and filter on `KitTests.testNativeWindows`.
 
-The following opt-in tests require a local Codex installation with a ChatGPT account. The first checks the connection. The others consume plan usage in disposable projects. The tests use ephemeral model sessions and a lightweight catalog selection. Set `CONDUCTOR_TEST_MODEL` if your account does not list a matching lightweight model with low effort.
+The following opt-in tests load the signed engine from `dist/Conductor.app`. Run `scripts/build-app.sh release` and sign in with a ChatGPT account first. The first checks the connection. The others consume plan usage in disposable projects. The tests use ephemeral model sessions and a lightweight catalog selection. Set `CONDUCTOR_TEST_MODEL` if your account does not list a matching lightweight model with low effort.
 
 ```sh
 CONDUCTOR_LIVE_CODEX=1 swift test --filter CodexTransportTests

@@ -153,11 +153,18 @@ async fn connect(
     tx: &sync::SyncSender<Frame>,
 ) -> Result<(InProcessClientHandle, ClientRequest)> {
     let first = rx.recv().await.ok_or_else(|| Error::other("closed"))?;
-    let request: ClientRequest = serde_json::from_slice(&first)?;
+    // The private initialization envelope carries session-local settings.
+    // Remove them before passing the real initialize message to upstream.
+    let mut frame: serde_json::Value = serde_json::from_slice(&first)?;
+    let overrides = match frame.as_object_mut().and_then(|v| v.remove("conductorOverrides")) {
+        Some(values) => serde_json::from_value(values)?,
+        None => Vec::new(),
+    };
+    let request: ClientRequest = serde_json::from_value(frame)?;
     let ClientRequest::Initialize { params, .. } = &request else {
         return Err(Error::other("initialize required"));
     };
-    let client = match conductor_start(params.clone(), helper_path()?).await {
+    let client = match conductor_start(params.clone(), helper_path()?, overrides).await {
         Ok(client) => client,
         Err(e) if e.kind() == std::io::ErrorKind::Unsupported => {
             emit(

@@ -28,7 +28,7 @@ enum SideChatFailure: String, Codable, Error {
         case .modelUnavailable: "The selected side chat model is unavailable."
         case .rejected: "Codex rejected the side chat request."
         case .instructions: "Codex loaded external instructions. Check your global AGENTS.md and AGENTS.override.md files."
-        case .isolation: "Codex couldn’t provide a scoped side chat. Check your Codex version and policies."
+        case .isolation: "Codex couldn’t provide a scoped side chat. Check your Codex configuration and policies."
         case .timeout: "The side chat timed out."
         case .noAnswer: "Codex didn’t return a complete text reply."
         case .signedOut: "Sign in with ChatGPT to use side chats."
@@ -39,7 +39,7 @@ enum SideChatFailure: String, Codable, Error {
 extension CodexProvider {
     /// One private app-server per answer. No event relay to ProjectEngine, no
     /// direct filesystem access and no durable provider thread to resume.
-    static func sideChatReply(_ chat: SideChat, transport: CodexTransport = CodexTransport(arguments: SideChatRPC.arguments),
+    static func sideChatReply(_ chat: SideChat, transport: CodexTransport = CodexTransport(overrides: SideChatRPC.overrides),
                               timeout: Duration = .seconds(120)) async throws -> String {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
@@ -60,7 +60,7 @@ extension CodexProvider {
             await transport.stop()
             return answer
         } catch {
-            // Closing this dedicated process also stops any outstanding turn.
+            // Closing this dedicated session also stops any outstanding turn.
             await transport.stop()
             throw error
         }
@@ -81,12 +81,18 @@ struct SideChatRPC: Sendable {
         "browser_use_external", "in_app_browser", "computer_use", "image_generation", "memories",
         "goals", "search_tool", "tool_suggest", "sleep_tool"
     ]
-    static let arguments = [
-        "app-server", "--stdio", "-c", "history.persistence=\"none\"", "-c", "project_doc_max_bytes=0",
-        "-c", "web_search=\"disabled\"", "-c", "mcp_servers={}", "-c", "agents.enabled=false",
-        "-c", "features.code_mode={enabled=false,direct_only_tool_namespaces=[\"\(namespace)\"]}",
-        "-c", "tools.experimental_request_user_input.enabled=false", "--enable", "skip_host_skill_discovery"
-    ] + disabled.filter { $0 != "code_mode" }.flatMap { ["--disable", $0] }
+    // These session-local overrides apply before startup config is loaded and
+    // remain in effect for config/read and subsequent thread operations.
+    static let overrides: [String: JSONValue] = {
+        var values: [String: JSONValue] = [
+            "history.persistence": "none", "project_doc_max_bytes": 0,
+            "web_search": "disabled", "mcp_servers": [:], "agents.enabled": false,
+            "features.code_mode": ["enabled": false, "direct_only_tool_namespaces": [.string(namespace)]],
+            "tools.experimental_request_user_input.enabled": false, "features.skip_host_skill_discovery": true
+        ]
+        for name in disabled where name != "code_mode" { values["features.\(name)"] = false }
+        return values
+    }()
 
     private static let instructions = """
         You are a text-only side chat subagent. Answer the latest user question concisely in plain text.
@@ -152,7 +158,7 @@ struct SideChatRPC: Sendable {
         guard mode["enabled"] == false, mode["direct_only_tool_namespaces"] == [.string(Self.namespace)],
               config["web_search"] == "disabled", config["history"]["persistence"] == "none",
               config["agents"]["enabled"] == false, let servers = config["mcp_servers"].object else { throw SideChatFailure.isolation }
-        // CLI table overrides merge. Disable every inherited server by name
+        // Table overrides merge. Disable every inherited server by name
         // before opening the thread, then check the actual runtime below.
         let namespace: JSONValue = [
             "type": "namespace", "name": .string(Self.namespace),

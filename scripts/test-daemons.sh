@@ -38,10 +38,25 @@ mkdir "$fixture/tmp" "$fixture/codex"
 # Empty environment also drops inherited agent credentials and local Git overrides.
 isolated() {
     env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$fixture" CFFIXED_USER_HOME="$fixture" \
-        CONDUCTOR_PROBE_MODE="$probe_mode" CONDUCTOR_CODEX_BACKEND="${CONDUCTOR_CODEX_BACKEND:-stdio}" \
+        CONDUCTOR_PROBE_MODE="$probe_mode" \
         CODEX_HOME="$fixture/codex" TMPDIR="$fixture/tmp/" GIT_CONFIG_NOSYSTEM=1 "$@"
 }
 probe_mode="${3:-loopback}"
+# Exercise the signed production client in an empty file-only login home.
+printf 'cli_auth_credentials_store = "file"\n[analytics]\nenabled = false\n' > "$fixture/codex/config.toml"
+check_engine() {
+    local log="$fixture/doctor.log"
+    if (cd "$fixture" && isolated HTTP_PROXY=http://127.0.0.1:1 HTTPS_PROXY=http://127.0.0.1:1 \
+        "$@" "$mac/conductorctl" doctor) > "$log" 2>&1; then
+        echo "Expected an isolated signed-out account" >&2
+        exit 1
+    fi
+    grep -q "Codex app server connected" "$log"
+    grep -q "ChatGPT login required" "$log"
+}
+check_engine
+check_engine CONDUCTOR_CODEX_BACKEND=stdio
+echo "Bundled engine initialized with default and stale backend settings"
 isolated git init -q -b main "$fixture/project"
 isolated git -C "$fixture/project" -c user.name=Smoke -c user.email=smoke@example.invalid \
     commit --quiet --allow-empty -m "Disposable project"
@@ -63,5 +78,6 @@ isolated "$mac/$executable" reconnect
 mv -f "$fixture/original-management" "$mac/ConductorManagement"
 codesign -f -s - "$app"
 codesign --verify --deep --strict "$app"
-isolated "$mac/$executable" restart
+# A stale launch setting must not downgrade either cold-started helper.
+isolated CONDUCTOR_CODEX_BACKEND=stdio "$mac/$executable" restart
 echo "Daemon lifecycle passed"

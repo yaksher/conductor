@@ -8,7 +8,6 @@ public enum RPCEvent: Sendable {
 }
 
 public enum CodexTransportError: LocalizedError, Sendable {
-    case notInstalled
     case notRunning
     case timedOut(String)
     case disconnected(String)
@@ -16,7 +15,6 @@ public enum CodexTransportError: LocalizedError, Sendable {
 
     public var errorDescription: String? {
         switch self {
-        case .notInstalled: return "Install the Codex CLI or the ChatGPT desktop app to connect."
         case .notRunning: return "Codex is not connected."
         case .timedOut(let method): return "Codex timed out during \(method)."
         case .disconnected(let reason): return reason
@@ -30,13 +28,19 @@ public enum CodexTransportError: LocalizedError, Sendable {
 public actor CodexTransport {
     public nonisolated let events: AsyncStream<RPCEvent>
     private let output: AsyncStream<RPCEvent>.Continuation
-    private let executable: URL?
-    private let arguments: [String]
+    private enum Backend: Sendable {
+        case bundled(@Sendable () throws -> NativeCodexLibrary)
+        case fixture(URL, [String])
+    }
+    private nonisolated let backend: Backend
+    private let overrides: [String: JSONValue]
     private enum State { case idle, connecting, ready, closed }
     private var state = State.idle
     private var server: (any CodexServer)?
-    private nonisolated let nativeLibrary: (@Sendable () throws -> NativeCodexLibrary)?
-    nonisolated var isEmbedded: Bool { nativeLibrary != nil }
+    nonisolated var isEmbedded: Bool {
+        if case .bundled = backend { return true }
+        return false
+    }
     private var reader: Task<Void, Never>?
     private var frame = Data()
     private var nextID = 0
@@ -55,52 +59,34 @@ public actor CodexTransport {
     private var pending: [Int: Pending] = [:]
     private(set) var ambiguousDeliveries = Set<String>()
 
-    public init(executable: URL? = nil, arguments: [String] = ["app-server", "--stdio"],
-                validatingInitialAccount: Bool = false) {
-        awaitingInitialAccount = validatingInitialAccount
-        (events, output) = AsyncStream.makeStream()
-        self.executable = executable
-        self.arguments = arguments
-        nativeLibrary = Self.usesEmbedded(executable: executable, arguments: arguments,
-                                          environment: ProcessInfo.processInfo.environment)
-            ? { @Sendable in try NativeCodexLibrary.bundled.get() } : nil
+    public init(validatingInitialAccount: Bool = false) {
+        self.init(validatingInitialAccount: validatingInitialAccount, overrides: [:])
     }
 
-    static func usesEmbedded(executable: URL?, arguments: [String], environment: [String: String]) -> Bool {
-        executable == nil && arguments == ["app-server", "--stdio"] && environment["CONDUCTOR_CODEX_BACKEND"] == "embedded"
+    init(validatingInitialAccount: Bool = false, overrides: [String: JSONValue],
+         nativeLibrary: @escaping @Sendable () throws -> NativeCodexLibrary = { try NativeCodexLibrary.bundled.get() }) {
+        awaitingInitialAccount = validatingInitialAccount
+        (events, output) = AsyncStream.makeStream()
+        self.overrides = overrides
+        backend = .bundled(nativeLibrary)
     }
 
     init(nativeLibrary: @escaping @Sendable () throws -> NativeCodexLibrary) {
+        self.init(overrides: [:], nativeLibrary: nativeLibrary)
+    }
+
+    // Only explicitly injected protocol fixtures may spawn a subprocess.
+    init(executable: URL, arguments: [String] = [], validatingInitialAccount: Bool = false) {
+        awaitingInitialAccount = validatingInitialAccount
         (events, output) = AsyncStream.makeStream()
-        executable = nil
-        arguments = []
-        awaitingInitialAccount = false
-        self.nativeLibrary = nativeLibrary
+        overrides = [:]
+        backend = .fixture(executable, arguments)
     }
 
     deinit {
         reader?.cancel()
         output.finish()
         if state != .closed { server?.close() }
-    }
-
-    public static func findExecutable() -> URL? {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        // A project can insert its own bin/ into PATH. Launching that copy
-        // would give repository code access to the user's Codex credentials.
-        var candidates = ["/opt/homebrew/bin/codex", "/usr/local/bin/codex", "\(home)/.local/bin/codex",
-                          "\(home)/.npm-global/bin/codex", "\(home)/.volta/bin/codex"]
-        for folder in ["/Applications", "\(home)/Applications"] {
-            for app in ["ChatGPT", "Codex"] {
-                let resources = "\(folder)/\(app).app/Contents/Resources"
-                candidates += ["\(resources)/codex-cli/bin/codex", "\(resources)/codex"]
-            }
-        }
-        return candidates.first { path in
-            let target = URL(fileURLWithPath: path).resolvingSymlinksInPath()
-            return (try? target.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
-                && FileManager.default.isExecutableFile(atPath: path)
-        }.map { URL(fileURLWithPath: $0) }
     }
 
     /// Avoid command-line overrides of OAuth and managed-account selection.
@@ -128,11 +114,11 @@ public actor CodexTransport {
         do {
             try Task.checkCancellation()
             let process: any CodexServer
-            if let nativeLibrary {
-                process = NativeCodexServer(library: try nativeLibrary())
-            } else {
-                guard let url = executable ?? Self.findExecutable() else { throw CodexTransportError.notInstalled }
-                process = try StdioServer(executable: url, arguments: arguments)
+            switch backend {
+            case .bundled(let library):
+                process = NativeCodexServer(library: try library())
+            case .fixture(let executable, let arguments):
+                process = try StdioServer(executable: executable, arguments: arguments)
             }
             server = process
             // A single ordered consumer keeps terminal events behind all
@@ -149,9 +135,13 @@ public actor CodexTransport {
                 "experimentalApi": true, "requestAttestation": false, "requiredHumanApproval": true,
                 "mcpServerOpenaiFormElicitation": true
             ]
-            let result = try await transmit([
+            var initialize: JSONValue = [
                 "method": "initialize", "params": ["clientInfo": info, "capabilities": capabilities]
-            ], method: "initialize", expectsReply: true, timeout: 30)
+            ]
+            if !overrides.isEmpty {
+                initialize["conductorOverrides"] = .array(overrides.sorted { $0.key < $1.key }.map { [.string($0.key), $0.value] })
+            }
+            let result = try await transmit(initialize, method: "initialize", expectsReply: true, timeout: 30)
             guard result.object != nil else {
                 throw CodexTransportError.disconnected("Invalid Codex initialization response.")
             }
@@ -212,7 +202,7 @@ public actor CodexTransport {
                     await self?.timeout(id: id, method: method)
                 }
                 let confirms: ((JSONValue) -> Bool)?
-                switch (nativeLibrary != nil, method) {
+                switch (isEmbedded, method) {
                 case (true, "turn/start"):
                     confirms = { $0["turn"]["id"].string?.isEmpty == false }
                 case (true, "turn/steer"):
@@ -292,9 +282,7 @@ public actor CodexTransport {
 
     private func endOfFile() {
         if !frame.isEmpty { receiveFrame() }
-        close(reason: nativeLibrary == nil
-              ? "Codex app-server exited. Check the Codex installation and its configuration."
-              : "The embedded Codex session closed unexpectedly.")
+        close(reason: isEmbedded ? "The embedded Codex session closed unexpectedly." : "The test server exited.")
     }
 
     /// Frame bytes before decoding so even split UTF-8 sequences survive. Each

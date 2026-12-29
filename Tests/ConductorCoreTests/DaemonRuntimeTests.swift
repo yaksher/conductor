@@ -160,12 +160,13 @@ final class DaemonRuntimeTests: XCTestCase {
     }
 
     func testRejectsInvalidFrameHeadersBeforeReadingBodies() throws {
-        func header(_ tag: UInt32, _ bytes: UInt32, _ version: UInt32 = 0x43445401) -> Data {
+        func header(_ tag: UInt32, _ bytes: UInt32, _ version: UInt32 = 0x43445402) -> Data {
             [version, tag, bytes].map(\.bigEndian).withUnsafeBytes { Data($0) }
         }
         XCTAssertThrowsError(try DaemonChannel.parseHeader(Data()))
         XCTAssertThrowsError(try DaemonChannel.parseHeader(header(0, 1)))
         XCTAssertThrowsError(try DaemonChannel.parseHeader(header(129, 1)))
+        XCTAssertThrowsError(try DaemonChannel.parseHeader(header(1, 1, 0x43445401)))
         XCTAssertThrowsError(try DaemonChannel.parseHeader(header(1, 1, 0)))
         XCTAssertThrowsError(try DaemonChannel.parseHeader(header(1, UInt32.max)))
         XCTAssertThrowsError(try DaemonChannel.parseHeader(header(1, UInt32(DaemonChannel.payloadLimit + 1))))

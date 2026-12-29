@@ -396,11 +396,8 @@ struct SettingsSheet: View {
         } else if project.connected {
             Button("Refresh account") { project.run { try await project.client.refreshAccount() } }
         } else { ConnectionBanner(project: project) }
-        Text("Conductor uses your existing local Codex sign-in. Only ChatGPT sessions can start turns. Account credentials are managed by Codex.")
+        Text("The built-in Codex engine manages your local sign-in. Only ChatGPT sessions can start turns.")
             .font(.callout).foregroundStyle(Color.mutedInk)
-        if let binary = CodexTransport.findExecutable() {
-            Text(binary.path).font(.caption.monospaced()).foregroundStyle(Color.faintInk).textSelection(.enabled)
-        }
     }
 
     @ViewBuilder private var schedules: some View {

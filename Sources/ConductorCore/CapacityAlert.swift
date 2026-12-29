@@ -15,10 +15,10 @@ struct CapacityMonitor {
         case .timeout, .noAnswer, .management, .connection, .threadSetup, .turnStart, .turnFailed, .usageLimit:
             return nil
         case .modelUnavailable: return "Codex couldn’t find gpt-6-luna for idle checks. Check your account’s available models."
-        case .rejected: return "Codex rejected Luna’s idle check. Check the installed Codex version and model settings."
+        case .rejected: return "Codex rejected Luna’s idle check. Check the bundled Codex configuration and model settings."
         case .signedOut: return "Luna needs a signed-in ChatGPT account to check idle projects."
         case .instructions: return "Luna skipped the idle check because Codex loaded external instructions. Check your global AGENTS.md and AGENTS.override.md files."
-        case .isolation: return "Luna couldn’t verify an isolated Codex session. Check the installed Codex version and policies."
+        case .isolation: return "Luna couldn’t verify an isolated Codex session. Check the bundled Codex configuration and policies."
         }
     }
 
@@ -114,7 +114,7 @@ extension ProjectEngine {
             "workerStopRecipient": .string(state.settings.workerStopRecipient ?? Agent.mainID),
             "lastWake": capacity.lastWake.map { .string($0.reason) } ?? .null
         ]
-        // A bare model ID inherits the CLI's global effort, which may belong
+        // A bare model ID inherits the global Codex effort, which may belong
         // to a different model (e.g. ultra is unsupported by Luna).
         guard let luna = catalog.enabled.first(where: { $0.id == CapacityMonitor.model }) else { return }
         let effort = luna.supports("low") ? "low" : luna.validDefaultEffort ?? luna.efforts.first

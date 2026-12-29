@@ -87,7 +87,7 @@ def run(bridge, swift):
         work.mkdir()
         (home / "sibling").mkdir()
         env = dict(HOME=str(home), CFFIXED_USER_HOME=str(home), CODEX_HOME=str(home),
-                   PATH="/usr/bin:/bin:/usr/sbin:/sbin", CONDUCTOR_CODEX_BACKEND="embedded",
+                   PATH="/usr/bin:/bin:/usr/sbin:/sbin",
                    HTTP_PROXY="http://127.0.0.1:1", HTTPS_PROXY="http://127.0.0.1:1",
                    NO_PROXY="127.0.0.1", GIT_CONFIG_NOSYSTEM="1")
         subprocess.run(["git", "init", "-q", "-b", "main"], env=env, cwd=work, check=True)
