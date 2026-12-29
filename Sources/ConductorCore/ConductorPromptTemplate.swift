@@ -94,11 +94,11 @@ enum ConductorPromptTemplate {
             guard let line else { return }
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if let marker = fence {
-                if trimmed.hasPrefix(marker) { fence = nil }
+                if trimmed.hasPrefix(marker), trimmed.allSatisfy({ $0 == marker.first }) { fence = nil }
                 return
             }
             if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
-                fence = String(trimmed.prefix(3))
+                fence = String(trimmed.prefix { $0 == trimmed.first })
                 return
             }
             let level = line.prefix { $0 == "#" }.count

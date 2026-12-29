@@ -45,6 +45,7 @@ final class ConductorPromptTemplateTests: XCTestCase {
     func testMissingAndMalformedSections() {
         for original in ["", "You are Codex-like.", "# Personality\n## Writing style\nStay.",
                          "# Frontend Design Guidance\n~~~\n# Rules\nPrivate",
+                         "# Frontend Design Guidance\n~~~~\n~~~\n# Rules\nPrivate",
                          "# Frontend Design Guidance notes\nStay.", "~~~\n# Frontend Design Guidance\nStay.\n~~~"] {
             XCTAssertEqual(ConductorPromptTemplate.transform(original, role: .conductor), original)
             XCTAssertNil(ConductorPromptTemplate.frontend(in: original))
