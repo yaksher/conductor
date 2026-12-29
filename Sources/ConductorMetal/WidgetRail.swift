@@ -162,6 +162,12 @@ extension Surface {
             item.state = mode == rail.requested ? .on : .off
             menu.addItem(item)
         }
+        if localWidgets {
+            menu.addItem(.separator())
+            menu.addItem(WidgetMenuItem("Ask Conductor to Create a Widget…") { [weak self] in
+                self?.action?(.inspect(.askForWidget))
+            })
+        }
         NSMenu.popUpContextMenu(menu,with:event,for:self)
     }
 

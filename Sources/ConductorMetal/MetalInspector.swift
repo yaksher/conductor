@@ -3,6 +3,7 @@ import ConductorCore
 
 enum MetalInspectorAction {
     case expand, older, choosePin, pin(ProjectArtifact, Bool), open(ProjectArtifact), menu(ProjectArtifact)
+    case command(String, String?), askForWidget
     case spawn, prompts, permissions, changes, finder, html, copy(String)
 }
 
@@ -26,6 +27,7 @@ extension Surface {
     }
 
     func dragURL(_ file: ProjectArtifact) -> URL? {
+        guard !snapshot.multiplayer.isRemote, snapshot.multiplayer.mode != .joining else { return nil }
         if let id = file.agentID {
             guard threads.contains(where: { $0.id == id }),
                   !filtered || id != Agent.mainID || file.sourceIsForUser == true else { return nil }
@@ -87,62 +89,69 @@ extension Surface {
             canvas.label(title, frame.maxX-size.width-2, y+4, 65, 12, accent)
         }
 
-        let sections = data.sections(self)
-        canvas.label(data.expanded ? "All artifacts" : "Artifacts", x, y+3, 115, 13, ink, bold: true)
-        rightButton(0, .inspector, "xmark")
-        if writable { rightButton(29, .inspect(.choosePin), "plus") }
-        if sections.hasMore || data.expanded {
-            rightLink(data.expanded ? "See less" : "See all", writable ? 58 : 29, .inspect(.expand))
-        }
-        y += 30
-        func artifacts(_ files: [ProjectArtifact], pinned: Bool) {
-            guard !files.isEmpty else { return }
-            canvas.label(pinned ? "Pinned" : "Recent in chat", x, y, width, 12, muted, bold: true)
-            y += 22
-            for file in files {
-                defer { y += 40 }
-                guard row(34).intersects(rect) else { continue }
-                let main = row(34, 0, writable ? 50 : 25)
-                hit(main, .inspect(.open(file)))
-                let imageRect = Rect(x: x, y: y+2, width: 30, height: 30)
-                canvas.box(imageRect, backplate, 6)
-                if let texture = data.thumbnail(file, view: self) {
-                    let scale = 30 / CGFloat(max(texture.width, texture.height))
-                    canvas.box(imageRect.insetBy(dx: (30-CGFloat(texture.width)*scale)/2,
-                                                 dy: (30-CGFloat(texture.height)*scale)/2), 0xffffff, image: texture)
-                } else { badge(file.kind.inspectorSymbol, x+7, y+9, 15, muted) }
-                canvas.label(file.name, x+38, y+1, main.width-38, 12, ink, bold: true)
-                let missing = data.missing.contains(file)
-                let detail = file.senderName.map { $0 + " · " + file.timestamp.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated)) }
-                canvas.label(missing ? "Unavailable" : detail ?? file.url.deletingLastPathComponent().path,
-                             x+38, y+18, main.width-38, 10, missing ? 0xe7a33d : muted)
-                y += 5
-                if writable && (pinned || !missing) {
-                    rightButton(25, .inspect(.pin(file, !pinned)), pinned ? "pin.fill" : "pin", tint: pinned ? accent : muted)
-                }
-                rightButton(0, .inspect(.menu(file)), "ellipsis")
-                y -= 5
+        let local = !snapshot.multiplayer.isRemote && snapshot.multiplayer.mode != .joining
+        if local {
+            let sections = data.sections(self)
+            canvas.label(data.expanded ? "All artifacts" : "Artifacts", x, y+3, 115, 13, ink, bold: true)
+            rightButton(0, .inspector, "xmark")
+            if writable { rightButton(29, .inspect(.choosePin), "plus") }
+            if sections.hasMore || data.expanded {
+                rightLink(data.expanded ? "See less" : "See all", writable ? 58 : 29, .inspect(.expand))
             }
-        }
-        artifacts(sections.pins, pinned: true)
-        artifacts(sections.recent, pinned: false)
-        if let problem = data.problem {
-            canvas.label(problem, x, y, width, 11, 0xe7a33d)
-            y += 22
-        }
-        if data.files?.isLoading == true {
-            canvas.label("Loading artifacts…", x, y, width, 12, muted)
-            y += 22
-        } else {
-            if sections.pins.isEmpty && sections.recent.isEmpty {
-                canvas.label("Files shared in chat appear here.", x, y, width, 12, muted)
+            y += 30
+            func artifacts(_ files: [ProjectArtifact], pinned: Bool) {
+                guard !files.isEmpty else { return }
+                canvas.label(pinned ? "Pinned" : "Recent in chat", x, y, width, 12, muted, bold: true)
                 y += 22
-                if writable { link("Pin a file or app…", .choosePin); y -= 9 }
+                for file in files {
+                    defer { y += 40 }
+                    guard row(34).intersects(rect) else { continue }
+                    let main = row(34, 0, writable ? 50 : 25)
+                    hit(main, .inspect(.open(file)))
+                    let imageRect = Rect(x: x, y: y+2, width: 30, height: 30)
+                    canvas.box(imageRect, backplate, 6)
+                    if let texture = data.thumbnail(file, view: self) {
+                        let scale = 30 / CGFloat(max(texture.width, texture.height))
+                        canvas.box(imageRect.insetBy(dx: (30-CGFloat(texture.width)*scale)/2,
+                                                     dy: (30-CGFloat(texture.height)*scale)/2), 0xffffff, image: texture)
+                    } else { badge(file.kind.inspectorSymbol, x+7, y+9, 15, muted) }
+                    canvas.label(file.name, x+38, y+1, main.width-38, 12, ink, bold: true)
+                    let missing = data.missing.contains(file)
+                    let detail = file.senderName.map { $0 + " · " + file.timestamp.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated)) }
+                    canvas.label(missing ? "Unavailable" : detail ?? file.url.deletingLastPathComponent().path,
+                                 x+38, y+18, main.width-38, 10, missing ? 0xe7a33d : muted)
+                    y += 5
+                    if writable && (pinned || !missing) {
+                        rightButton(25, .inspect(.pin(file, !pinned)), pinned ? "pin.fill" : "pin", tint: pinned ? accent : muted)
+                    }
+                    rightButton(0, .inspect(.menu(file)), "ellipsis")
+                    y -= 5
+                }
             }
-            if data.expanded && data.files?.hasEarlier == true { link("Load older artifacts", .older); y -= 9 }
+            artifacts(sections.pins, pinned: true)
+            artifacts(sections.recent, pinned: false)
+            if let problem = data.problem {
+                canvas.label(problem, x, y, width, 11, 0xe7a33d)
+                y += 22
+            }
+            if data.files?.isLoading == true {
+                canvas.label("Loading artifacts…", x, y, width, 12, muted)
+                y += 22
+            } else {
+                if sections.pins.isEmpty && sections.recent.isEmpty {
+                    canvas.label("Files shared in chat appear here.", x, y, width, 12, muted)
+                    y += 22
+                    if writable { link("Pin a file or app…", .choosePin); y -= 9 }
+                }
+                if data.expanded && data.files?.hasEarlier == true { link("Load older artifacts", .older); y -= 9 }
+            }
+            y += 8
+            separator()
+        } else {
+            canvas.label("Inspector", x, y+3, 115, 13, ink, bold: true)
+            rightButton(0, .inspector, "xmark")
+            y += 32
         }
-        y += 8
-        separator()
 
         let main = agent.role == .conductor
         canvas.label(main ? "Open tickets" : "Assigned tickets", x, y+4, 140, 12, muted, bold: true)
@@ -231,15 +240,20 @@ extension Surface {
         separator()
         heading("Checkout")
         let tree = state.workspace(for: agent)
-        let branch = tree?.git.branch ?? data.branch
+        let branch = tree?.git.branch ?? (local ? data.branch : "")
         let height = wrapped(branch.isEmpty ? "Main checkout" : branch, x, 12, ink, 68)
         if !branch.isEmpty && row(height).intersects(rect) { hits.append((row(height).intersection(rect), .inspect(.copy(branch)))) }
         y += height + 14
         if let tree { fact("Files cloned", tree.git.clonedFiles.formatted()) }
-        if data.files != nil && !sample {
+        if data.files != nil && !sample && local {
             link("Review changes", .changes, "doc.text.magnifyingglass")
             link("Show in Finder", .finder, "folder")
             link("Preview HTML…", .html, "doc.richtext")
+        }
+        if localWidgets {
+            separator()
+            heading("Project widgets")
+            link("Ask Conductor to create a widget…", .askForWidget, "plus.square")
         }
         inspectorLimit = max(0, y + inspectorScroll + 10 - rect.maxY)
         if inspectorScroll > inspectorLimit { inspectorScroll = inspectorLimit; refresh() }
