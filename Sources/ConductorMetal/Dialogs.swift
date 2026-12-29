@@ -1,127 +1,6 @@
 import AppKit
 import ConductorCore
 
-/// Simple AppKit forms shared by the Metal actions. Keep the decision buttons
-/// outside the scrollable content, even for large schemas and small displays.
-@MainActor final class Dialog {
-    private final class Document: NSView {
-        override var isFlipped: Bool { true }
-    }
-
-    private let body = Document()
-    private let width: CGFloat = 490
-    private var y: CGFloat = 0
-    private weak var focus: NSView?
-    private let alert = NSAlert()
-    private var prepared = false
-
-    init(_ title: String, _ detail: String = "") {
-        alert.messageText = title
-        alert.informativeText = detail
-    }
-
-    private func add(_ view: NSView, height: CGFloat) {
-        view.frame = NSRect(x: 5, y: y + 4, width: width, height: height)
-        body.addSubview(view)
-        y += height + 9
-    }
-
-    func label(_ text: String) {
-        guard !text.isEmpty else { return }
-        let label = NSTextField(wrappingLabelWithString: text)
-        label.isSelectable = true
-        label.preferredMaxLayoutWidth = width
-        add(label, height: ceil(label.cell!.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: 10000)).height))
-    }
-
-    func field(_ name: String, _ text: String = "", secure: Bool = false) -> NSTextField {
-        label(name)
-        let input = secure ? NSSecureTextField() : NSTextField()
-        input.stringValue = text
-        input.placeholderString = name
-        input.setAccessibilityLabel(name)
-        add(input, height: 24)
-        if focus == nil { focus = input }
-        return input
-    }
-
-    func date(_ value: Date) -> NSDatePicker {
-        let picker = NSDatePicker()
-        picker.datePickerElements = [.yearMonthDay, .hourMinute]
-        picker.dateValue = value
-        add(picker, height: 26)
-        return picker
-    }
-
-    func check(_ title: String, on: Bool = false) -> NSButton {
-        let button = NSButton(checkboxWithTitle: title, target: nil, action: nil)
-        button.state = on ? .on : .off
-        add(button, height: 20)
-        return button
-    }
-
-    func picker(_ options: [String], selected: Int = 0) -> NSPopUpButton {
-        let picker = NSPopUpButton()
-        // NSPopUpButton drops duplicate titles. Indices must stay aligned
-        // when agents or schema choices share the same display name.
-        for title in options {
-            picker.menu?.addItem(NSMenuItem(title: title, action: nil, keyEquivalent: ""))
-        }
-        picker.selectItem(at: selected)
-        add(picker, height: 26)
-        return picker
-    }
-
-    @discardableResult
-    func text(_ value: String, edit: Bool = false, height: CGFloat = 175) -> NSTextView {
-        let scroll = NSTextView.scrollableTextView()
-        scroll.borderType = .bezelBorder
-        scroll.hasHorizontalScroller = false
-        add(scroll, height: height)
-        let input = scroll.documentView as! NSTextView
-        input.isRichText = false
-        input.isEditable = edit
-        input.allowsUndo = edit
-        input.isAutomaticQuoteSubstitutionEnabled = false
-        input.isAutomaticDashSubstitutionEnabled = false
-        input.isAutomaticTextReplacementEnabled = false
-        input.textContainerInset = NSSize(width: 5, height: 6)
-        input.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-        input.string = value
-        input.setSelectedRange(NSRange(location: 0, length: 0))
-        if edit && focus == nil { focus = input }
-        return input
-    }
-
-    /// Returns the index in actions. Escape, window dismissal and the close
-    /// button return nil. Sensitive prompts never bind Return to consent.
-    func show(_ actions: [String] = [], close: String = "Cancel", cautious: Bool = false) -> Int? {
-        // Reading NSAlert.buttons before adding any buttons installs an
-        // implicit "OK", which would collide with the first real decision.
-        if !prepared {
-            prepared = true
-            let buttons = actions.map { alert.addButton(withTitle: $0) }
-            let cancel = alert.addButton(withTitle: actions.isEmpty ? "Close" : close)
-            if cautious { buttons.first?.keyEquivalent = "" }
-            cancel.keyEquivalent = "\u{1b}"
-            if y > 0 {
-                let maxHeight = max(220, (NSScreen.main?.visibleFrame.height ?? 800) - 335)
-                body.frame.size = NSSize(width: width + 10, height: y)
-                let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: width + 26, height: min(y, maxHeight)))
-                scroll.drawsBackground = false
-                scroll.hasVerticalScroller = y > maxHeight
-                scroll.documentView = body
-                alert.accessoryView = scroll
-            }
-            if let focus { alert.window.initialFirstResponder = focus }
-        }
-        let i = alert.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
-        return actions.indices.contains(i) ? i : nil
-    }
-
-    func confirm(_ action: String) -> Bool { show([action], cautious: true) == 0 }
-}
-
 /// Expose invisible direction changes and control characters in untrusted
 /// review text. The response itself always comes from ConductorCore.
 func reviewText(_ text: String) -> String {
@@ -139,42 +18,46 @@ func reviewText(_ text: String) -> String {
 
 extension Desktop {
     func review(_ pending: PendingApproval, engine: ProjectEngine) {
+        run { [self] in try await reviewPending(pending, engine: engine) }
+    }
+
+    private func reviewPending(_ pending: PendingApproval, engine: ProjectEngine) async throws {
+        func current() -> Bool {
+            self.engine === engine && !view.loading && view.canControl && view.selected == pending.agentID &&
+                view.snapshot.approvals.contains(pending) && activeAgents.contains { $0.id == pending.agentID }
+        }
+        func verify() async throws {
+            guard current(), await engine.snapshot().approvals.contains(pending), current() else {
+                throw ConductorError("This request is no longer available.")
+            }
+        }
+        guard current() else { return }
         let request = pending.request
         let agent = view.snapshot.state.agents[pending.agentID]?.path ?? pending.agentID
-        let dialog = Dialog("Review request", reviewText(agent))
-        dialog.label(reviewText(request.title))
-        var context = [String]()
-        if let reason = request.params["reason"].string { context.append(reason) }
-        if let message = request.params["message"].string { context.append(message) }
-        if let network = request.params["networkApprovalContext"].object {
-            dialog.label("This may cover multiple pending connections to the destination.")
-            context.append(JSONValue.object(network).pretty)
-        }
-        if let command = request.command { context.append(command) }
-        if let directory = request.params["cwd"].string ?? request.item["cwd"].string {
-            context.append("Working directory\n" + directory)
-        }
-        if let root = request.params["grantRoot"].string { context.append("Requested access\n" + root) }
-        for change in request.fileChanges {
-            let destination = change.destination.map { " → " + $0 } ?? ""
-            context.append("\(change.operation) \(change.path)\(destination)\n\(change.diff)")
-        }
-        context.append("Request \(request.id.compact)\n\(request.params.pretty)")
-        // A write to stdin or a nested command can share the terminal's
-        // parent item. Never substitute the parent command for this request.
-        if request.kind == .files, request.item != .null { context.append("Item\n" + request.item.pretty) }
-        dialog.text(reviewText(context.joined(separator: "\n\n")), height: 240)
+        let dialog = Dialog(reviewText(request.title), reviewText(agent), icon: request.reviewIcon, width: 560)
+        dialog.reviewDetails(request)
 
         let options = request.options
         var labels = options.map { option in
             option.title + (option.detail.map { " — " + reviewText($0) } ?? "")
         }
         var submit: (() -> JSONValue?)?
+        var invalidField: (() -> String?)?
         var submitTitle = "Submit answers"
         if !request.hasReviewContext {
-            dialog.label("This request is incomplete or unsupported. You can decline or leave it pending.")
+            dialog.label(request.params["mode"] == "openai/userVerification"
+                ? "Complete device verification in a supported Codex client."
+                : "This request is incomplete or unsupported. You can decline or leave it pending.")
         } else if request.kind == .permissions {
-            let toggles = request.capabilities.keys.sorted().map { ($0, dialog.check($0)) }
+            dialog.section("Choose permissions to grant", icon: "lock.shield")
+            let toggles = request.capabilities.keys.sorted().map { key in
+                let check = dialog.check(key == "network" ? "Network access" : "File access")
+                if let value = request.capabilities[key], key == "fileSystem" {
+                    dialog.code(value.pretty)
+                }
+                return (key, check)
+            }
+            dialog.label("Duration")
             let scope = dialog.picker(["This turn", "This session"])
             let strict = dialog.check("Auto-review every remaining command this turn")
             submitTitle = "Grant selected permissions"
@@ -193,25 +76,56 @@ extension Desktop {
                 submitTitle = "Accept and submit"
             }
             let entries = fields.map { ($0.id, dialog.answer($0)) }
+            invalidField = {
+                for (field, entry) in zip(fields, entries) where !field.accepts(entry.1()) {
+                    return "Check the answer and format for “" + reviewText(field.title) + "”."
+                }
+                return nil
+            }
             submit = { request.formResponse(Dictionary(uniqueKeysWithValues: entries.map { ($0.0, $0.1()) })) }
         }
         if submit != nil { labels.append(submitTitle) }
-        dialog.label("Decision")
+        dialog.section("Decision", icon: "checkmark.circle")
         let decision = dialog.picker(["Choose a response…"] + labels)
-        let actions = request.canAskAboutCommand ? ["Continue", "Ask about command…"] : ["Continue"]
-        while let action = dialog.show(actions, close: "Later", cautious: true) {
-            guard self.engine === engine, !view.loading else { return }
-            if action == 1 {
-                let filtered = pending.agentID == Agent.mainID && view.filtered
-                let state = view.sideChat
-                run { [self] in
-                    let id = try await engine.askAboutCommand(pending, forUserOnly: filtered)
-                    if state === view.sideChat { view.action?(.sideChat(.show(id))) }
+        decision.setAccessibilityLabel("Decision")
+        dialog.validate = { action in
+            guard action == 0 else { return nil }
+            let index = decision.indexOfSelectedItem - 1
+            guard labels.indices.contains(index) else { return "Choose a response to continue." }
+            if !options.indices.contains(index) {
+                if let message = invalidField?() { return message }
+                if submit?() == nil { return request.kind == .permissions
+                    ? "Select permissions to grant." : "Check required answers and formats." }
+            }
+            return nil
+        }
+        let chat = view.snapshot.sideChats.first { $0.approvalID == pending.lifetimeID }
+        var actions = ["Continue"]
+        if request.canAskAboutCommand {
+            actions.append(chat == nil ? "Ask subagent" : "Open side chat")
+            if chat == nil && !view.snapshot.models.isEmpty { actions.append("Choose model…") }
+            dialog.label(chat?.isRunning == true ? "Review in progress…" :
+                "Ask about purpose and risks without running or approving this command.")
+        }
+        while current(), let action = await dialog.decision(actions, parent: window) {
+            guard current() else { throw ConductorError("This request has expired.") }
+            if action != 0 {
+                var selection: ModelSelection?
+                if action == 2 {
+                    let ask = Dialog("Ask about this command", icon: "bubble.left.and.text.bubble.right")
+                    let fields = ActionModelFields(ask, models: view.snapshot.models, fallback: "Project default")
+                    guard await ask.decision(["Ask subagent"], parent: window, close: "Back") == 0 else { continue }
+                    if fields.selection != .init() { selection = fields.selection }
                 }
+                let state = view.sideChat
+                try await verify()
+                let filtered = pending.agentID == Agent.mainID && view.filtered
+                let id = try await engine.askAboutCommand(pending, selection: selection, forUserOnly: filtered)
+                if current(), state === view.sideChat { view.action?(.sideChat(.show(id))) }
                 return
             }
             let index = decision.indexOfSelectedItem - 1
-            guard labels.indices.contains(index) else { NSSound.beep(); continue }
+            guard labels.indices.contains(index) else { continue }
             let response: JSONValue
             var url: URL?
             if options.indices.contains(index) {
@@ -222,30 +136,24 @@ extension Desktop {
                         ? "This saves a policy for future requests."
                         : "This allows matching requests for the rest of the session."
                     let confirm = Dialog(option.title, warning)
-                    confirm.text(reviewText([agent, option.detail ?? request.command, response.pretty]
+                    confirm.text(reviewText([agent, option.detail ?? request.reviewDestination, response.pretty]
                         .compactMap { $0 }.joined(separator: "\n\n")))
-                    guard confirm.confirm(option.effect == .rule ? "Save Rule" : "Allow for Session") else { continue }
+                    let action = option.effect == .rule ? "Save Rule" : "Allow for Session"
+                    guard await confirm.decision([action], parent: window, close: "Back") == 0 else { continue }
                 }
             } else {
-                guard let result = submit?() else {
-                    let error = request.kind == .permissions ? "Select permissions to grant." : "Check required answers and formats."
-                    _ = Dialog(error).show()
-                    continue
-                }
+                guard let result = submit?() else { continue }
                 if request.kind == .permissions {
                     let confirm = Dialog("Grant access?", reviewText(agent))
                     confirm.text(reviewText(result.pretty))
-                    guard confirm.confirm("Grant Access") else { continue }
+                    guard await confirm.decision(["Grant Access"], parent: window, close: "Back") == 0 else { continue }
                 }
                 response = result
                 url = request.elicitationURL
             }
-            run { [self] in
-                guard self.engine === engine, await engine.snapshot().approvals.contains(pending),
-                      self.engine === engine else { notify("This request has expired."); return }
-                if let url, !NSWorkspace.shared.open(url) { throw ConductorError("Couldn’t open the browser.") }
-                try await engine.respond(pending.id, result: response, lifetimeID: pending.lifetimeID)
-            }
+            try await verify()
+            if let url, !NSWorkspace.shared.open(url) { throw ConductorError("Couldn’t open the browser.") }
+            try await engine.respond(pending.id, result: response, lifetimeID: pending.lifetimeID)
             return
         }
     }
@@ -282,5 +190,107 @@ private extension Dialog {
             let i = (selection?.indexOfSelectedItem ?? 0) - 1
             return choices.indices.contains(i) ? choices[i].id : .null
         }
+    }
+}
+
+extension Approval {
+    var reviewIcon: String {
+        switch kind {
+        case .command, .legacyCommand: return params["networkApprovalContext"] == .null ? "terminal" : "globe"
+        case .files, .legacyPatch: return "doc.badge.plus"
+        case .permissions: return "lock.shield"
+        case .question: return "questionmark.bubble"
+        case .elicitation: return "puzzlepiece.extension"
+        }
+    }
+
+    // Keep the reviewed payload separate from the parent terminal item.
+    var reviewDestination: String? {
+        let network = params["networkApprovalContext"]
+        if network != .null {
+            guard let host = network["host"].string, let transport = network["protocol"].string else { return nil }
+            return reviewText(transport + " • " + host)
+        }
+        return command.map(reviewText)
+    }
+}
+
+@MainActor private final class RequestDetailsButton: NSButton {
+    var request: Approval?
+
+    @objc func showDetails() {
+        guard let request, let window else { return }
+        let details = Dialog("Request details", reviewText(request.id.compact), icon: "doc.text", width: 560)
+        details.section("Parameters")
+        details.text(reviewText(request.params.pretty), height: 290)
+        if request.kind == .files, request.item != .null {
+            details.section("File change item")
+            details.text(reviewText(request.item.pretty))
+        }
+        details.present(parent: window) { _ in }
+    }
+}
+
+private extension Dialog {
+    func decision(_ actions: [String], parent: NSWindow, close: String = "Later") async -> Int? {
+        await withCheckedContinuation { continuation in
+            present(actions, close: close, cautious: true, parent: parent) { continuation.resume(returning: $0) }
+        }
+    }
+
+    func code(_ value: String, diff: Bool = false) {
+        let rendered = reviewText(value)
+        let rows = rendered.split(separator: "\n", omittingEmptySubsequences: false)
+        let lines = rows.reduce(0) { $0 + max(1, ($1.utf16.count + 69) / 70) }
+        let input = text(rendered, height: min(240, CGFloat(lines) * 16 + 24))
+        guard diff, rendered.utf8.count <= 16384 else { return }
+        var offset = 0
+        for row in rows {
+            let length = row.utf16.count
+            let tint: NSColor?
+            switch row.first {
+            case "+": tint = .systemGreen
+            case "-": tint = .systemRed
+            case "@": tint = .secondaryLabelColor
+            default: tint = nil
+            }
+            if let tint {
+                input.textStorage?.addAttribute(.foregroundColor, value: tint,
+                                                range: NSRange(location: offset, length: length))
+            }
+            offset += length + 1
+        }
+    }
+
+    func reviewDetails(_ request: Approval) {
+        let params = request.params
+        if let reason = params["reason"].string { label(reviewText(reason)) }
+        if let message = params["message"].string { label(reviewText(message)) }
+        if let destination = request.reviewDestination { code(destination) }
+        if params["networkApprovalContext"] != .null {
+            label("This decision can cover multiple pending connections to this destination.")
+        }
+        if params["kind"] == "humanCommand" { label("A person must review this action each time.") }
+        if let extra = params["additionalPermissions"].object?.filter({ $0.value != .null }), !extra.isEmpty {
+            section("Additional access", icon: "lock")
+            code(JSONValue.object(extra).pretty)
+        }
+        if let root = params["grantRoot"].string {
+            section("Requested write access")
+            code(root)
+        }
+        for change in request.fileChanges {
+            let destination = change.destination.map { " → " + $0 } ?? ""
+            label(reviewText(change.operation.capitalized + "  " + change.path + destination))
+            code(change.diff, diff: true)
+        }
+        if let cwd = params["cwd"].string ?? request.item["cwd"].string { label("In " + reviewText(cwd)) }
+        if let environment = params["environmentId"].string { label("Environment • " + reviewText(environment)) }
+        let details = RequestDetailsButton(title: "View full request…", target: nil, action: nil)
+        details.request = request
+        details.target = details
+        details.action = #selector(RequestDetailsButton.showDetails)
+        details.bezelStyle = .inline
+        custom(details, height: 24)
     }
 }
