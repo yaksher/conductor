@@ -10,7 +10,7 @@
 
   ],
   "parentID" : "restore-apps",
-  "status" : "review",
+  "status" : "done",
   "title" : "P0 Share live project host and restore access across editions safely. Verify daemon identity, locks and compatibility.",
-  "updatedAt" : "2026-12-29T20:48:54.086Z"
+  "updatedAt" : "2026-12-29T20:49:04.892Z"
 }
