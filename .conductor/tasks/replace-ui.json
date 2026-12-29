@@ -4,13 +4,13 @@
   "dependencies" : [
 
   ],
-  "details" : "Compare binaries, verify actual interaction paths and fix defects with regression tests.",
+  "details" : "Fix 617518b against equivalent dd27ed9 source. Installed Metal, Host and Management SHA-256 matched staged binaries. PID 52429 mapped installed inode 202544539. Reproduced lost activating pencil click through NSWindow on inactive For You window. Scoped first-mouse support plus explicit thread and message ellipsis menus. Debug Metal 158 passed, final paged For You fixture and related cases passed 11 debug and 11 optimized swiftbuild tests. Right-click menus worked in fixture even on baseline, so a general active-window failure remains unconfirmed. No installation or live mutations.",
   "id" : "replace-ui",
   "labels" : [
 
   ],
   "parentID" : "replace-check",
-  "status" : "done",
+  "status" : "review",
   "title" : "P0 Verify installed and staged UI and fix missing controls",
-  "updatedAt" : "2026-12-29T22:40:33.533Z"
+  "updatedAt" : "2026-12-29T22:40:53.329Z"
 }
