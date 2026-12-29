@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-78a8ad0d-858",
   "createdAt" : "2026-12-29T18:13:40.642Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "metal-full",
   "status" : "todo",
   "title" : "Hosted helpers and background menu packaging",
-  "updatedAt" : "2026-12-29T18:13:40.643Z"
+  "updatedAt" : "2026-12-29T18:13:59.043Z"
 }
