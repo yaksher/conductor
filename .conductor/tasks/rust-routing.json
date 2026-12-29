@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-df899eed-602",
   "createdAt" : "2026-12-29T17:32:22.953Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "rust-agents",
   "status" : "todo",
   "title" : "Keep delegated agents running on same-owner routing discovery",
-  "updatedAt" : "2026-12-29T17:32:22.954Z"
+  "updatedAt" : "2026-12-29T17:32:28.786Z"
 }
