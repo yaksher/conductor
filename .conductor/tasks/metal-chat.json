@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-f385ff0e-f81",
   "createdAt" : "2026-12-29T17:39:20.260Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "metal-parity",
   "status" : "todo",
   "title" : "Match conversation, composer and message layout",
-  "updatedAt" : "2026-12-29T17:39:20.261Z"
+  "updatedAt" : "2026-12-29T17:39:39.891Z"
 }
