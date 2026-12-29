@@ -56,15 +56,20 @@ const title = text => text === "todo" ? "To do" : text.charAt(0).toUpperCase() +
 const dateTime = time => new Date(time * 1000).toLocaleString([], {dateStyle:"short", timeStyle:"short"});
 const sessionLock = "conductor-mobile-session";
 const unconfirmed = "Couldn’t confirm revocation. Revoke this device on the Mac.";
-const disconnectMarker = "conductor-mobile-disconnected";
-function disconnected() {
-  try { return localStorage.getItem(disconnectMarker) === "1"; } catch { return false; }
+// The origin-wide Web Lock serializes cookie changes with this nonsecret
+// ownership record. Preserve the previous "1" marker for uncertain logout.
+const pairingState = "conductor-mobile-disconnected";
+const owner = id => "device:" + id;
+function sharedPairing() {
+  try { return localStorage.getItem(pairingState); } catch { return null; }
 }
-function markDisconnected(value) {
+function disconnected() { return sharedPairing() === "1"; }
+function recordPairing(state) {
   try {
-    if (value) localStorage.setItem(disconnectMarker, "1");
-    else localStorage.removeItem(disconnectMarker);
-  } catch { /* Private browsing may disable persistent storage. */ }
+    if (state === null) localStorage.removeItem(pairingState);
+    else localStorage.setItem(pairingState, state);
+    return true;
+  } catch { return false; }
 }
 let projectID, projectSuffix, listedProjects, accessUntil, renewal, nextAttempt = 0;
 let deviceID, durationHours, snapshot, expiresAt, selected, reviewed, pollTimer, expiryTimer, latestPage;
@@ -100,7 +105,9 @@ async function post(path, data = {}, project, device = deviceID) {
   const current = generation;
   if (path !== "/forget") await waitForAttempt();
   if (generation !== current) throw new Error("Navigation changed");
-  if (path !== "/pair" && path !== "/forget" && disconnected()) {
+  const shared = sharedPairing();
+  if (path !== "/pair" && path !== "/forget" &&
+      (shared === "1" || (device && shared && shared !== owner(device)))) {
     throw Object.assign(new Rejected(unconfirmed), {status:401});
   }
   const body = JSON.stringify(data);
@@ -108,6 +115,11 @@ async function post(path, data = {}, project, device = deviceID) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15000);
   try {
+    // A lost pair response may still replace the cookies. Invalidate any
+    // previous owner's cleanup rights before dispatch, under the same lock.
+    if (path === "/pair" && !recordPairing(shared === "1" ? "1" : null)) {
+      throw new Rejected("Allow site storage to pair safely across tabs.");
+    }
     const response = await fetch(path, {
       method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error",
       headers: { "Content-Type": "application/json", "X-Request-ID": crypto.randomUUID(),
@@ -122,6 +134,8 @@ async function post(path, data = {}, project, device = deviceID) {
         : "Conductor refused the request. Check Mobile Control and try again.");
       error.status = response.status;
       if ([401, 429].includes(error.status)) {
+        // Explicit refusal leaves the previous cookies intact.
+        if (path === "/pair" && shared) recordPairing(shared);
         const seconds = Math.min(3600, Math.max(1, Number(response.headers.get("Retry-After")) || 1));
         nextAttempt = Math.max(nextAttempt, performance.now() + seconds * 1000);
       }
@@ -134,7 +148,15 @@ async function post(path, data = {}, project, device = deviceID) {
          !(result.durationHours > 0) || result.expires_in < 0 || (path !== "/session" && result.expires_in === 0))) {
       throw new Rejected("Invalid session response.");
     }
-    if (path === "/pair") markDisconnected(false);
+    if (path === "/pair" || (path === "/session" && (!device || device === result.deviceID))) {
+      recordPairing(owner(result.deviceID));
+    }
+    if (path === "/logout") {
+      if (!result || Array.isArray(result) || typeof result !== "object" || Object.keys(result).length) {
+        throw new Error("Missing logout confirmation");
+      }
+      if (shared === owner(device)) recordPairing(null);
+    }
     if (path === "/pair" || path === "/renew" || (path === "/session" && result.expires_in === 0)) {
       // Stay inside the exclusive Web Lock until another tab can safely
       // present these cookies. A valid access bootstrap has no charge.
@@ -275,11 +297,18 @@ function forgetPairing() {
   // restore even offline, and ask the origin to expire both cookies without
   // repeating logout or attempting another credential check.
   const previous = deviceID;
-  markDisconnected(true);
   showPair(unconfirmed);
   const current = generation;
   navigator.locks.request(sessionLock, async () => {
     if (current !== generation || !previous) return;
+    // A different tab may have paired while this cleanup waited for the
+    // lock. Without positive ownership, reset only this tab's local view.
+    const shared = sharedPairing();
+    if (shared && shared !== owner(previous)) return;
+    if (!shared || !recordPairing("1")) {
+      pairError(unconfirmed + " Clear this site’s data before using this browser again.");
+      return;
+    }
     await post("/forget", {}, undefined, previous);
   }).catch(() => {});
 }
@@ -290,10 +319,7 @@ async function signOut() {
   dismiss();
   updateComposer();
   try {
-    const response = await authorizedPost("/logout");
-    if (!response || Array.isArray(response) || typeof response !== "object" || Object.keys(response).length) {
-      throw new Error("Missing logout confirmation");
-    }
+    await authorizedPost("/logout");
     if (current === generation) showPair("Disconnected. Use a new code to pair again.");
   } catch {
     if (current === generation) forgetPairing();
