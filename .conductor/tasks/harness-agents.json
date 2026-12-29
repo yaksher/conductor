@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T17:42:30.849Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Research Claude Code, Pi and OpenCode agent harness prompt customization using web, official docs and open source plus concrete community practice. Write docs/research/agent-harnesses.md only.",
+  "id" : "harness-agents",
+  "labels" : [
+
+  ],
+  "parentID" : "harness-research",
+  "status" : "todo",
+  "title" : "Claude Code, Pi and OpenCode prompt practices",
+  "updatedAt" : "2026-12-29T17:42:30.850Z"
+}

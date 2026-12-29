@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T17:42:30.849Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Research Aider, Cline and other coding harnesses like Goose using web, source and field evidence for prompt economy, mode/role delegation, selective skills and progress/steering. Write docs/research/coding-harnesses.md only.",
+  "id" : "harness-coding",
+  "labels" : [
+
+  ],
+  "parentID" : "harness-research",
+  "status" : "todo",
+  "title" : "Coding harness prompt evidence",
+  "updatedAt" : "2026-12-29T17:42:30.850Z"
+}

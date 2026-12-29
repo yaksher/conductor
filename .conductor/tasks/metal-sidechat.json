@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T17:42:30.849Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Shared Metal checkout, own new MetalSideChat*.swift only. Coordinate shell/chat API immediately. Match SwiftUI private side chat button, message action, panel geometry, input, lifecycle, restore inspector. Preserve privacy and account isolation, no live calls. Coordinate builds with shell.",
+  "id" : "metal-sidechat",
+  "labels" : [
+
+  ],
+  "parentID" : "metal-parity",
+  "status" : "todo",
+  "title" : "Restore working private side chat panel",
+  "updatedAt" : "2026-12-29T17:42:30.850Z"
+}

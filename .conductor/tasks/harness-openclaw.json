@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T17:42:30.849Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Research OpenClaw prompts with web search, primary docs and source including real-world community usage, SOUL/identity, context and tool loading, delegation, heartbeats and steering. Write docs/research/openclaw.md only.",
+  "id" : "harness-openclaw",
+  "labels" : [
+
+  ],
+  "parentID" : "harness-research",
+  "status" : "todo",
+  "title" : "OpenClaw prompt practices",
+  "updatedAt" : "2026-12-29T17:42:30.850Z"
+}

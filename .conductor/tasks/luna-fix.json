@@ -1,0 +1,14 @@
+{
+  "createdAt" : "2026-12-29T17:42:30.849Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Trace CapacityAlert.swift:117 through SideChatProvider and pinned installed Codex app-server. Reproduce actual failure using offline fixture or signed-out protocol probe disposable home. Fix cause plus avoid recurring generic alerts on transient failures; preserve meaningful diagnostics and isolation. Add regression tests. Own CapacityAlert.swift, SideChatProvider.swift and focused tests. No live model, secrets or production state changes.",
+  "id" : "luna-fix",
+  "labels" : [
+
+  ],
+  "status" : "todo",
+  "title" : "Diagnose and fix Luna idle review failure",
+  "updatedAt" : "2026-12-29T17:42:30.850Z"
+}
