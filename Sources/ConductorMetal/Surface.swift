@@ -2,7 +2,11 @@ import AppKit
 import MetalKit
 import ConductorCore
 
+enum MetalPage { case thread, overview, tickets, board }
+
 enum Action {
+    case overview, inspector, page(MetalPageAction), inspect(MetalInspectorAction), chat(MetalChatAction)
+    case tree(String), history, coordinator, worker(String?), projectSearch, network, sideChat(MetalSideChatAction), settings, ignore
     case open, browse, recent(String), sample, projects, thread(String), stream, pause, stop, control, latest
     case model, send, attach, search, message(TranscriptItem), addAgent, review, usage, retry, tickets, board, more
     case queue, removeFile, sidebar, widget(ProjectWidget, URL?)
@@ -29,7 +33,7 @@ final class Input: NSTextView {
     let input = Input()
     let scroll = NSScrollView()
     var items = Transcript()
-    var snapshot = ProjectSnapshot()
+    var snapshot = ProjectSnapshot() { didSet { inspectorState.ticketIndex = nil } }
     var projectName = ""
     var recent = [String]()
     var selected = Agent.mainID
@@ -38,6 +42,30 @@ final class Input: NSTextView {
     var preview = false
     var loading = false
     var sidebar = true
+    var sidebarWidth: CGFloat = 244
+    private var pendingDrag: (ProjectArtifact, CGPoint)?
+    var sidebarDrag: CGFloat?
+    var sidebarDivider: Rect { sideWidth > 0 ? Rect(x: sideWidth-3, y: 0, width: 7, height: bounds.height) : .zero }
+    var collapsedTrees = Set<String>()
+    var historyExpanded = false
+    var page = MetalPage.thread
+    var pages = MetalPages()
+    var inspectorState = MetalInspector()
+    var chatState = MetalChat()
+    var sideChat = MetalSideChat()
+    var sideChatVisible = false
+    var sideChatFrame = Rect.zero
+    var sideChatScroll: CGFloat = 0
+    var sideChatLimit: CGFloat = 0
+    var pageScroll: CGFloat = 0
+    var pageLimit: CGFloat = 0
+    var pageOffsets = [MetalPage: CGFloat]()
+    var inspectorVisible = true
+    var inspectorScroll: CGFloat = 0
+    var inspectorLimit: CGFloat = 0
+    var inspectorFrame = Rect.zero
+    var inspectorOverlay = false
+    var chatFrame = Rect.zero
     var files = [URL]()
     var status = ""
     var action: ((Action) -> Void)?
@@ -61,7 +89,10 @@ final class Input: NSTextView {
     var area: NSTrackingArea?
     var threads = [Agent]()
     var current: Agent { snapshot.state.agents[selected] ?? snapshot.state.conductor }
-    var editable: Bool { !preview && !sample && !projectName.isEmpty && !current.retired && !loading }
+    var editable: Bool { page == .thread && !preview && !sample && !projectName.isEmpty && !current.retired && !loading }
+    var canMarkRead: Bool {
+        page == .thread && !inspectorOverlay && !loading && items.following && current.hasUnread
+    }
     var showEditor = false
     var inputRect = Rect.zero
     var live = false
@@ -108,13 +139,15 @@ final class Input: NSTextView {
     func draw(in view: MTKView) {
         guard let drawable = currentDrawable, bounds.width > 0 else { return }
         canvas.render(drawable.texture, scale: CGFloat(drawable.texture.width)/bounds.width, drawable: drawable) { paint() }
+        if !showEditor && window?.firstResponder === input { window?.makeFirstResponder(nil) }
         scroll.isHidden = !showEditor
         if showEditor && scroll.frame != inputRect {
+            if scroll.frame.width != inputRect.width { refresh() }
             scroll.frame = inputRect
             input.frame.size = CGSize(width: inputRect.width, height: max(input.frame.height, inputRect.height))
             input.minSize = inputRect.size
         }
-        if items.needsEarlier { earlier?() }
+        if page == .thread && items.needsEarlier { earlier?() }
         didDraw?()
     }
 
@@ -129,17 +162,44 @@ final class Input: NSTextView {
     func target(_ p: CGPoint) -> Int? { hits.lastIndex { $0.0.contains(p) } }
     override func resetCursorRects() {
         super.resetCursorRects()
-        if !rail.frame.isEmpty { addCursorRect(rail.divider,cursor:.resizeLeftRight) }
+        if sideWidth > 0 { addCursorRect(sidebarDivider, cursor: .resizeLeftRight) }
+        if !inspectorOverlay && !rail.frame.isEmpty { addCursorRect(rail.divider,cursor:.resizeLeftRight) }
+    }
+    private func actionTip(at point: CGPoint) -> String? {
+        guard let i = target(point) else { return nil }
+        switch hits[i].1 {
+        case .sidebar: return sideWidth == 0 ? "Show sidebar (⌃⌘S)" : "Hide sidebar (⌃⌘S)"
+        case .inspector: return "Toggle inspector (⌥⌘I)"
+        case .sideChat(.toggle): return "Side chats (⌘J)"
+        case .pause: return snapshot.state.paused ? "Resume project" : "Pause project"
+        case .worker(let id):
+            if let tree = snapshot.state.workspaces.first(where: { $0.id == id }) {
+                return "Add a worker in " + tree.name
+            }
+            return "New worktree and worker (⌘N)"
+        case .thread(let id):
+            guard let agent = snapshot.state.agents[id] else { return nil }
+            return agent.path + " · " + displayed(agent).status
+        case .settings: return "Project settings and tools (⌘,)"
+        case .network: return "Multiplayer · " + snapshot.multiplayer.mode.rawValue.capitalized
+        case .more: return "Thread actions"
+        case .inspect(.changes): return "Review changes"
+        case .page(.refresh): return "Refresh"
+        case .stream: return "Full Stream includes internal messages and tools."
+        case .usage: return "Account and usage"
+        default: return nil
+        }
     }
     override func mouseMoved(with event: NSEvent) {
         let old = target(hover), previous = hover
         hover = convert(event.locationInWindow, from:nil)
-        if old != target(hover) || rail.control(at: previous) != rail.control(at: hover) {
+        if old != target(hover) || sidebarDivider.contains(hover) != sidebarDivider.contains(previous) || rail.control(at: previous) != rail.control(at: hover) {
+            if inspectorFrame.contains(hover) { toolTip = inspectorTip(at: hover); refresh(); return }
             switch rail.control(at: hover) {
             case .divider: toolTip = "Drag to resize widgets"
             case .layout: toolTip = "Widget layout"
             case .toggle: toolTip = rail.mode == .closed ? "Show widgets" : "Change widget width"
-            case nil: toolTip = widget(at: hover).map { $0.name + " · Click to run or drop a file" }
+            case nil: toolTip = widget(at: hover).map { $0.name + " · Click to run or drop a file" } ?? actionTip(at: hover)
             }
             refresh()
         }
@@ -147,17 +207,57 @@ final class Input: NSTextView {
     override func mouseExited(with event: NSEvent) { hover = .init(x:-1,y:-1); refresh() }
     override func mouseDown(with event: NSEvent) {
         let p = convert(event.locationInWindow, from:nil)
-        if railMouseDown(p, event: event) { return }
+        pendingDrag = nil
+        if let i = target(p), case .inspect(.open(let file)) = hits[i].1 {
+            pendingDrag = (file, p)
+            return
+        }
+        if sidebarDivider.contains(p) { sidebarDrag = sideWidth-p.x; return }
+        if inspectorOverlay && p.y >= inspectorFrame.minY && p.x >= sideWidth && !inspectorFrame.contains(p) {
+            action?(.inspector)
+            return
+        }
+        if !inspectorFrame.contains(p), railMouseDown(p, event: event) { return }
         if let i = target(p) { action?(hits[i].1) }
-        else if editable { window?.makeFirstResponder(input) }
+        else if p.y < 49 {
+            if event.clickCount == 2 { window?.performZoom(nil) }
+            else { window?.performDrag(with: event) }
+        }
+        else if editable && showEditor && chatFrame.contains(p) { window?.makeFirstResponder(input) }
     }
     override func mouseDragged(with event: NSEvent) {
-        guard let start = rail.dragStart else { return }
         hover = convert(event.locationInWindow,from:nil)
+        if let (file, origin) = pendingDrag {
+            guard hypot(origin.x-hover.x, origin.y-hover.y) > 4 else { return }
+            pendingDrag = nil
+            guard let url = dragURL(file) else { return }
+            let item = NSDraggingItem(pasteboardWriter: url as NSURL)
+            item.setDraggingFrame(Rect(x: hover.x-16, y: hover.y-16, width: 32, height: 32),
+                                  contents: NSWorkspace.shared.icon(forFile: url.path))
+            beginDraggingSession(with: [item], event: event, source: self)
+            return
+        }
+        if let sidebarDrag {
+            sidebarWidth = min(355, max(209, hover.x + sidebarDrag))
+            refresh()
+            return
+        }
+        guard let start = rail.dragStart else { return }
         rail.requested = .snap(start-hover.x)
         refresh()
     }
     override func mouseUp(with event: NSEvent) {
+        if let (file, _) = pendingDrag {
+            pendingDrag = nil
+            action?(.inspect(.open(file)))
+            return
+        }
+        if sidebarDrag != nil {
+            sidebarDrag = nil
+            UserDefaults.standard.set(sidebarWidth, forKey: "metal.sidebarWidth")
+            refresh()
+            return
+        }
         guard rail.dragStart != nil else { return }
         rail.dragStart = nil
         rail.choose(rail.requested)
@@ -178,6 +278,14 @@ final class Input: NSTextView {
     }
     override func rightMouseDown(with event: NSEvent) {
         let p = convert(event.locationInWindow, from:nil)
+        if let i = target(p) {
+            switch hits[i].1 {
+            case .inspect(.open(let file)): action?(.inspect(.menu(file))); return
+            case .page(.ticket(let id)): action?(.page(.ticketMenu(id))); return
+            default: break
+            }
+        }
+        guard !inspectorFrame.contains(p) else { return }
         if let widget = widget(at: p) { widgetMenu?(widget); return }
         if rail.frame.contains(p) { widgetLayoutMenu(event); return }
         if let i = target(p), case .message = hits[i].1 { action?(hits[i].1) }
@@ -185,11 +293,23 @@ final class Input: NSTextView {
     override func scrollWheel(with event: NSEvent) {
         let d = event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 1 : 30)
         let point = convert(event.locationInWindow,from:nil)
-        if rail.frame.contains(point) {
+        if sideChatFrame.contains(point) {
+            sideChatScroll = min(sideChatLimit, max(0, sideChatScroll-d))
+        } else if inspectorFrame.contains(point) {
+            inspectorScroll = min(inspectorLimit, max(0, inspectorScroll-d))
+        } else if rail.frame.contains(point) {
             rail.offset = min(rail.limit,max(0,rail.offset-d))
         } else if point.x < sideWidth {
             sideScroll = min(sideLimit,max(0,sideScroll-d))
-        } else { items.scroll(d) }
+        } else if page != .thread {
+            pageScroll = min(pageLimit, max(0, pageScroll-d))
+        } else if chatFrame.contains(point) { items.scroll(d) }
         refresh()
+    }
+}
+
+extension Surface: NSDraggingSource {
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        .copy
     }
 }

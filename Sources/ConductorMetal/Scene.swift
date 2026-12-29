@@ -1,9 +1,9 @@
 import AppKit
 import ConductorCore
 
-private let ink = 0xedf0f6, muted = 0x969fac, faint = 0x798596
-private let accent = 0x73e5c2, dark = 0x102420, backplate = 0x1b2029, line = 0x303641
-private let clock: DateFormatter = {
+let ink = 0xedf0f6, muted = 0x969fac, faint = 0x798596
+let accent = 0x73e5c2, dark = 0x102420, backplate = 0x1b2029, line = 0x303641
+let clock: DateFormatter = {
     let f = DateFormatter()
     f.dateStyle = .none
     f.timeStyle = .short
@@ -11,7 +11,7 @@ private let clock: DateFormatter = {
 }()
 
 extension Surface {
-    private func displayed(_ agent: Agent) -> Agent {
+    func displayed(_ agent: Agent) -> Agent {
         guard agent.id == Agent.mainID && filtered else { return agent }
         var result = agent
         result.queue.removeAll { !$0.isForUser }
@@ -19,11 +19,11 @@ extension Surface {
         return result
     }
 
-    private func badge(_ icon: String, _ x: CGFloat, _ y: CGFloat, _ size: CGFloat = 16, _ color: Int = muted) {
+    func badge(_ icon: String, _ x: CGFloat, _ y: CGFloat, _ size: CGFloat = 16, _ color: Int = muted) {
         canvas.label(icon,x,y,size,size,color,icon:true)
     }
 
-    private func button(_ r: Rect, _ a: Action?, _ title: String, _ icon: String = "",
+    func button(_ r: Rect, _ a: Action?, _ title: String, _ icon: String = "",
                         fill: Int = 0, tint: Int = ink, weight: Bool = false) {
         guard canvas.clip.intersects(r) else { return }
         if let a { hits.append((r.intersection(canvas.clip),a)) }
@@ -38,7 +38,7 @@ extension Surface {
         }
     }
 
-    private func wave(_ x: CGFloat, _ y: CGFloat, _ factor: CGFloat = 1) {
+    func wave(_ x: CGFloat, _ y: CGFloat, _ factor: CGFloat = 1) {
         for (i,h) in [8,16,24,13,19,9].enumerated() {
             let height = CGFloat(h)*factor
             canvas.box(Rect(x:x+CGFloat(i)*4.5*factor,y:y-height/2,width:2.6*factor,height:height),
@@ -46,7 +46,7 @@ extension Surface {
         }
     }
 
-    private func welcome(_ w: CGFloat, _ h: CGFloat) {
+    func welcome(_ w: CGFloat, _ h: CGFloat) {
         let x = w/2-240, y = max(46,h/2-209)
         wave(x+2,y+25,1.8)
         canvas.label("Conductor",x,y+68,340,38,ink,bold:true)
@@ -73,138 +73,160 @@ extension Surface {
         let width = canvas.size.width, h = canvas.size.height
         defer {
             if !status.isEmpty {
-                let r = Rect(x: width/2-min(275,width/2-20),y:66,width:min(width-40,550),height:38)
+                let r = Rect(x: width/2-min(275,width/2-20),y:page == .thread ? 66 : h-70,width:min(width-40,550),height:38)
                 canvas.box(r,0x383e4c,9)
                 canvas.label(status,r.minX+14,r.minY+10,r.width-28,13)
             }
         }
-        sideWidth = !projectName.isEmpty && sidebar && width >= 770 ? min(275,max(222,floor(width*0.224))) : 0
-        let w = width - drawWidgetRail()
-        guard !projectName.isEmpty else { welcome(w,h); return }
-        let l = sideWidth
-        if l > 0 { drawSidebar(l,h) }
-        canvas.box(Rect(x:l,y:55,width:w-l,height:1),line)
-        button(Rect(x:l+12,y:12,width:32,height:32), l > 0 ? .sidebar : .projects,"",l > 0 ? "sidebar.left" : "folder")
-        let titleWidth = w-l-(selected == Agent.mainID && !sample ? 374 : 190)
-        if titleWidth >= 24 { canvas.label(current.name,l+54,17,titleWidth,16,ink,bold:true) }
-        let right = w-14
-        button(Rect(x:right-32,y:12,width:32,height:32),.more,"","ellipsis")
-        button(Rect(x:right-70,y:12,width:32,height:32),.search,"","magnifyingglass")
-        if !sample && !preview {
-            button(Rect(x:right-108,y:12,width:32,height:32),.pause,"",snapshot.state.paused ? "play.fill" : "pause",tint:muted)
+        let full = Rect(origin: .zero, size: canvas.size)
+        let preferred = min(floor(width * 0.34), sidebarWidth)
+        let oldWidth = sideWidth
+        sideWidth = sidebar && !projectName.isEmpty && (!sideChatVisible || width-preferred >= 860) ? preferred : 0
+        if sideWidth != oldWidth { window?.invalidateCursorRects(for: self) }
+        inspectorFrame = .zero
+        inspectorOverlay = false
+        chatFrame = .zero
+        sideChatFrame = .zero
+        guard !projectName.isEmpty else { welcome(width,h); return }
+        if sideWidth > 0 { drawSidebar(sideWidth,h) }
+        let available = width - sideWidth
+        let panel = sideChatVisible ? min(420, floor(available * 0.38)) : 0
+        let main = Rect(x: sideWidth, y: 0, width: available-panel, height: h)
+        canvas.clip = main
+        drawHeader(main)
+        var body = Rect(x: main.minX, y: 49, width: main.width, height: h-49)
+        if snapshot.state.paused {
+            let count = threads.reduce(0) { $0 + displayed($1).queue.count }
+            canvas.box(Rect(x: body.minX, y: 49, width: body.width, height: 36), 0x352f27)
+            badge("pause.circle", body.minX+18, 59, 15, 0xe7a33d)
+            canvas.label("Project paused    \(count) queued", body.minX+42, 59, body.width-140, 13)
+            if live { button(Rect(x: body.maxX-87, y: 52, width: 76, height: 30), .pause, "Resume", tint: accent) }
+            body.origin.y += 36
+            body.size.height -= 36
         }
-        if selected == Agent.mainID && !sample {
-            let x = right-299
-            canvas.box(Rect(x:x,y:12,width:182,height:32),backplate,8)
-            button(Rect(x:x+3,y:15,width:78,height:26),filtered ? nil : .stream,"For You",fill:filtered ? 0x354052 : 0,tint:filtered ? ink : muted)
-            button(Rect(x:x+83,y:15,width:96,height:26),filtered ? .stream : nil,"Full Stream",fill:filtered ? 0 : 0x354052,tint:filtered ? muted : ink)
-        }
-        let gutter = max(22,(w-l-800)/2)
-        let x = l+gutter, space = w-l-2*gutter
-        var bottom = h-20
-        if editable {
-            let extra: CGFloat = files.isEmpty ? 0 : 30
-            bottom -= 108+extra
-            let r = Rect(x:x,y:bottom,width:space,height:108+extra)
-            canvas.box(r,0x353e4b,17)
-            canvas.box(r.insetBy(dx:1,dy:1),0x1c212a,16)
-            if extra > 0 {
-                button(Rect(x:x+10,y:bottom+6,width:space-20,height:26),.removeFile,
-                       files.map(\.lastPathComponent).joined(separator:"   ·   "),"xmark.circle",tint:accent)
+        if page == .thread {
+            hidePageControls()
+            if inspectorVisible {
+                inspectorOverlay = main.width < 790
+                let width: CGFloat = inspectorOverlay ? 285 : 284
+                inspectorFrame = Rect(x: main.maxX-width, y: body.minY, width: width, height: body.height)
+                if !inspectorOverlay { body.size.width -= width }
             }
-            inputRect = Rect(x:x+12,y:bottom+13+extra,width:space-24,height:47)
-            showEditor = true
-            if input.string.isEmpty {
-                canvas.label("Message " + current.name + "…",x+17,inputRect.minY,space-42,15,faint)
+            let railWidth = drawWidgetRail(in: body)
+            body.size.width -= railWidth
+            chatFrame = body
+            canvas.clip = body
+            drawChat(body)
+            if inspectorVisible {
+                // A native NSTextView is above the drawable, even when Metal paints
+                // an opaque overlay. Don't leave an invisible editor capturing keys.
+                if inspectorOverlay && showEditor && inputRect.intersects(inspectorFrame) {
+                    showEditor = false
+                    canvas.clip = inputRect
+                    canvas.label(String(input.string.prefix(4096)),inputRect.minX+5,inputRect.minY,
+                                 inputRect.width-10,15,ink,wrap:true)
+                }
+                canvas.clip = inspectorFrame
+                hits.append((inspectorFrame, .ignore))
+                canvas.box(inspectorFrame, 0x121418)
+                canvas.box(Rect(x: inspectorFrame.minX, y: body.minY, width: 1, height: body.height), line)
+                drawInspector(inspectorFrame)
             }
-            let sy = r.maxY-41
-            button(Rect(x:x+8,y:sy,width:32,height:32),.attach,"","plus",tint:muted)
-            let model = current.model.model ?? current.actualModel ?? "Default model"
-            let title = [model,current.model.effort].compactMap { $0 }.joined(separator:"  ·  ")
-            button(Rect(x:x+42,y:sy,width:space-150,height:32),.model,title,
-                   current.model.fastMode == true ? "bolt.fill" : "cpu",tint:muted)
-            if current.run != nil {
-                button(Rect(x:r.maxX-84,y:sy,width:32,height:32),.stop,"","stop.fill",tint:ink)
-            }
-            button(Rect(x:r.maxX-43,y:sy,width:32,height:32),.send,"","arrow.up",fill:accent,tint:dark)
         } else {
-            bottom -= 32
-            let title = sample ? "Stress test   ·   10,000 local messages   ·   Open a project to start chatting" :
-                (preview ? "Read-only history   ·   Click to refresh" : "Thread unavailable")
-            button(Rect(x:x,y:bottom,width:space,height:32),sample ? .open : .retry,title, sample ? "waveform" : "lock",fill:backplate,tint:muted)
+            _ = drawWidgetRail(in: body) // Clears stale drag, cursor and scroll targets.
+            canvas.clip = body
+            drawPage(body)
         }
-        if !sample && !preview {
-            var alerts: [(String,Action)] = []
-            if let approval = snapshot.approvals.first { alerts.append(("Review request  ·  " + approval.request.title,.review)) }
-            if current.paused { alerts.append(("Resume thread  ·  " + (current.failure ?? "Paused"),.control)) }
-            else if snapshot.state.paused { alerts.append(("Project paused  ·  Resume",.pause)) }
-            let visible = displayed(current)
-            if let first = visible.queue.first { alerts.append(("\(visible.queue.count) queued  ·  " + first.text.prefix(160),.queue)) }
-            if snapshot.connection != .ready { alerts.append((connectionInfo + "  ·  Account and connection",.retry)) }
-            for (title,a) in alerts {
-                bottom -= 37
-                button(Rect(x:x,y:bottom,width:space,height:32),a,title,"chevron.right",fill:0x332c24,tint:0xf3c583)
+        if sideChatVisible {
+            sideChatFrame = Rect(x: main.maxX, y: 0, width: panel, height: h)
+            canvas.clip = sideChatFrame
+            drawSideChat(sideChatFrame)
+        } else { hideSideChatControls() }
+        canvas.clip = full
+    }
+
+    private func drawHeader(_ rect: Rect) {
+        let available = rect.width - (sideWidth > 0 ? 21 : 83)
+        let compact = available < 680
+        let mainThread = page == .thread && selected == Agent.mainID
+        let narrow = available < 465 && mainThread
+        let gap: CGFloat = compact ? 3 : 7
+        var left = rect.minX + (sideWidth > 0 ? 21 : 12)
+        var right = rect.maxX - 16
+        func leading(_ action: Action, _ icon: String) {
+            button(Rect(x: left, y: 10, width: 27, height: 29), action, "", icon, tint: muted)
+            left += 27+gap
+        }
+        func trailing(_ action: Action, _ icon: String, tint: Int = muted) {
+            right -= 27
+            button(Rect(x: right, y: 10, width: 27, height: 29), action, "", icon, tint: tint)
+            right -= gap
+        }
+        canvas.box(Rect(x: rect.minX, y: 48, width: rect.width, height: 1), line)
+        if sideWidth == 0 { leading(.sidebar, "sidebar.left") }
+        if page == .thread {
+            if let id = current.parentID, threads.contains(where: { $0.id == id }) {
+                leading(.thread(id), "chevron.left")
             }
-            if visible.run != nil {
-                bottom -= 28
-                wave(x+4,bottom+13,0.65)
-                canvas.label(visible.status,x+31,bottom+5,space-40,12,accent)
+            trailing(.inspector, "sidebar.right", tint: inspectorVisible ? accent : muted)
+            if !narrow && !sample { trailing(.inspect(.changes), "doc.text.magnifyingglass") }
+        } else if !sample { trailing(.page(.refresh), "arrow.clockwise") }
+        if live {
+            trailing(.pause, snapshot.state.paused ? "play" : "pause")
+            trailing(.sideChat(.toggle), "bubble.left.and.bubble.right", tint: sideChatVisible ? accent : muted)
+            if snapshot.sideChats.contains(where: \.isRunning) {
+                canvas.box(Rect(x: right+gap+21, y: 11, width: 6, height: 6), accent, 3)
+            }
+            if snapshot.activeCount > 0 {
+                let label = narrow ? "" : String(snapshot.activeCount) + (compact ? "" : " active")
+                let size: CGFloat = narrow ? 19 : (compact ? 53 : 91)
+                right -= size
+                button(Rect(x: right, y: 10, width: size, height: 29), .overview, "", tint: muted)
+                canvas.box(Rect(x: right+6, y: 21, width: 6, height: 6), 0x4cba84, 3)
+                if !narrow { canvas.label(label, right+18, 17, size-18, 12, muted) }
+                right -= gap
+            }
+            if compact { trailing(.network, "network") }
+            else {
+                let status = snapshot.multiplayer
+                let title = status.isRemote ? "Remote" : status.mode == .hosting ? "Hosting" : "Multiplayer"
+                right -= 116
+                button(Rect(x: right, y: 10, width: 116, height: 29), .network, title, "network", tint: muted)
+                right -= gap
             }
         }
-        let rect = Rect(x:x,y:63,width:space,height:max(1,bottom-71))
-        canvas.clip = rect
-        if items.items.isEmpty {
-            wave(x+12,rect.midY-40,1.25)
-            canvas.label(loading ? "Loading history…" : "Start a conversation",x+10,rect.midY-8,space-22,24,ink,bold:true)
-            canvas.label(projectName,x+10,rect.midY+29,space-22,14,muted)
+        if mainThread && !sample {
+            right -= 168
+            canvas.box(Rect(x:right,y:12,width:168,height:25),backplate,6)
+            button(Rect(x:right+2,y:13,width:70,height:23),filtered ? nil : .stream,"For You",
+                   fill:filtered ? 0x354052 : 0,tint:filtered ? ink : muted)
+            button(Rect(x:right+72,y:13,width:94,height:23),filtered ? .stream : nil,"Full Stream",
+                   fill:filtered ? 0 : 0x354052,tint:filtered ? muted : ink)
+            right -= gap
         }
-        items.layout(in: rect, height: { row in
-            message(row, in:rect, top:nil)
-        },draw: { row,top,_ in
-            _ = message(row, in:rect, top:top)
-        })
-        canvas.clip = Rect(origin:.zero,size:canvas.size)
-        if !items.following {
-            button(Rect(x:rect.midX-49,y:rect.maxY-38,width:98,height:32),.latest,"Latest","arrow.down",fill:0x354052)
+        if !narrow {
+            let title: String
+            switch page {
+            case .thread: title = current.name
+            case .overview: title = "Overview"
+            case .tickets: title = "Tickets"
+            case .board: title = "Message board"
+            }
+            let room = max(0, right-left-(page == .thread ? 32 : 0))
+            let size = canvas.label(title,left,16,room,14,ink,bold:true)
+            left += min(size.width,room)+4
+        }
+        if page == .thread {
+            leading(.more, narrow ? "ellipsis" : "chevron.down")
+            let branch = snapshot.state.workspace(for: current)?.git.branch ?? inspectorState.branch
+            if !compact && !branch.isEmpty && right-left > 68 {
+                button(Rect(x:left,y:10,width:min(190,right-left),height:29),.inspect(.changes),branch,
+                       "arrow.triangle.branch",tint:muted)
+            }
         }
     }
 
-    private func message(_ item: TranscriptItem, in rect: Rect, top: CGFloat?) -> CGFloat {
-        let mine = item.kind == .user
-        let left = rect.minX + (mine ? floor(rect.width*0.15) : 8)
-        let width = rect.maxX-left-(mine ? 34 : 12)
-        guard let part = items.fragment else { return 0 }
-        let size = canvas.label(part.text,0,0,width,15,wrap:true,measure:true)
-        let above: CGFloat = part.first ? (mine ? 19 : 43) : 0
-        let below: CGFloat = part.last ? (mine ? 26 : 21) : 0
-        let total = above + size.height + below
-        guard let y = top else { return total }
-        let start = mine ? rect.maxX-(part.first && part.last ? size.width : width)-19 : left
-        let ty = y+above
-        // Extend the rounded bubble beyond internal seams, then clip to this
-        // fragment. All hit targets still refer to the complete original row.
-        let clip = canvas.clip
-        canvas.clip = clip.intersection(Rect(x:rect.minX,y:y,width:rect.width,height:total))
-        defer { canvas.clip = clip }
-        let topEdge = part.first ? y+9 : y-14
-        let bottomEdge = ty+size.height+(part.last ? (mine ? 10 : 0) : 14)
-        let r = Rect(x:mine ? start-14 : left,y:topEdge,width:mine ? rect.maxX-start+10 : width,height:bottomEdge-topEdge)
-        hits.append((r.intersection(canvas.clip),.message(item)))
-        if mine {
-            canvas.box(r, r.contains(hover) ? 0x30464b : 0x223739,14)
-        } else if part.first {
-            let title = item.author?.name ?? (item.kind == .assistant ? current.name : item.kind.rawValue.capitalized)
-            let tint = item.failed || item.kind == .problem ? 0xff9587 : accent
-            wave(left,y+27,0.64)
-            let titleSize = canvas.label(title,left+24,y+19,min(240,width/2),13,tint,bold:true)
-            canvas.label(item.streaming ? "Writing…" : clock.string(from:item.timestamp),left+titleSize.width+35,y+20,130,11,faint)
-            if r.contains(hover) { badge("ellipsis",rect.maxX-23,y+19,14) }
-        }
-        canvas.label(part.text,start,ty,width,15,item.failed ? 0xffada2 : ink,wrap:true)
-        return total
-    }
-
-    private var connectionInfo: String {
+    var connectionInfo: String {
         if sample { return "Local preview" }
         if preview { return "Saved history" }
         switch snapshot.connection {
@@ -217,42 +239,114 @@ extension Surface {
         }
     }
 
+}
+
+extension Surface {
     private func drawSidebar(_ width: CGFloat, _ h: CGFloat) {
+        let state = snapshot.state
+        let writable = live && !snapshot.multiplayer.isRemote
         canvas.box(Rect(x:0,y:0,width:width,height:h),0x171a21)
-        canvas.box(Rect(x:width-1,y:0,width:1,height:h),line)
-        wave(20,30,0.85)
-        canvas.label("Conductor",51,20,width-120,16,ink,bold:true)
-        canvas.label("METAL",width-62,24,55,10,accent,bold:true)
-        button(Rect(x:12,y:65,width:width-24,height:38),.projects,projectName,"folder",fill:0x242933,weight:true)
-        if !preview && !sample {
-            button(Rect(x:12,y:117,width:width-24,height:34),.tickets,"Tickets  ·  \(snapshot.tickets.count)","checklist",tint:muted)
-            button(Rect(x:12,y:151,width:width-24,height:34),.board,"Message board","text.bubble",tint:muted)
+        let resizing = sidebarDrag != nil || sidebarDivider.contains(hover)
+        canvas.box(Rect(x:width-1,y:0,width:resizing ? 2 : 1,height:h),resizing ? accent : line)
+        button(Rect(x:width-(writable ? 71 : 40),y:9,width:28,height:29),.sidebar,"","sidebar.left",tint:muted)
+        if writable { button(Rect(x:width-40,y:9,width:28,height:29),.worker(nil),"","square.and.pencil",tint:muted) }
+        func row(_ y: CGFloat, _ height: CGFloat = 32) -> Rect {
+            Rect(x:10,y:y,width:width-20,height:height)
         }
-        let head: CGFloat = sample || preview ? 132 : 207
-        canvas.label("THREADS",21,head,width-80,11,faint,bold:true)
-        if editable { button(Rect(x:width-46,y:head-10,width:30,height:30),.addAgent,"","plus",tint:muted) }
-        let top = head + 26
-        canvas.clip = Rect(x:0,y:top,width:width-2,height:max(1,h-top-85))
-        sideLimit = max(0,CGFloat(threads.count)*49-canvas.clip.height)
-        sideScroll = min(sideScroll,sideLimit)
-        for (i,agent) in threads.enumerated() {
-            let y = top + CGFloat(i)*49-sideScroll
-            if y+49 < top { continue }
-            if y >= h-85 { break }
-            let r = Rect(x:10,y:y,width:width-21,height:46)
-            let active = agent.id == selected
-            button(r,.thread(agent.id),"",fill:active ? 0x28323a : 0)
-            let symbol = agent.role == .conductor ? "waveform" : (agent.role == .coordinator ? "square.stack.3d.up" : "arrow.triangle.branch")
-            badge(symbol,21,y+13,17,active ? accent : muted)
-            canvas.label(agent.name,49,y+5,width-76,13,ink,bold:active)
+        button(row(47,37),.projects,"",fill:0x242933)
+        badge("folder",21,58,16)
+        canvas.label(projectName,46,56,width-87,15,ink,bold:true)
+        badge("chevron.up.chevron.down",width-34,60,11)
+        func link(_ y: CGFloat, _ label: String, _ icon: String, _ action: Action,
+                  _ destination: MetalPage? = nil, _ count: String = "") {
+            let active = page == destination
+            button(row(y),action,"",fill:active ? 0x2b343f : 0)
+            badge(icon,21,y+8,16,active ? ink : muted)
+            canvas.label(label,46,y+8,width-62-(count.isEmpty ? 0 : 32),13,ink,bold:active)
+            if !count.isEmpty {
+                let size = canvas.label(count,0,0,37,12,measure:true)
+                canvas.label(count,width-size.width-20,y+9,37,12,faint)
+            }
+        }
+        let tickets = snapshot.tickets.lazy.filter { !$0.status.terminal }.count
+        link(95,"Search","magnifyingglass",sample ? .search : .projectSearch,nil,"⌘K")
+        link(129,"Overview","rectangle.3.group",.overview,.overview,snapshot.approvals.isEmpty ? "" : String(snapshot.approvals.count))
+        link(163,"Tickets","checklist",.tickets,.tickets,tickets == 0 ? "" : String(tickets))
+        link(197,"Message board","rectangle.3.group.bubble.left",.board,.board)
+        canvas.box(Rect(x:17,y:241,width:width-34,height:1),line)
+        let top: CGFloat = 254
+        let end = h - (snapshot.approvals.isEmpty ? 53 : 99)
+        canvas.clip = Rect(x:0,y:top,width:width-2,height:max(1,end-top))
+        var y = top-sideScroll
+        func agentRow(_ agent: Agent, indent: CGFloat = 0) {
+            let height: CGFloat = agent.role == .conductor ? 34 : 31
+            defer { y += height+2 }
+            guard y+height >= top && y < end else { return }
+            let active = page == .thread && selected == agent.id
+            button(row(y,height),.thread(agent.id),"",fill:active ? 0x2b343f : 0)
+            let mid = y+height/2
+            if agent.role == .conductor { wave(20,mid,0.72) }
+            else { badge(agent.role == .coordinator ? "square.stack.3d.up" : "person",22+indent,mid-7,14) }
+            canvas.label(agent.name,46+indent,mid-8,width-86-indent,13,ink,bold:active || agent.role == .conductor)
             let visible = displayed(agent)
-            canvas.label(sample ? "Scroll benchmark" : (preview ? "History" : visible.status),49,y+24,width-76,11,muted)
-            if visible.hasUnread || visible.run != nil { canvas.box(Rect(x:width-28,y:y+20,width:6,height:6),accent,3) }
+            if snapshot.approvals.contains(where: { $0.agentID == agent.id }) {
+                badge("hand.raised",width-34,mid-7,14,0xe7a33d)
+            } else if visible.paused || visible.failure != nil {
+                badge("pause.circle",width-34,mid-7,14,0xe7a33d)
+            } else if visible.run != nil || visible.hasUnread {
+                canvas.box(Rect(x:width-31,y:mid-3,width:7,height:7),visible.run != nil ? 0x4cba84 : accent,3.5)
+            } else if !visible.queue.isEmpty { badge("clock",width-34,mid-7,14) }
         }
+        agentRow(state.conductor)
+        for agent in threads where agent.role == .coordinator && !agent.retired { agentRow(agent) }
+        if writable {
+            button(row(y,31),.coordinator,"Add coordinator","plus",tint:muted)
+            y += 33
+        }
+        y += 18
+        let workers = threads.filter { $0.role == .worker && !$0.retired }
+        let running = state.paused ? 0 : workers.filter { !$0.paused && $0.run?.interrupting == false }.count
+        canvas.label("Worktrees",20,y+6,75,12,muted,bold:true)
+        let long = width >= 268
+        canvas.label("\(running)" + (long ? " workers running" : " running"),99,y+7,width-140,11,running > 0 ? 0x4cba84 : muted)
+        if writable { button(Rect(x:width-41,y:y,width:27,height:27),.worker(nil),"","plus",tint:muted) }
+        y += 30
+        let groups = Dictionary(grouping: workers, by: \.workspaceID)
+        if state.workspaces.isEmpty && workers.isEmpty {
+            canvas.label("Delegated work will appear here.",20,y+4,width-40,12,faint)
+            y += 26
+        }
+        for tree in state.workspaces {
+            let closed = collapsedTrees.contains(tree.id)
+            button(Rect(x:10,y:y,width:width-49,height:29),.tree(tree.id),"")
+            badge(closed ? "chevron.right" : "chevron.down",16,y+10,9)
+            badge("arrow.triangle.branch",32,y+8,13)
+            canvas.label(tree.name,52,y+6,width-96,13,muted,bold:true)
+            if writable { button(Rect(x:width-41,y:y,width:27,height:27),.worker(tree.id),"","plus",tint:muted) }
+            y += 32
+            if !closed { for agent in groups[tree.id] ?? [] { agentRow(agent,indent:16) } }
+        }
+        let treeIDs = Set(state.workspaces.map(\.id))
+        for worker in workers where !treeIDs.contains(worker.workspaceID ?? "") { agentRow(worker) }
+        let history = threads.filter { $0.retired && $0.role != .subagent }
+        if !history.isEmpty {
+            y += 18
+            button(row(y,27),.history,"History",tint:muted)
+            badge(historyExpanded ? "chevron.down" : "chevron.right",width-32,y+8,10)
+            y += 29
+            if historyExpanded { for agent in history { agentRow(agent) } }
+        }
+        sideLimit = max(0,y+sideScroll+20-end)
+        if sideScroll > sideLimit { sideScroll = sideLimit; refresh() }
         canvas.clip = Rect(origin:.zero,size:canvas.size)
-        canvas.box(Rect(x:16,y:h-80,width:width-32,height:1),line)
+        if let approval = snapshot.approvals.first {
+            button(row(end+5,36),.thread(approval.agentID),"\(snapshot.approvals.count) awaiting review","hand.raised",
+                   fill:0x352f27,tint:0xe7a33d)
+        }
         let usage = snapshot.account?.limitingWindow(at:Date())?.remaining
-        button(Rect(x:12,y:h-69,width:width-24,height:34),.usage,connectionInfo,"circle.fill",tint:accent)
-        canvas.label(usage.map { "\($0)% remaining" } ?? (snapshot.account?.plan ?? "Conductor Metal"),46,h-33,width-60,12,muted)
+        let title = usage.map { "\($0)% remaining" } ?? connectionInfo
+        button(Rect(x:10,y:h-42,width:width-52,height:30),sample ? .projects : (preview ? .retry : .usage),
+               title,"circle.fill",tint:usage == nil ? muted : accent)
+        button(Rect(x:width-41,y:h-42,width:30,height:30),.settings,"","gearshape",tint:muted)
     }
 }

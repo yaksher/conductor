@@ -26,8 +26,8 @@ struct WidgetRail {
     var limit: CGFloat = 0
     var dragStart: CGFloat?
     var drop: ProjectWidget?
-    var divider: Rect { Rect(x:frame.minX-2,y:0,width:8,height:frame.height) }
-    var layout: Rect { Rect(x:frame.maxX-39,y:12,width:32,height:32) }
+    var divider: Rect { Rect(x:frame.minX-2,y:frame.minY,width:8,height:frame.height) }
+    var layout: Rect { Rect(x:frame.maxX-39,y:frame.minY+12,width:32,height:32) }
     var toggle: Rect { Rect(x:frame.minX+10,y:frame.maxY-45,width:32,height:32) }
 
     init(projectID: String?) {
@@ -77,35 +77,34 @@ extension Surface {
         [.solo, .hosting].contains(snapshot.multiplayer.mode)
     }
 
-    func drawWidgetRail() -> CGFloat {
+    func drawWidgetRail(in body: Rect) -> CGFloat {
         let old = rail.frame
         defer { if old != rail.frame { window?.invalidateCursorRects(for: self) } }
-        guard localWidgets, let widgets = snapshot.state.widgets, !widgets.isEmpty else {
+        guard page == .thread, localWidgets, let widgets = snapshot.state.widgets, !widgets.isEmpty else {
             rail.frame = .zero
             rail.drop = nil
             rail.dragStart = nil
             return 0
         }
-        let size = canvas.size
-        rail.mode = .fitted(size.width-sideWidth, requested: rail.requested)
-        let width = rail.mode.width, left = size.width-width
-        rail.frame = Rect(x:left,y:0,width:width,height:size.height)
+        rail.mode = .fitted(body.width, requested: rail.requested)
+        let width = rail.mode.width, left = body.maxX-width
+        rail.frame = Rect(x:left,y:body.minY,width:width,height:body.height)
         canvas.box(rail.frame,0x171a21)
         let control = rail.control(at: hover)
         let active = control == .divider || rail.dragStart != nil
-        canvas.box(Rect(x:left+2,y:0,width:active ? 2 : 1,height:size.height),active ? 0x73e5c2 : 0x303641)
+        canvas.box(Rect(x:left+2,y:body.minY,width:active ? 2 : 1,height:body.height),active ? 0x73e5c2 : 0x303641)
         if rail.mode == .closed {
-            canvas.label("chevron.left",left+6,size.height/2-6,11,11,control == .toggle ? 0x73e5c2 : 0x969fac,icon:true)
+            canvas.label("chevron.left",left+6,body.midY-6,11,11,control == .toggle ? 0x73e5c2 : 0x969fac,icon:true)
             return width
         }
         let labels = rail.mode == .labels
-        if labels { canvas.label("Widgets",left+17,19,width-60,14,0xedf0f6,bold:true) }
+        if labels { canvas.label("Widgets",left+17,body.minY+19,width-60,14,0xedf0f6,bold:true) }
         for (rect, icon, kind) in [(rail.layout, "slider.horizontal.3", WidgetRail.Control.layout),
                                    (rail.toggle, labels ? "chevron.right" : "chevron.left", .toggle)] {
             if control == kind { canvas.box(rect,0x323b49,8) }
             canvas.label(icon,rect.midX-7,rect.midY-7,14,14,0x969fac,icon:true)
         }
-        let clip = Rect(x:left+7,y:56,width:width-12,height:max(1,size.height-109))
+        let clip = Rect(x:left+7,y:body.minY+56,width:width-12,height:max(1,body.height-109))
         rail.limit = max(0,CGFloat(widgets.count)*42-4-clip.height)
         rail.offset = min(rail.offset,rail.limit)
         let previous = canvas.clip
@@ -126,13 +125,13 @@ extension Surface {
             let track = clip.height
             let length = max(12,track*track/(track+rail.limit))
             let y = clip.minY+(track-length)*rail.offset/rail.limit
-            canvas.box(Rect(x:size.width-4,y:y,width:3,height:length),0x566171,1.5)
+            canvas.box(Rect(x:body.maxX-4,y:y,width:3,height:length),0x566171,1.5)
         }
         return width
     }
 
     func widget(at point: CGPoint) -> ProjectWidget? {
-        guard localWidgets, let index = target(point), case .widget(let widget, _) = hits[index].1,
+        guard page == .thread, localWidgets, let index = target(point), case .widget(let widget, _) = hits[index].1,
               snapshot.state.widgets?.contains(widget) == true else { return nil }
         return widget
     }
@@ -142,7 +141,7 @@ extension Surface {
         case .divider: rail.dragStart = point.x + rail.mode.width
         case .layout: widgetLayoutMenu(event)
         case .toggle:
-            let available = bounds.width-sideWidth
+            let available = rail.frame.maxX-sideWidth
             if rail.mode == .icons && available < 525 { rail.choose(.closed) }
             else { rail.choose(rail.mode == .labels || available < 525 ? .icons : .labels) }
             refresh()

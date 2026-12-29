@@ -72,6 +72,9 @@ import ConductorCore
         historyPaths = Set(preferences.stringArray(forKey: "metal.history") ?? [])
         view.filtered = !preferences.bool(forKey: "metal.fullStream")
         view.sidebar = !preferences.bool(forKey: "metal.hideSidebar")
+        if let width = preferences.object(forKey: "metal.sidebarWidth") as? Double {
+            view.sidebarWidth = min(355, max(209, width))
+        }
         view.action = { [weak self] in self?.handle($0) }
         view.widgetMenu = { [weak self] widget in self?.widgetMenu(widget) }
         view.input.edit = { [weak self] in
@@ -120,14 +123,59 @@ import ConductorCore
         case .sample: switchProject(nil)
         case .projects: projectMenu()
         case .thread(let id): showThread(id)
+        case .overview: showPage(.overview)
+        case .tickets: showPage(.tickets)
+        case .board: showPage(.board)
+        case .inspector:
+            guard view.page == .thread else { return }
+            if view.sideChatVisible { handleSideChat(.hide); view.inspectorVisible = true }
+            else { view.inspectorVisible.toggle() }
+            view.refresh()
+        case .page(let command):
+            if !view.projectName.isEmpty { handlePage(command) }
+        case .inspect(let command): handleInspector(command)
+        case .chat(let command): handleChat(command)
+        case .sideChat(let command):
+            if engine != nil { handleSideChat(command) }
+        case .history: view.historyExpanded.toggle(); view.refresh()
+        case .tree(let id):
+            if !view.collapsedTrees.insert(id).inserted { view.collapsedTrees.remove(id) }
+            view.refresh()
+        case .coordinator:
+            guard let engine else { return }
+            createAgent(.coordinator, parent: view.snapshot.state.conductor, ticket: nil, engine: engine)
+        case .worker(let workspace):
+            guard let engine else { return }
+            createAgent(.worker, parent: view.snapshot.state.conductor, ticket: nil, engine: engine, workspaceID: workspace)
+        case .network:
+            let status = view.snapshot.multiplayer
+            let dialog = Dialog("Multiplayer", status.mode.rawValue.capitalized)
+            dialog.label(status.syncStatus)
+            for peer in status.peers {
+                dialog.label(peer.name + (peer.connected ? " · Connected" : " · Offline"))
+            }
+            if let error = status.error { dialog.label(error) }
+            _ = dialog.show(close: "Done")
+        case .settings: projectMenu()
+        case .projectSearch:
+            if view.sample { performAction(.search) } else { searchProject() }
+        case .attach:
+            guard view.editable else { return }
+            if view.inspectorOverlay { view.inspectorVisible = false; focusAfterDraw = true; view.refresh() }
+            performAction(.attach)
+        case .ignore: break
         case .stream:
+            guard view.page == .thread else { return }
             guard session != nil, view.selected == Agent.mainID else { return }
             view.filtered.toggle()
             preferences.set(!view.filtered, forKey: "metal.fullStream")
             session?.reload()
-        case .latest: view.items.latest(); view.refresh()
+        case .latest: if view.page == .thread { view.items.latest(); view.refresh() }
         case .sidebar:
-            view.sidebar.toggle()
+            if view.sideChatVisible && view.sideWidth == 0 {
+                handleSideChat(.hide)
+                view.sidebar = true
+            } else { view.sidebar.toggle() }
             preferences.set(!view.sidebar, forKey: "metal.hideSidebar")
             view.refresh()
         case .retry: retry()
@@ -207,6 +255,22 @@ import ConductorCore
                 await shutDownProject()
                 session = candidate
                 view.widgetProjectID = next?.id
+                view.hidePageControls()
+                view.hideSideChatControls()
+                view.sideChat = MetalSideChat()
+                view.sideChatVisible = false
+                view.sideChatScroll = 0
+                view.pages = MetalPages()
+                view.pages.root = next?.root
+                view.page = .thread
+                view.pageOffsets.removeAll()
+                view.pageScroll = 0
+                view.inspectorState = MetalInspector()
+                view.inspectorVisible = true
+                view.inspectorScroll = 0
+                view.chatState = MetalChat()
+                view.historyExpanded = false
+                view.collapsedTrees.removeAll()
                 view.sideScroll = 0
                 view.selected = Agent.mainID
                 view.sample = false
@@ -233,7 +297,8 @@ import ConductorCore
                 let snapshot = try await session.snapshot()
                 guard self.session === session else { return }
                 session.apply(snapshot)
-                session.reload()
+                if self.view.page == .thread { session.reload() }
+                else { self.view.refresh() }
             }
             return
         }
@@ -262,7 +327,25 @@ import ConductorCore
         }
     }
 
-    func showThread(_ id: String) {
+    func showPage(_ page: MetalPage) {
+        guard !view.projectName.isEmpty else { return }
+        if view.page != page {
+            window?.makeFirstResponder(nil)
+            view.hidePageControls()
+            view.pageOffsets[view.page] = view.pageScroll
+            view.page = page
+            view.pageScroll = view.pageOffsets[page] ?? 0
+            view.pageLimit = 0
+            view.hits.removeAll()
+            view.scroll.isHidden = true
+            focusAfterDraw = view.editable
+        }
+        if page != .thread { pageOpened() }
+        view.refresh()
+    }
+
+    func showThread(_ id: String, reveal: Bool = true) {
+        if view.sample && id == Agent.mainID { showPage(.thread); return }
         guard let session else { return }
         // delegate() can return before its snapshot gets through the frame batch.
         guard view.snapshot.state.agents[id] != nil else {
@@ -270,9 +353,15 @@ import ConductorCore
             return
         }
         session.pendingSelection = nil
+        if reveal && view.page != .thread { showPage(.thread) }
         if id != view.selected {
             saveDraft()
+            view.inspectorScroll = 0
             view.selected = id
+            if let agent = view.snapshot.state.agents[id] {
+                if agent.retired { view.historyExpanded = true }
+                if let tree = agent.workspaceID { view.collapsedTrees.remove(tree) }
+            }
             restoreDraft()
             session.reload()
         } else { focusAfterDraw = view.editable; view.refresh() }
@@ -290,7 +379,7 @@ import ConductorCore
     private func restoreDraft() {
         let draft = draftKey.flatMap { drafts.removeValue(forKey: $0) }
         setDraft(draft)
-        focusAfterDraw = engine != nil && !view.current.retired
+        focusAfterDraw = view.page == .thread && engine != nil && !view.current.retired
     }
 
     private func setDraft(_ draft: Draft?) {
@@ -406,7 +495,10 @@ import ConductorCore
         let file = submenu("File")
         add(file, "Open Project…", .open, "o")
         add(file, "Browse History…", .browse, "o", [.command, .shift])
-        add(file, "Switch Project…", .projects, "p", [.command, .shift])
+        add(file, "Switch Project…", .projects)
+        add(file, "New Worker…", .worker(nil), "n")
+        add(file, "New Ticket…", .page(.newTicket), "t")
+        add(file, "Project Settings…", .settings, ",")
         add(file, "Stress Test", .sample)
         file.addItem(.separator())
         file.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
@@ -419,13 +511,21 @@ import ConductorCore
         edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         edit.addItem(.separator())
+        add(edit, "Search Project…", .projectSearch, "k")
         add(edit, "Search Thread…", .search, "f")
         add(edit, "Attach Files…", .attach, "u")
         let navigation = submenu("View")
-        add(navigation, "Toggle Sidebar", .sidebar, "b")
+        add(navigation, "Toggle Sidebar", .sidebar, "s", [.command, .control])
+        add(navigation, "Toggle Inspector", .inspector, "i", [.command, .option])
+        add(navigation, "Toggle Side Chats", .sideChat(.toggle), "j")
+        add(navigation, "New Side Chat", .sideChat(.new), "j", [.command, .option])
+        add(navigation, "Pause or Resume Project", .pause, "p", [.command, .shift])
         add(navigation, "Toggle For You / Full Stream", .stream, "f", [.command, .shift])
         add(navigation, "Go to Latest", .latest, "l", [.command, .shift])
         add(navigation, "Conductor", .thread(Agent.mainID), "1")
+        add(navigation, "Overview", .overview, "2")
+        add(navigation, "Tickets", .tickets, "3")
+        add(navigation, "Message Board", .board, "4")
         navigation.addItem(withTitle: "Previous Thread", action: #selector(moveThread(_:)), keyEquivalent: "[").target = self
         navigation.addItem(withTitle: "Next Thread", action: #selector(moveThread(_:)), keyEquivalent: "]").target = self
         navigation.addItem(withTitle: "Focus Message", action: #selector(focusMessage), keyEquivalent: "l").target = self
@@ -449,7 +549,11 @@ import ConductorCore
     }
 
     @objc private func focusMessage() {
-        if view.editable { window.makeFirstResponder(view.input) }
+        guard !view.loading, engine != nil else { return }
+        showPage(.thread)
+        if view.bounds.width-view.sideWidth < 790 { view.inspectorVisible = false }
+        focusAfterDraw = true
+        view.refresh()
     }
 
     @objc private func moveThread(_ item: NSMenuItem) {
@@ -464,6 +568,37 @@ import ConductorCore
         if let location { openFolder(location.root, history: false) }
     }
 
+    private func searchProject() {
+        guard let session else { return }
+        let dialog = Dialog("Search " + view.projectName)
+        let field = dialog.field("Find messages across threads")
+        guard dialog.show(["Search"]) == 0 else { return }
+        let query = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return }
+        run { [self] in
+            let rows: [TranscriptItem]
+            let filtered = view.filtered
+            if let engine { rows = try await engine.search(query, forUserOnly: filtered) }
+            else if let reader { rows = try await reader.search(query, agent: nil, filtered: filtered) }
+            else { return }
+            guard self.session === session, view.filtered == filtered else { return }
+            let menu = NSMenu()
+            for row in rows {
+                guard let thread = view.threads.first(where: { $0.id == row.agentID }) else { continue }
+                let text = row.text.prefix(90).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                menu.addItem(WidgetMenuItem(thread.name + " · " + text) { [weak self] in
+                    guard let self, self.session === session else { return }
+                    self.showThread(row.agentID)
+                    let result = Dialog(thread.name, row.timestamp.formatted())
+                    result.text(row.text)
+                    _ = result.show(close: "Done")
+                })
+            }
+            if menu.items.isEmpty { notify("No messages found") }
+            else { menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil) }
+        }
+    }
+
     private func projectMenu() {
         let menu = NSMenu()
         add(menu, "Open Project…", .open)
@@ -473,6 +608,19 @@ import ConductorCore
         }
         if engine != nil {
             menu.addItem(withTitle: "Add Install App Widget…", action: #selector(installWidget), keyEquivalent: "").target = self
+        }
+        if let location {
+            menu.addItem(WidgetMenuItem("Show in Finder") {
+                NSWorkspace.shared.activateFileViewerSelecting([location.root])
+            })
+            add(menu, "Permissions…", .inspect(.permissions))
+            add(menu, "Prompts…", .inspect(.prompts))
+            add(menu, "Account and Usage…", .usage)
+            add(menu, "Multiplayer…", .network)
+            menu.addItem(.separator())
+            add(menu, "Overview", .overview)
+            add(menu, "Tickets", .tickets)
+            add(menu, "Message Board", .board)
         }
         add(menu, view.sidebar ? "Hide Sidebar" : "Show Sidebar", .sidebar)
         if !view.threads.isEmpty {
@@ -487,6 +635,7 @@ import ConductorCore
                 add(menu, (path as NSString).abbreviatingWithTildeInPath + suffix, .recent(path))
             }
         }
-        menu.popUp(positioning: nil, at: NSPoint(x: 14, y: 56), in: view)
+        let origin = view.bounds.contains(view.hover) ? view.hover : NSPoint(x: 14, y: 56)
+        menu.popUp(positioning: nil, at: origin, in: view)
     }
 }

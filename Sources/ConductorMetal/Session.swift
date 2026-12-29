@@ -46,12 +46,18 @@ import ConductorCore
     func snapshot() async throws -> ProjectSnapshot {
         switch source {
         case .live(let engine): return await engine.snapshot()
-        case .history(let reader): return try await ProjectSnapshot(state: reader.state())
+        case .history(let reader):
+            let state = try await reader.state()
+            let tickets = await Task.detached(priority: .userInitiated) { [location] in
+                (try? TicketStore(root: location.root).load()) ?? []
+            }.value
+            return ProjectSnapshot(state: state, tickets: tickets)
         }
     }
 
     func start(_ snapshot: ProjectSnapshot) {
         apply(snapshot)
+        view.inspectorState.start(view, location: location)
         reload()
         guard let engine else { return }
         listener = Task { [weak self] in
@@ -81,9 +87,11 @@ import ConductorCore
             invalidated = true
             pendingSnapshot = next
         case .items(let rows):
+            view.inspectorState.receive(rows, view: view)
             for row in rows where row.agentID == view.selected { changes[row.id] = row }
             if changes.isEmpty { return }
-        case .reconnecting, .post: return
+        case .post(let post): desktop.boardChanged(post); return
+        case .reconnecting: return
         }
         guard flush == nil else { return }
         flush = Task { [weak self] in
@@ -100,6 +108,8 @@ import ConductorCore
         }
         if invalidated {
             invalidated = false
+            view.inspectorState.reload(view)
+            if view.page == .board { desktop.pageOpened() }
             reload()
         } else if page == nil {
             applyChanges()
@@ -109,12 +119,14 @@ import ConductorCore
 
     func apply(_ snapshot: ProjectSnapshot) {
         guard !closed else { return }
+        let previous = view.snapshot
         view.snapshot = snapshot
+        view.sideChat.reconcile(previous.sideChats, with: snapshot.sideChats, in: view)
         view.threads = snapshot.state.orderedAgents.filter(snapshot.state.isCurrentMember)
         if let pendingSelection, snapshot.state.agents[pendingSelection] != nil {
             desktop.showThread(pendingSelection)
         } else if !view.threads.contains(where: { $0.id == view.selected }) {
-            desktop.showThread(Agent.mainID)
+            desktop.showThread(Agent.mainID, reveal: false)
         }
     }
 
@@ -181,8 +193,8 @@ import ConductorCore
     }
 
     func markReadIfVisible() {
-        guard !closed, let engine, loaded, !invalidated, !view.loading, desktop.window.isKeyWindow,
-              view.items.following, view.current.hasUnread, markingRead != view.selected else { return }
+        guard !closed, let engine, loaded, !invalidated, view.canMarkRead,
+              desktop.window.isKeyWindow, markingRead != view.selected else { return }
         let id = view.selected
         markingRead = id
         Task { [weak self] in
