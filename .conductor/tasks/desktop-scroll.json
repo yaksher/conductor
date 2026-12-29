@@ -10,7 +10,7 @@
     "P1"
   ],
   "parentID" : "desktop-polish",
-  "status" : "todo",
+  "status" : "inProgress",
   "title" : "Compute chat scrollbar thumb size and position across entire history including unloaded sections",
-  "updatedAt" : "2026-12-29T21:09:06.121Z"
+  "updatedAt" : "2026-12-29T21:09:06.702Z"
 }
