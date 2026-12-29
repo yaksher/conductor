@@ -5,6 +5,8 @@ import Foundation
 public struct MobileRequest: Codable, Sendable {
     public enum Action: String, Codable, Sendable {
         case snapshot, history, board, send, steer, pause, resume, stop, approve, decline
+        case queue, ticket, editQueued, removeQueued, selectModel
+        case pauseProject, resumeProject, createTicket, editTicket, post, dm, dispatch
     }
     public enum Audience: String, Codable, Sendable { case forYou, fullStream }
     public let id: String
@@ -17,6 +19,10 @@ public struct MobileRequest: Codable, Sendable {
     public var approvalID: String?
     public var before: String?
     public var audience: Audience?
+    public var queueID, ticketID, title, details, status, parentID: String?
+    public var dependencies, labels, tags: [String]?
+    public var name, role, model, effort: String?
+    public var fastMode: Bool?
 }
 
 public struct MobileResponse: Codable, Sendable {
@@ -27,6 +33,10 @@ public struct MobileResponse: Codable, Sendable {
     public var history: [MobileMessage]?
     public var board: [MobilePost]?
     public var before: String?
+    public var queue: [MobileQueued]?
+    public var ticket: MobileTicket?
+    public var revision: String?
+    public var truncated: Bool?
 }
 
 public struct MobileSnapshot: Codable, Sendable {
@@ -37,6 +47,11 @@ public struct MobileSnapshot: Codable, Sendable {
     public let tickets: [MobileTicket]
     public let approvals: [MobileApproval]
     public let truncated: Bool
+    public var revision: String?
+    public var actions: [MobileRequest.Action] = []
+    public var models: [MobileModel] = []
+    public var capacity: [MobileCapacity] = []
+    public var usage: [MobileUsage] = []
 }
 
 public struct MobileThread: Codable, Sendable {
@@ -44,11 +59,17 @@ public struct MobileThread: Codable, Sendable {
     public let paused, running: Bool
     public let queued: Int
     public var actions: [MobileRequest.Action]
+    public var model, effort: String?
+    public var fastMode: Bool?
 }
 
 public struct MobileTicket: Codable, Sendable {
     public let id, title, status: String
     public let assignee: String?
+    public var details, parentID: String?
+    public var dependencies: [String] = []
+    public var labels: [String] = []
+    public var truncated = false
 }
 
 public struct MobileApproval: Codable, Sendable {
@@ -78,4 +99,27 @@ public struct MobilePost: Codable, Sendable {
     public let text: String
     public let timestamp: Double
     public let truncated: Bool
+}
+
+public struct MobileQueued: Codable, Sendable, Equatable {
+    public let id, text: String
+    public let editable: Bool
+}
+
+public struct MobileModel: Codable, Sendable {
+    public let id, name: String
+    public let efforts: [String]
+    public let defaultEffort: String?
+    public let supportsFast: Bool
+}
+
+public struct MobileCapacity: Codable, Sendable {
+    public let role: String
+    public let running, limit: Int
+}
+
+public struct MobileUsage: Codable, Sendable {
+    public let name: String
+    public let usedPercent: Double
+    public let resetsAt: Double?
 }

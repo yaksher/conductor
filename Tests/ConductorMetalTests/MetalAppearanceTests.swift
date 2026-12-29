@@ -65,8 +65,8 @@ final class MetalAppearanceTests: XCTestCase {
             XCTAssertEqual(surface.input.string, text)
             let before = canvas.misses
             let pixels = try draw()
-            XCTAssertEqual(pixels[0] & 0xffffff, night ? 0x232325 : 0xffffff)
-            XCTAssertEqual(pixels[315 * texture.width + 680] & 0xffffff, night ? 0x26364a : 0xeaf3ff)
+            XCTAssertEqual(pixels[0] & 0xffffff, night ? 0x121418 : 0xffffff)
+            XCTAssertEqual(pixels[315 * texture.width + 680] & 0xffffff, night ? 0x2b303a : 0xe9eef5)
             if mode != "system" { XCTAssertGreaterThan(canvas.misses, before) }
             let warm = canvas.misses
             XCTAssertTrue(try draw() == pixels)
@@ -86,19 +86,12 @@ final class MetalAppearanceTests: XCTestCase {
 
     @MainActor private func captureSheet(_ panel: NSPanel, to url: URL) throws {
         let content = try XCTUnwrap(panel.contentView)
-        let size = content.bounds.size
-        XCTAssertGreaterThan(size.width, 0)
-        XCTAssertGreaterThan(size.height, 0)
-        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2),
-            pixelsHigh: Int(size.height * 2), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
-            isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 32))
-        bitmap.size = size
+        // AppKit's display pass omits CAMetalLayer. Composite native editors over the GPU readback.
+        let bitmap = try XCTUnwrap(MetalChrome.snapshot(in: content))
         let context = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: bitmap))
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = context
         content.effectiveAppearance.performAsCurrentDrawingAppearance {
-            NSColor.windowBackgroundColor.setFill()
-            content.bounds.fill()
             content.displayIgnoringOpacity(content.bounds, in: context)
         }
         NSGraphicsContext.restoreGraphicsState()
@@ -161,24 +154,21 @@ final class MetalAppearanceTests: XCTestCase {
         defer { desktop.preferences.removePersistentDomain(forName: suite) }
         let removed = surface.recent[4]
         desktop.historyPaths.insert(removed)
-        surface.workspaceContext = { desktop.workspaceMenu($0) }
-        defer { surface.workspaceContext = nil }
-        let observer = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification,
-            object: nil, queue: .main) { note in
-            MainActor.assumeIsolated {
-                guard let menu = note.object as? NSMenu else { return }
-                let index = menu.indexOfItem(withTitle: "Remove from Recent")
-                guard index >= 0 else { return }
-                let timer = Timer(timeInterval: 0.1, repeats: false) { _ in
-                    MainActor.assumeIsolated {
-                        menu.performActionForItem(at: index)
-                        menu.cancelTracking()
-                    }
-                }
-                RunLoop.main.add(timer, forMode: .eventTracking)
+        // Exercise the actual action list without relying on a key window or stealing focus.
+        surface.workspaceContext = { action in
+            desktop.workspaceMenu(action) { titles in
+                let list = MetalMenuList(frame: frame, device: gpu)
+                list.isPaused = true
+                list.canvas = surface.canvas
+                list.rows = MetalMenuRows(titles, checked: [], disabled: [], separators: [])
+                list.prepare()
+                let items = list.accessibilityChildren() as? [NSAccessibilityElement]
+                let remove = items?.first { $0.accessibilityLabel() == "Remove from Recent" }
+                XCTAssertTrue(remove?.accessibilityPerformPress() == true)
+                return list.result
             }
         }
-        defer { NotificationCenter.default.removeObserver(observer) }
+        defer { surface.workspaceContext = nil }
         let event = try XCTUnwrap(contextClick)
         surface.rightMouseDown(with: event)
         XCTAssertFalse(surface.recent.contains(removed))

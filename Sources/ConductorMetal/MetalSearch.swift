@@ -145,6 +145,10 @@ extension Transcript {
         field.action = #selector(openFirst)
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 530, height: 345))
         scroll.hasVerticalScroller = true
+        scroll.drawsBackground = false
+        scroll.borderType = .noBorder
+        table.backgroundColor = .clear
+        table.selectionHighlightStyle = .none
         table.headerView = nil
         table.rowHeight = 32
         table.style = .inset
@@ -181,6 +185,7 @@ extension Transcript {
         submitted = false
         rows = [Row(title: "Searching…", subtitle: "", target: nil)]
         table.reloadData()
+        MetalChrome.refresh(in: table)
         let query = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         let snapshot = desktop.view.snapshot
         task = Task { [weak self] in
@@ -232,6 +237,7 @@ extension Transcript {
                 task = nil
                 table.reloadData()
                 table.scrollRowToVisible(0)
+                MetalChrome.refresh(in: table)
                 if submitted { openFirst() }
             } catch { }
         }
@@ -247,21 +253,30 @@ extension Transcript {
         dialog.dismiss()
     }
 
+    private final class ResultRow: NSTableRowView, MetalChromeDrawing {
+        func paintChrome(_ canvas: Canvas, in rect: CGRect) {
+            if isSelected { canvas.box(rect, .brandSurface, 6) }
+        }
+    }
+
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { ResultRow() }
+    func tableViewSelectionDidChange(_ notification: Notification) { MetalChrome.refresh(in: table) }
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { rows[row].target != nil }
     func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
         let result = rows[row]
-        let label = NSTextField(labelWithString: result.title)
+        let label = MetalField(labelWithString: result.title)
+        label.textColor = ink.native
         label.lineBreakMode = .byTruncatingTail
         label.toolTip = result.title
         guard result.target != nil else {
             label.font = .boldSystemFont(ofSize: 12)
-            label.textColor = .secondaryLabelColor
+            label.textColor = muted.native
             return label
         }
-        let subtitle = NSTextField(labelWithString: result.subtitle)
+        let subtitle = MetalField(labelWithString: result.subtitle)
         subtitle.font = .systemFont(ofSize: 11)
-        subtitle.textColor = .secondaryLabelColor
+        subtitle.textColor = muted.native
         subtitle.lineBreakMode = .byTruncatingMiddle
         subtitle.widthAnchor.constraint(lessThanOrEqualToConstant: 160).isActive = true
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)

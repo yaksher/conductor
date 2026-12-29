@@ -3,16 +3,19 @@ import ConductorCore
 import ServiceManagement
 
 @MainActor final class MetalSettingsGlobal {
-    private let dialog = Dialog("Global settings", icon: "gearshape")
-    private let background = BackgroundMode.shared
-    private let service = MetalSettingsForm(frame: NSRect(x: 0, y: 0, width: 490, height: 220))
+    let dialog = Dialog("Global settings", icon: "gearshape")
+    private let background: BackgroundMode
+    private let preferences: UserDefaults
+    private let service = MetalSettingsForm(frame: NSRect(x: 0, y: 0, width: 472, height: 220))
     private let limits = MetalSettingsForm(frame: NSRect(x: 0, y: 0, width: 490, height: 110))
     private let initial: [Int]
     private var edited: [String]
     private var watch: Task<Void, Never>?
 
-    init() {
-        let values = MetalSettingsDefaults.limits
+    init(background: BackgroundMode? = nil, preferences: UserDefaults = .standard) {
+        self.background = background ?? .shared
+        self.preferences = preferences
+        let values = MetalSettingsDefaults.limits(defaults: preferences)
         initial = [values.workers, values.coordinators, values.subagents]
         edited = initial.map(String.init)
     }
@@ -20,20 +23,24 @@ import ServiceManagement
     func present(_ parent: NSWindow) {
         dialog.section("Appearance", icon: "circle.lefthalf.filled")
         let modes = ["system", "light", "dark"]
-        let mode = UserDefaults.standard.string(forKey: "appAppearance") ?? "system"
+        let mode = MetalSettingsDefaults.appearance(defaults: preferences)
         let appearance = dialog.tabs(modes.map(\.capitalized), selected: modes.firstIndex(of: mode) ?? 0)
-        limits.bind(appearance) {
-            UserDefaults.standard.set(modes[appearance.selectedSegment], forKey: "appAppearance")
-            MetalSettingsDefaults.applyAppearance()
+        limits.bind(appearance) { [preferences] in
+            guard modes.indices.contains(appearance.selectedSegment) else { return }
+            preferences.set(modes[appearance.selectedSegment], forKey: "appAppearance")
+            MetalSettingsDefaults.applyAppearance(defaults: preferences)
         }
         dialog.label("Applies immediately to all windows. System follows your Mac’s appearance.")
         dialog.section("Background activity", icon: "menubar.rectangle")
         background.refresh()
         renderService()
         // Keep the section height stable while macOS changes the login item status.
-        let container = NSView()
-        container.addSubview(service)
-        dialog.custom(container, height: 230)
+        let container = NSScrollView()
+        container.drawsBackground = false
+        container.hasVerticalScroller = true
+        container.autohidesScrollers = true
+        container.documentView = service
+        dialog.custom(container, height: min(218, max(150, service.frame.height)))
         dialog.section("Concurrent turns for new projects", icon: "person.3")
         for (i, name) in ["Workers", "Coordinators", "One-shot subagents"].enumerated() {
             limits.limit(name, edited[i]) { [self] text in
@@ -69,6 +76,7 @@ import ServiceManagement
         let values = edited.compactMap(MetalSettingsDefaults.value)
         dialog.buttons.first?.isEnabled = values.count == 3 && values != initial && !dialog.busy
         dialog.problem(values.count == 3 ? "" : MetalSettingsDefaults.invalidMessage)
+        MetalChrome.refresh(in: limits)
     }
 
     private func shouldClose(_ index: Int?) -> Bool {
@@ -84,7 +92,7 @@ import ServiceManagement
         }
         guard values.count == 3 else { update(); return false }
         for i in values.indices where values[i] != initial[i] {
-            UserDefaults.standard.set(values[i], forKey: MetalSettingsDefaults.keys[i])
+            preferences.set(values[i], forKey: MetalSettingsDefaults.keys[i])
         }
         return true
     }
@@ -126,6 +134,6 @@ import ServiceManagement
             service.button("Open Login Items…", enabled: available) { SMAppService.openSystemSettingsLoginItems() }
             service.button("Remove Request", enabled: available) { [self] in perform { await self.background.disable() } }
         }
-        service.frame.origin.y = 230 - service.frame.height
+        MetalChrome.refresh(in: service)
     }
 }

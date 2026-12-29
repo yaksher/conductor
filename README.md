@@ -138,7 +138,9 @@ Choose **Project → Multiplayer…** to host a project or join from another Mac
 
 ## Control from a phone
 
-Open **Project → Mobile Control…** on the Mac to pair a trusted phone with this project. Follow the [mobile setup guide](docs/mobile.md) for private access with Tailscale Serve, a public HTTPS domain or an IP with a matching certificate. The phone can read chats, tickets and board posts and direct agents using the Mac’s account and permissions. Mobile access and phone command approvals both start off. Paired phones can stay connected while Conductor runs in the background. Choose **Stop Mobile Control** to revoke access.
+To pair the native iOS app or a phone browser, open **Conductor → Mobile Control…** in Standard or **File → Mobile Control…** in Metal. **Pairing grants access to every current and future project hosted by that edition**, including hidden and background projects. Phones can read chats, change tickets and direct agents using the Mac’s account and permissions. Mobile control, command approvals and native Terminal access start off. Terminal requires a separate grant per device and gives full shell access as the Mac user. Choose **Stop Mobile Control** to revoke all devices for that edition.
+
+The [mobile setup guide](docs/mobile.md) covers building the iOS app, trusted HTTPS, pairing, Terminal and revocation. Give each edition a dedicated hostname because browser cookies are shared across ports.
 
 ## Build and check
 
@@ -160,6 +162,6 @@ For experimental in-process Codex sessions, see the [opt-in build and offline ch
 ## Boundaries
 
 - Codex owns shell sandboxing and approval decisions. Conductor provides native review cards for supported app-server requests. **Full access** removes the worker sandbox. Managed Codex policies can apply additional restrictions. Project tools have their own role checks and can commit tickets or dispatch workers even from a read-only coordinator.
-- Chat, tickets, settings, queues and worktrees have [different storage and recovery rules](docs/architecture.md). Conductor stores local state in the current Mac user account. When you enable mobile control, that Mac serves the phone interface. Keep the Mac awake and protect access to your HTTPS endpoint.
+- Chat, tickets, settings, queues and worktrees have [different storage and recovery rules](docs/architecture.md). Conductor stores local state in the current Mac user account. When you enable mobile control, that Mac serves the web interface and native app requests. Keep the Mac awake and protect access to your HTTPS endpoint.
 - The UI uses SwiftUI, AppKit and native Markdown and math layouts. Unsupported formulas fall back to source. An offline WebKit preview runs HTML demos with local assets in the demo’s folder. Ask for `Demos/<name>/index.html` and open its link or use **Project → Preview HTML…**.
 - Codex saves the tools available when a session starts. On an older idle thread, use **New Codex Session…** to get the current tools. Earlier messages remain in local history. The new model context starts with project settings, without replaying the previous chat.

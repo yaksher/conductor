@@ -62,13 +62,13 @@ extension Desktop {
     let paths: [String]
     private(set) var selected = Set<String>()
     private let table = NSTableView()
-    private let summary = NSTextField(wrappingLabelWithString: "")
+    private let summary = MetalField(wrappingLabelWithString: "")
 
     init(_ paths: [String]) {
         self.paths = paths
         super.init(frame: NSRect(x: 0, y: 0, width: 500, height: 212))
         for (index, title) in ["Select all", "Clear"].enumerated() {
-            let button = NSButton(title: title, target: self, action: #selector(changeAll))
+            let button = MetalButton(title: title, target: self, action: #selector(changeAll))
             button.tag = index
             button.frame = NSRect(x: index * 100, y: 182, width: 98, height: 30)
             addSubview(button)
@@ -76,6 +76,10 @@ extension Desktop {
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 42, width: 500, height: 138))
         scroll.autoresizingMask = .width
         scroll.hasVerticalScroller = true
+        scroll.drawsBackground = false
+        scroll.borderType = .noBorder
+        table.backgroundColor = .clear
+        table.selectionHighlightStyle = .none
         table.headerView = nil
         table.rowHeight = 23
         table.addTableColumn(NSTableColumn(identifier: .init("path")))
@@ -87,7 +91,7 @@ extension Desktop {
         summary.frame = NSRect(x: 0, y: 0, width: 500, height: 38)
         summary.autoresizingMask = .width
         summary.font = .systemFont(ofSize: 12)
-        summary.textColor = .secondaryLabelColor
+        summary.textColor = muted.native
         addSubview(summary)
         updateSummary()
     }
@@ -97,7 +101,7 @@ extension Desktop {
     func numberOfRows(in tableView: NSTableView) -> Int { paths.count }
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        let button = NSButton(checkboxWithTitle: paths[row], target: self, action: #selector(toggle))
+        let button = MetalButton(checkboxWithTitle: paths[row], target: self, action: #selector(toggle))
         button.tag = row
         button.toolTip = paths[row]
         button.cell?.lineBreakMode = .byTruncatingMiddle
@@ -121,5 +125,6 @@ extension Desktop {
         summary.stringValue = selected.isEmpty
             ? "The first commit will be empty. Workers can use existing files once you commit them."
             : "\(selected.count) selected for Git history and available to workers. Check for secrets before continuing."
+        MetalChrome.refresh(in: self)
     }
 }

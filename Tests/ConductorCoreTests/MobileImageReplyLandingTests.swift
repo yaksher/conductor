@@ -14,12 +14,14 @@ final class MobileImageReplyLandingTests: XCTestCase {
         }
         await engine.connect()
         await engine.record(TranscriptItem(id: "original", agentID: "main", kind: .assistant, text: "Quote source"))
-        let sessions = MobileSessions { MobileControlSession(engine: engine) }
+        let sessions = MobileSessions(limiter: MobileTokenLimiter()) { MobileControlSession(engine: engine) }
         defer { sessions.stop() }
         var cookie: String?
+        var project: UUID?
         func post(_ path: String, _ fields: [String: Any]) async throws -> MobileHTTPResponse {
             var headers = ["host": "mac.example", "origin": "https://mac.example", "x-forwarded-proto": "https",
                            "content-type": "application/json", "x-request-id": UUID().uuidString]
+            headers["x-mobile-project"] = project?.uuidString
             headers["cookie"] = cookie
             headers["x-mobile-device"] = sessions.devices.first?.id.uuidString
             let body = try JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys])
@@ -30,6 +32,7 @@ final class MobileImageReplyLandingTests: XCTestCase {
         }
         let pair = try await post("/pair", ["name":"Phone", "code":try sessions.issuePairing().code])
         cookie = try XCTUnwrap(pair.setCookie?.components(separatedBy: ";").first)
+        project = try firstMobileProject(await post("/projects", [:]).body)
         func api(_ fields: [String: Any]) async throws -> MobileResponse {
             let response = try await post(fields["images"] == nil ? "/api" : "/api/images", fields)
             return try JSONDecoder().decode(MobileResponse.self, from: response.body)

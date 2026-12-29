@@ -30,7 +30,7 @@ import ConductorCore
 
     private let body = Document()
     private let sheet = Sheet(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
-    private let error = NSTextField(wrappingLabelWithString: "")
+    private let error = MetalField(wrappingLabelWithString: "")
     private let icon: String
     private var y: CGFloat = 0
     private var active = false
@@ -79,7 +79,7 @@ import ConductorCore
     func section(_ title: String, icon: String? = nil) {
         if y > 0 { y += 7 }
         let row = NSView()
-        let label = NSTextField(labelWithString: title)
+        let label = MetalField(labelWithString: title)
         label.font = .systemFont(ofSize: 14, weight: .semibold)
         label.textColor = Self.color(ink)
         let offset: CGFloat = icon == nil ? 0 : 24
@@ -91,15 +91,15 @@ import ConductorCore
     }
 
     private func symbol(_ name: String, size: CGFloat, x: CGFloat, y: CGFloat) -> NSImageView {
-        let image = NSImageView(frame: NSRect(x: x, y: y, width: size, height: size))
-        image.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)
+        let image = MetalSymbol(frame: NSRect(x: x, y: y, width: size, height: size))
+        image.symbolName = name
         image.symbolConfiguration = .init(pointSize: size * 0.8, weight: .medium)
         image.contentTintColor = Self.color(accent)
         return image
     }
 
     func tabs(_ titles: [String], selected: Int = 0) -> NSSegmentedControl {
-        let tabs = NSSegmentedControl(labels: titles, trackingMode: .selectOne, target: nil, action: nil)
+        let tabs = MetalSegments(labels: titles, trackingMode: .selectOne, target: nil, action: nil)
         tabs.segmentDistribution = .fillEqually
         tabs.selectedSegment = titles.indices.contains(selected) ? selected : -1
         add(tabs, height: 28)
@@ -108,7 +108,7 @@ import ConductorCore
 
     func label(_ text: String) {
         guard !text.isEmpty else { return }
-        let label = NSTextField(wrappingLabelWithString: text)
+        let label = MetalField(wrappingLabelWithString: text)
         label.isSelectable = true
         label.textColor = Self.color(ink)
         label.font = .systemFont(ofSize: 13)
@@ -118,7 +118,7 @@ import ConductorCore
 
     func field(_ name: String, _ text: String = "", secure: Bool = false) -> NSTextField {
         label(name)
-        let input = secure ? NSSecureTextField() : NSTextField()
+        let input: NSTextField = secure ? MetalSecureField() : MetalField()
         input.controlSize = .large
         input.bezelStyle = .roundedBezel
         input.stringValue = text
@@ -130,22 +130,20 @@ import ConductorCore
     }
 
     func date(_ value: Date) -> NSDatePicker {
-        let picker = NSDatePicker()
-        picker.datePickerElements = [.yearMonthDay, .hourMinute]
-        picker.dateValue = value
-        add(picker, height: 26)
-        return picker
+        let row = MetalSheetDateRow(width: width, value: value)
+        add(row, height: row.frame.height)
+        return row.input
     }
 
     func check(_ title: String, on: Bool = false) -> NSButton {
-        let button = NSButton(checkboxWithTitle: title, target: nil, action: nil)
+        let button = MetalButton(checkboxWithTitle: title, target: nil, action: nil)
         button.state = on ? .on : .off
         add(button, height: 20)
         return button
     }
 
     func picker(_ options: [String], selected: Int = 0) -> NSPopUpButton {
-        let picker = NSPopUpButton()
+        let picker = MetalPicker()
         // NSPopUpButton drops duplicate titles. Indices must stay aligned
         // when agents or schema choices share the same display name.
         for title in options {
@@ -159,13 +157,10 @@ import ConductorCore
     @discardableResult
     func text(_ value: String, edit: Bool = false, height: CGFloat = 175) -> NSTextView {
         let scroll = NSTextView.scrollableTextView()
-        scroll.wantsLayer = true
-        scroll.layer?.cornerRadius = 8
-        scroll.borderType = .lineBorder
+        MetalChrome.editor(scroll)
         scroll.hasHorizontalScroller = false
         add(scroll, height: height)
         let input = scroll.documentView as! NSTextView
-        input.backgroundColor = Self.color(MetalColor.background)
         input.textColor = Self.color(ink)
         input.insertionPointColor = Self.color(accent)
         input.isRichText = false
@@ -185,6 +180,7 @@ import ConductorCore
     func problem(_ message: String) {
         error.stringValue = message
         error.toolTip = message
+        MetalChrome.refresh(in: error)
         if !message.isEmpty {
             NSAccessibility.post(element: sheet, notification: .announcementRequested,
                                  userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.high.rawValue])
@@ -222,20 +218,20 @@ import ConductorCore
     }
 
     private func layout(_ actions: [String], close: String, cautious: Bool, parent: NSWindow) {
-        let root = Document()
+        let root = MetalSheetBackground()
         let inset: CGFloat = 24
         let total = width + 2 * inset
-        let title = NSTextField(labelWithString: sheet.title)
+        let title = MetalField(labelWithString: sheet.title)
         title.font = .systemFont(ofSize: 19, weight: .semibold)
         title.textColor = Self.color(ink)
         title.lineBreakMode = .byTruncatingTail
         title.toolTip = sheet.title
-        title.frame = NSRect(x: inset + 34, y: 20, width: width - 34, height: 26)
-        root.addSubview(symbol(icon, size: 24, x: inset, y: 20))
+        title.frame = NSRect(x: inset + 46, y: 20, width: width - 46, height: 26)
+        root.addSubview(symbol(icon, size: 20, x: inset + 7, y: 23))
         root.addSubview(title)
         let cancel = actions.isEmpty && close == "Cancel" ? "Close" : close
         buttons = (actions + [cancel]).enumerated().map { index, name in
-            let button = NSButton(title: name, target: self, action: #selector(clicked(_:)))
+            let button = MetalButton(title: name, target: self, action: #selector(clicked(_:)))
             let isCancel = index == actions.count
             button.tag = isCancel ? -1 : index
             button.controlSize = .large
@@ -246,8 +242,7 @@ import ConductorCore
             if isCancel { button.keyEquivalent = "\u{1b}" }
             else if index == 0 {
                 if !cautious { button.keyEquivalent = "\r" }
-                button.bezelColor = Self.color(accent)
-                button.contentTintColor = Self.color(dark)
+                button.role = .primary
             }
             return button
         }
@@ -263,9 +258,9 @@ import ConductorCore
             x -= size + 6
             root.addSubview(button)
         }
-        let top: CGFloat = 58
-        let footer = row + 56
-        let errorHeight: CGFloat = validate != nil || shouldClose != nil ? 38 : 8
+        let top: CGFloat = 74
+        let footer = row + 62
+        let errorHeight: CGFloat = validate != nil || shouldClose != nil ? 38 : 12
         let available = (parent.screen?.visibleFrame.height ?? 800) - 96 - top - footer - errorHeight
         let visible = min(y, max(90, available))
         let height = top + visible + errorHeight + footer
@@ -276,14 +271,16 @@ import ConductorCore
         scroll.documentView = body
         root.addSubview(scroll)
         error.frame = NSRect(x: inset, y: top + visible, width: width, height: errorHeight)
-        error.textColor = .systemOrange
+        error.textColor = Self.color(.warn)
         error.font = .systemFont(ofSize: 12, weight: .medium)
         error.isSelectable = true
         root.addSubview(error)
-        for button in buttons { button.frame.origin.y = height - 50 - button.frame.minY }
+        for button in buttons { button.frame.origin.y = height - 48 - button.frame.minY }
+        root.footerHeight = footer
         root.frame.size = NSSize(width: total, height: height)
         sheet.setContentSize(root.frame.size)
         sheet.contentView = root
+        MetalChrome.install(in: root)
         sheet.initialFirstResponder = focus ?? (cautious ? buttons.last : nil)
         sheet.recalculateKeyViewLoop()
     }

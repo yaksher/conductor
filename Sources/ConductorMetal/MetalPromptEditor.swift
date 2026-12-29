@@ -1,23 +1,23 @@
 import AppKit
 import ConductorCore
 
-private final class PromptRows: NSView {
+private final class PromptRows: NSView, MetalChromeDrawing {
     override var isFlipped: Bool { true }
     var selected = false
-    override func draw(_ dirtyRect: NSRect) {
-        if selected {
-            MetalColor.brandSurface.native.setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: 7, yRadius: 7).fill()
-        }
+
+    func paintChrome(_ canvas: Canvas, in rect: CGRect) {
+        guard selected else { return }
+        canvas.box(rect, .brandSurface, 7)
+        canvas.box(CGRect(x: rect.minX, y: rect.minY + 8, width: 3, height: rect.height - 16), accent, 1.5)
     }
 }
 
-private final class PromptButton: NSButton {
+private final class PromptButton: MetalButton {
     var invoke: (() -> Void)?
     @objc func clicked() { invoke?() }
 }
 
-final class MetalPromptEditor: NSView, NSTextFieldDelegate, NSTextViewDelegate {
+final class MetalPromptEditor: NSView, MetalChromeDrawing, NSTextFieldDelegate, NSTextViewDelegate {
     override var isFlipped: Bool { true }
     private var draft: MetalPromptDraft
     private let standing: String
@@ -45,6 +45,11 @@ final class MetalPromptEditor: NSView, NSTextFieldDelegate, NSTextViewDelegate {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    func paintChrome(_ canvas: Canvas, in rect: CGRect) {
+        canvas.box(CGRect(x: rect.minX + 224, y: rect.minY + 41, width: 1, height: rect.height - 90), line)
+        canvas.box(CGRect(x: rect.minX, y: rect.maxY - 43, width: rect.width, height: 1), line)
+    }
+
     override func layout() {
         super.layout()
         if bounds.size != renderedSize && bounds.width >= 650 && bounds.height >= 374 {
@@ -54,9 +59,9 @@ final class MetalPromptEditor: NSView, NSTextFieldDelegate, NSTextViewDelegate {
 
     @discardableResult
     private func label(_ text: String, _ frame: NSRect, heading: Bool = false, in parent: NSView? = nil) -> NSTextField {
-        let label = NSTextField(wrappingLabelWithString: text)
+        let label = MetalField(wrappingLabelWithString: text)
         label.frame = frame
-        label.font = .systemFont(ofSize: heading ? 12 : 11, weight: heading ? .semibold : .regular)
+        label.font = .systemFont(ofSize: heading ? 13 : 12, weight: heading ? .semibold : .regular)
         label.textColor = Dialog.color(heading ? ink : muted)
         (parent ?? self).addSubview(label)
         return label
@@ -73,6 +78,7 @@ final class MetalPromptEditor: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         button.invoke = { [weak self] in if let self { action(self) } }
         if let icon {
             button.isBordered = false
+            button.symbolName = icon
             button.image = NSImage(systemSymbolName: icon, accessibilityDescription: title)
             button.imagePosition = .imageOnly
             button.toolTip = title
@@ -87,7 +93,7 @@ final class MetalPromptEditor: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         subviews.forEach { $0.removeFromSuperview() }
         renderedSize = bounds.size
         let w = bounds.width, h = bounds.height
-        let tabs = NSSegmentedControl(labels: AgentRole.allCases.map(\.title), trackingMode: .selectOne,
+        let tabs = MetalSegments(labels: AgentRole.allCases.map(\.title), trackingMode: .selectOne,
                                       target: self, action: #selector(changeRole(_:)))
         tabs.frame = NSRect(x: 0, y: 0, width: w - 152, height: 30)
         tabs.segmentDistribution = .fillEqually
@@ -99,9 +105,6 @@ final class MetalPromptEditor: NSView, NSTextFieldDelegate, NSTextViewDelegate {
             $0.refresh()
         }
         buildList(offset: offset, reveal: reveal)
-        let divider = NSBox(frame: NSRect(x: 224, y: 41, width: 1, height: h - 90))
-        divider.boxType = .separator
-        addSubview(divider)
         if draft.previewing { preview() }
         else if let prompt = draft.selected { editor(prompt) }
         else {
@@ -110,13 +113,14 @@ final class MetalPromptEditor: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         }
         label("Prompts are joined in order, followed by standing instructions. Changes apply next turn.",
               .init(x: 2, y: h - 32, width: w - 132, height: 32))
-        let menu = NSPopUpButton(frame: .init(x: w - 120, y: h - 37, width: 120, height: 30), pullsDown: true)
+        let menu = MetalPicker(frame: .init(x: w - 120, y: h - 37, width: 120, height: 30), pullsDown: true)
         menu.addItems(withTitles: ["Defaults", "Load saved defaults…", "Restore built-in prompts…"])
         menu.autoenablesItems = false
         menu.item(at: 1)?.isEnabled = savedDefaults != nil
         menu.target = self
         menu.action = #selector(replace(_:))
         addSubview(menu)
+        MetalChrome.refresh(in: self)
         onSelection?(draft.role, draft.selectedID)
         if changed { onChange(draft.library) }
     }
@@ -209,8 +213,8 @@ final class MetalPromptEditor: NSView, NSTextFieldDelegate, NSTextViewDelegate {
 
     private func editor(_ prompt: InstructionPrompt) {
         let w = bounds.width, h = bounds.height
-        let name = NSTextField(frame: .init(x: 241, y: 42, width: w - 304, height: 25))
-        name.bezelStyle = .roundedBezel
+        let name = MetalField(frame: .init(x: 241, y: 42, width: w - 304, height: 25))
+        name.font = .systemFont(ofSize: 13, weight: .medium)
         name.placeholderString = "Prompt name"
         name.setAccessibilityLabel("Prompt name")
         name.stringValue = prompt.name
@@ -227,14 +231,14 @@ final class MetalPromptEditor: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         let roles = draft.library.roles(for: prompt.id)
         var x: CGFloat = 241
         for (index, role) in AgentRole.allCases.enumerated() {
-            let check = NSButton(checkboxWithTitle: role.title, target: self, action: #selector(toggleRole(_:)))
+            let check = MetalButton(checkboxWithTitle: role.title, target: self, action: #selector(toggleRole(_:)))
             check.controlSize = .small
             check.font = .systemFont(ofSize: 11)
-            check.sizeToFit()
+            check.frame.size = NSSize(width: ceil((role.title as NSString).size(withAttributes: [.font: check.font!]).width) + 30, height: 22)
             check.frame.origin = NSPoint(x: x, y: 98)
             check.tag = index
             check.state = roles.contains(role) ? .on : .off
-            x += check.frame.width + 10
+            x += check.frame.width + 4
             addSubview(check)
         }
         label("Instructions", .init(x: 242, y: 127, width: 150, height: 18), heading: true)
@@ -261,10 +265,10 @@ final class MetalPromptEditor: NSView, NSTextFieldDelegate, NSTextViewDelegate {
     private func textArea(_ text: String, y: CGFloat, editable: Bool, title: String) {
         let scroll = NSTextView.scrollableTextView()
         scroll.frame = .init(x: 241, y: y, width: bounds.width - 243, height: bounds.height - y - 77)
-        scroll.borderType = .bezelBorder
+        MetalChrome.editor(scroll)
         scroll.hasHorizontalScroller = false
         let input = scroll.documentView as! NSTextView
-        input.backgroundColor = Dialog.color(MetalColor.background)
+        input.drawsBackground = false
         input.textColor = Dialog.color(ink)
         input.insertionPointColor = Dialog.color(accent)
         input.isRichText = false
@@ -292,6 +296,7 @@ final class MetalPromptEditor: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         draft.update(prompt)
         selectedRow?.title = rowTitle(prompt, position: draft.assigned.firstIndex(of: prompt))
         selectedRow?.toolTip = prompt.name
+        MetalChrome.refresh(in: self)
         instructions?.setAccessibilityLabel("Instructions for \(prompt.name)")
         onChange(draft.library)
     }

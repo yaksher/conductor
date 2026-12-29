@@ -2,7 +2,7 @@ import AppKit
 import ConductorCore
 
 extension Desktop {
-    func workspaceMenu(_ action: Action? = nil) {
+    func workspaceMenu(_ action: Action? = nil, choose: @MainActor ([String]) -> Int? = MetalMenu.choose) {
         guard !view.loading else { return }
         let menu = Menu()
         switch action {
@@ -79,7 +79,7 @@ extension Desktop {
                 menu.add(tree.name + " · " + tree.git.branch) { [self] in workspaceMenu(.tree(tree.id)) }
             }
         }
-        menu.show()
+        menu.show(choose: choose)
     }
 }
 

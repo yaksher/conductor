@@ -6,7 +6,7 @@ extension NSAppearance {
 }
 
 /// Carry both sRGB values through cached scene data. Resolve only when painting,
-/// matching the roles in ConductorKit/Design.swift without linking SwiftUI.
+/// so native editors and Metal chrome follow the same appearance.
 struct MetalColor: Equatable, Sendable {
     let day, night: Int
     init(_ day: Int, _ night: Int) { self.day = day; self.night = night }
@@ -25,29 +25,31 @@ struct MetalColor: Equatable, Sendable {
         }
     }
 
-    static let background = MetalColor(0xffffff, 0x232325)
-    static let panel = MetalColor(0xf5f5f6, 0x1c1c1e)
-    static let message = MetalColor(0xeaf3ff, 0x26364a)
-    static let border = MetalColor(0xd6d6dc, 0x47474d)
-    static let segment = MetalColor(0xffffff, 0x58585c)
-    static let selection = MetalColor(0xe5e6e9, 0x343438)
-    static let brandSurface = MetalColor(0xeef0ff, 0x33374c)
-    static let success = MetalColor(0x178657, 0x6ad3a1)
-    static let warn = MetalColor(0xb86a08, 0xeeb767)
-    static let trouble = MetalColor(0xc13a34, 0xff9489)
-    static let raised = MetalColor(0xffffff, 0x2b2b2e)
-    static let hover = MetalColor(0x394fc8, 0xc4cbff)
+    static let background = MetalColor(0xffffff, 0x121418)
+    static let panel = MetalColor(0xf1f4f8, 0x171a21)
+    static let message = MetalColor(0xe9eef5, 0x2b303a)
+    static let border = MetalColor(0xb3bfcd, 0x414b58)
+    static let segment = MetalColor(0xffffff, 0x354052)
+    static let selection = MetalColor(0xdce5ee, 0x2b343f)
+    static let controlHover = MetalColor(0xe4ebf2, 0x323b49)
+    static let brandSurface = MetalColor(0xddf5ed, 0x1c3935)
+    static let success = MetalColor(0x116f48, 0x4cba84)
+    static let warn = MetalColor(0x915000, 0xe7a33d)
+    static let trouble = MetalColor(0xad352d, 0xff9587)
+    static let raised = MetalColor(0xffffff, 0x242933)
+    static let hover = MetalColor(0x005e46, 0x98f2d3)
     static let warningSurface = MetalColor(0xfff5e6, 0x352f27)
     static let highlight = MetalColor(0xbad7ff, 0x355677)
-    static let dim = MetalColor(0x8997e0, 0x717bad)
-    static let disabled = MetalColor(0x81838a, 0x555961)
+    static let dim = MetalColor(0x66a99b, 0x448277)
+    static let waveDetail = MetalColor(0x5376b5, 0x9ab6ff)
+    static let disabled = MetalColor(0x818b98, 0x555961)
     static let white = MetalColor(0xffffff, 0xffffff)
 }
 
-let ink = MetalColor(0x202124, 0xeeeef0)
-let muted = MetalColor(0x6b6d74, 0xbabac1)
-let faint = MetalColor(0x81838a, 0x9d9da5)
-let accent = MetalColor(0x455de5, 0xacb5fa)
-let dark = MetalColor(0xffffff, 0x202124)
-let backplate = MetalColor(0xf8f8fa, 0x2a2a2d)
-let line = MetalColor(0xe4e4e7, 0x38383c)
+let ink = MetalColor(0x19212d, 0xedf0f6)
+let muted = MetalColor(0x526071, 0x969fac)
+let faint = MetalColor(0x617080, 0x798596)
+let accent = MetalColor(0x007253, 0x73e5c2)
+let dark = MetalColor(0xffffff, 0x102420)
+let backplate = MetalColor(0xf4f6f9, 0x1b2029)
+let line = MetalColor(0xcbd2dc, 0x303641)

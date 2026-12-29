@@ -59,7 +59,7 @@ extension Desktop {
         override var isFlipped: Bool { true }
     }
 
-    private final class Button: NSButton {
+    private final class Button: MetalButton {
         var handler: ((MetalMultiplayerPanel) -> Void)?
     }
 
@@ -71,11 +71,11 @@ extension Desktop {
     private let scroll = NSScrollView()
     private let body = Document()
     private let actions = NSStackView()
-    private let name = NSTextField(string: Host.current().localizedName ?? "Mac")
-    private let port = NSTextField()
-    private let address = NSTextField()
-    private let destination = NSTextField()
-    private let invite = NSSecureTextField()
+    private let name = MetalField(string: Host.current().localizedName ?? "Mac")
+    private let port = MetalField()
+    private let address = MetalField()
+    private let destination = MetalField()
+    private let invite = MetalSecureField()
     private var form = MetalMultiplayerForm()
     private weak var submit: NSButton?
     private var status = MultiplayerStatus()
@@ -148,6 +148,7 @@ extension Desktop {
         actions.frame = NSRect(x: right - dialog.width, y: close.frame.midY - size.height / 2,
                                width: size.width, height: size.height)
         dialog.panel.recalculateKeyViewLoop()
+        MetalChrome.refresh(in: actions)
     }
 
     func refresh(force: Bool = false) {
@@ -206,18 +207,18 @@ extension Desktop {
         }
         let message = problem ?? status.error ?? ""
         dialog.problem(message)
-        if message.count > 100 { label(message, color: .systemRed) }
+        if message.count > 100 { label(message, color: MetalColor.trouble.native) }
         if busy {
-            let progress = NSProgressIndicator()
-            progress.style = .spinning
-            progress.controlSize = .small
-            progress.startAnimation(nil)
+            let progress = MetalField(labelWithString: cancelling ? "Cancelling…" : "Working…")
+            progress.textColor = muted.native
+            progress.font = .systemFont(ofSize: 12, weight: .medium)
             actions.addArrangedSubview(progress)
         }
         layoutFooter()
         body.frame.size = NSSize(width: width, height: y)
         scroll.contentView.scroll(to: offset)
         scroll.reflectScrolledClipView(scroll.contentView)
+        MetalChrome.refresh(in: content)
     }
 
     private func connectionForm() {
@@ -241,7 +242,7 @@ extension Desktop {
             if status.isRemote { restrictions() }
             submit = action(status.isRemote ? "Reconnect" : "Join", primary: true) { $0.connect() }
         } else {
-            let local = NSButton(checkboxWithTitle: "Listen on this Mac only (for SSH forwarding)",
+            let local = MetalButton(checkboxWithTitle: "Listen on this Mac only (for SSH forwarding)",
                                  target: self, action: #selector(changeLoopback))
             local.state = form.loopback ? .on : .off
             local.isEnabled = !busy
@@ -320,7 +321,7 @@ extension Desktop {
             let machine = reviewText(peer.name) + (local ? " (This Mac)" : "")
             let state = peer.connected ? "Connected" : "Disconnected"
             label("\(machine)  ·  \(state)  ·  \(peer.active) / \(peer.capacity) worker slots",
-                  color: peer.connected ? .labelColor : .secondaryLabelColor)
+                  color: peer.connected ? ink.native : muted.native)
             if hosting && !local && peer.connected {
                 inline("Sync Git", accessibility: "Sync Git with \(machine)") { panel in
                     panel.perform { try await $0.syncMultiplayer(machineID: peer.id) }
@@ -343,7 +344,7 @@ extension Desktop {
         if !status.agents.isEmpty { label("Agent directory", heading: true) }
         for agent in status.agents {
             let machine = status.peers.first { $0.id == agent.machineID }?.name ?? agent.machineID
-            label(reviewText("\(agent.name)  ·  \(agent.role.title)  ·  \(machine)"), color: .labelColor)
+            label(reviewText("\(agent.name)  ·  \(agent.role.title)  ·  \(machine)"), color: ink.native)
             label(reviewText("\(agent.path)  ·  \(agent.status)"))
             if let branch = agent.branch { label(reviewText(branch), mono: true) }
             if let ref = agent.ref {
@@ -381,7 +382,7 @@ extension Desktop {
             let kind = change.oldValue == nil ? "Added" : change.newValue == nil ? "Removed" : "Changed"
             label(kind + "  ·  " + reviewText(change.title), heading: true)
             for (title, value) in [("Local", change.oldValue), ("Host", change.newValue)] {
-                label(title, color: .labelColor)
+                label(title, color: ink.native)
                 if let value, !value.isEmpty { label(reviewText(value), mono: true) }
                 else { label(value == nil ? "Absent" : "Empty") }
             }
@@ -435,13 +436,13 @@ extension Desktop {
         y += height + 8
     }
 
-    private func label(_ text: String, heading: Bool = false, mono: Bool = false, color: NSColor = .secondaryLabelColor) {
+    private func label(_ text: String, heading: Bool = false, mono: Bool = false, color: NSColor = muted.native) {
         guard !text.isEmpty else { return }
         if heading && y > 0 { y += 6 }
-        let label = NSTextField(wrappingLabelWithString: text)
+        let label = MetalField(wrappingLabelWithString: text)
         label.font = mono ? .monospacedSystemFont(ofSize: 12, weight: .regular) :
             .systemFont(ofSize: heading ? 14 : 13, weight: heading ? .semibold : .regular)
-        label.textColor = heading ? .labelColor : color
+        label.textColor = heading ? ink.native : color
         label.isSelectable = true
         label.preferredMaxLayoutWidth = width - 4
         add(label, height: ceil(label.intrinsicContentSize.height) + 2)
@@ -452,8 +453,7 @@ extension Desktop {
         input.isEnabled = !busy
         input.placeholderString = hint
         input.setAccessibilityLabel(title)
-        input.bezelStyle = .roundedBezel
-        let caption = NSTextField(labelWithString: title)
+        let caption = MetalField(labelWithString: title)
         caption.frame = NSRect(x: 2, y: y + 4, width: 135, height: 21)
         body.addSubview(caption)
         input.frame = NSRect(x: 140, y: y, width: width - 144, height: 25)
@@ -462,7 +462,7 @@ extension Desktop {
     }
 
     private func segments(_ titles: [String], second: Bool, action: Selector) {
-        let picker = NSSegmentedControl(labels: titles, trackingMode: .selectOne, target: self, action: action)
+        let picker = MetalSegments(labels: titles, trackingMode: .selectOne, target: self, action: action)
         picker.selectedSegment = second ? 1 : 0
         picker.segmentDistribution = .fillEqually
         picker.isEnabled = !busy
@@ -476,7 +476,6 @@ extension Desktop {
 
     private func button(_ title: String, _ handler: @escaping (MetalMultiplayerPanel) -> Void) -> Button {
         let button = Button(title: title, target: self, action: #selector(clicked))
-        button.bezelStyle = .rounded
         button.isEnabled = !busy
         button.handler = handler
         button.sizeToFit()
@@ -489,11 +488,7 @@ extension Desktop {
         let button = button(title, handler)
         button.controlSize = .large
         button.font = .systemFont(ofSize: 13, weight: .medium)
-        if primary {
-            button.bezelColor = Dialog.color(accent)
-            button.contentTintColor = Dialog.color(dark)
-        }
-        if destructive { button.contentTintColor = .systemRed }
+        button.role = destructive ? .destructive : primary ? .primary : .normal
         actions.addArrangedSubview(button)
         return button
     }

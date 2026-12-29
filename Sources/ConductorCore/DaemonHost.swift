@@ -59,6 +59,11 @@ actor HostRegistry {
 
     func projectIDs() -> [String] { engines.keys.sorted() }
 
+    /// Includes background projects. Never expose the dictionary's path keys to clients.
+    func mobileEngines() -> [ProjectEngine] {
+        stopping ? [] : Array(engines.values)
+    }
+
     func shutdown() async {
         guard !stopping else { return }
         stopping = true

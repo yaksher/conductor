@@ -259,7 +259,7 @@ extension Approval {
     }
 }
 
-@MainActor private final class RequestDetailsButton: NSButton {
+@MainActor private final class RequestDetailsButton: MetalButton {
     var request: Approval?
 
     @objc func showDetails() {
@@ -334,7 +334,8 @@ private extension Dialog {
         details.request = request
         details.target = details
         details.action = #selector(RequestDetailsButton.showDetails)
-        details.bezelStyle = .inline
+        details.isBordered = false
+        details.alignment = .left
         custom(details, height: 24)
     }
 }

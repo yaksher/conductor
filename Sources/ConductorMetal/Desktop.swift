@@ -321,7 +321,6 @@ import ConductorCore
         Task {
             defer { endTransition() }
             do {
-                guard await prepareMobileDetach() else { return notify("Wait for mobile access to finish updating.") }
                 var candidate: Session?
                 if let next {
                     if !history {
@@ -384,7 +383,6 @@ import ConductorCore
                     remember(next, history: view.preview)
                     prepareReadingPosition()
                     candidate.start(snapshot)
-                    attachMobile()
                     if let saved {
                         view.sideChat.reconcile(saved.sideChats, with: view.snapshot.sideChats, in: view)
                         view.human.update(view, client: engine?.client, resync: true)
@@ -557,7 +555,7 @@ import ConductorCore
 
     func shutDownProject() async {
         await widgetPanel?.cancelAndWait()
-        if view != nil { view.dismissUsage(); detachMobile() }
+        if view != nil { view.dismissUsage() }
         multiplayerPanel = nil
         await projects.park(session)
         session = nil
@@ -601,6 +599,7 @@ import ConductorCore
             if approved {
                 saveReadingPosition()
                 await shutDownProject()
+                detachMobile()
                 await projects.shutdown()
             } else { endTransition() }
             sender.reply(toApplicationShouldTerminate: approved)
@@ -782,6 +781,5 @@ extension Desktop {
         }
         restoreDraft()
         prepareReadingPosition()
-        refreshMobile()
     }
 }

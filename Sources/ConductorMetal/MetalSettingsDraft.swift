@@ -17,14 +17,22 @@ enum MetalSettingsDefaults {
     }
 
     static var limits: (workers: Int, coordinators: Int, subagents: Int) {
-        let values = keys.map { value(String(UserDefaults.standard.integer(forKey: $0))) }
+        limits(defaults: .standard)
+    }
+
+    static func limits(defaults: UserDefaults) -> (workers: Int, coordinators: Int, subagents: Int) {
+        let values = keys.map { value(String(defaults.integer(forKey: $0))) }
         return (values[0] ?? ProjectSettings.defaultMaxWorkers,
                 values[1] ?? ProjectSettings.defaultMaxCoordinators,
                 values[2] ?? ProjectSettings.defaultMaxSubagents)
     }
 
+    static func appearance(defaults: UserDefaults = .standard) -> String {
+        defaults.string(forKey: "appAppearance") ?? "dark"
+    }
+
     @MainActor static func applyAppearance(defaults: UserDefaults = .standard) {
-        switch defaults.string(forKey: "appAppearance") {
+        switch appearance(defaults: defaults) {
         case "light": NSApp.appearance = NSAppearance(named: .aqua)
         case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
         default: NSApp.appearance = nil
@@ -99,7 +107,7 @@ final class MetalSettingsDraft {
 
     /// Save one immutable edit. If the text view committed another edit while
     /// the dispatcher was busy, keep it open against the new baseline.
-    func save(using configure: (ProjectSettings, ProjectSettings) async throws -> Void) async throws -> Bool {
+    func save(defaults: UserDefaults = .standard, using configure: (ProjectSettings, ProjectSettings) async throws -> Void) async throws -> Bool {
         guard !saving else { return false }
         guard hasValidLimits else { throw ConductorError(MetalSettingsDefaults.invalidMessage) }
         guard isProtected else { return true }
@@ -108,7 +116,7 @@ final class MetalSettingsDraft {
         defer { saving = false }
         try await configure(proposal, initial)
         initial = proposal
-        if saveDefaults { try MetalPromptDefaults.save(proposal.prompts) }
+        if saveDefaults { try MetalPromptDefaults.save(proposal.prompts, to: defaults) }
         return settings == proposal && useForNewProjects == saveDefaults && hasValidLimits
     }
 }

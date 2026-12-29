@@ -1,8 +1,29 @@
+import AppKit
 import XCTest
 import ConductorCore
 @testable import ConductorMetal
 
 final class MetalSettingsDraftTests: XCTestCase {
+    @MainActor func testDarkDefaultPreservesExplicitAppearance() throws {
+        let app = NSApplication.shared
+        let original = app.appearance
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer {
+            app.appearance = original
+            defaults.removePersistentDomain(forName: suite)
+        }
+        MetalSettingsDefaults.applyAppearance(defaults: defaults)
+        XCTAssertEqual(app.appearance?.name, .darkAqua)
+        XCTAssertNil(defaults.string(forKey: "appAppearance"))
+        for mode in ["system", "light", "dark"] {
+            defaults.set(mode, forKey: "appAppearance")
+            MetalSettingsDefaults.applyAppearance(defaults: defaults)
+            XCTAssertEqual(MetalSettingsDefaults.appearance(defaults: defaults), mode)
+            XCTAssertEqual(app.appearance?.name, mode == "system" ? nil : (mode == "light" ? .aqua : .darkAqua))
+        }
+    }
+
     @MainActor func testLimitsAndProtection() async throws {
         let draft = MetalSettingsDraft(.init())
         XCTAssertFalse(draft.isProtected)

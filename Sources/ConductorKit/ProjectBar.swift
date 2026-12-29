@@ -96,17 +96,17 @@ struct ProjectBar: View {
                     .padding(.horizontal, 6).padding(.vertical, 4)
                     .background(multiplayer.isRemote ? Color.brand.opacity(0.12) : .clear, in: Capsule())
             }.buttonStyle(HoverStyle()).help("Multiplayer · \(project.snapshot.multiplayer.displayMode)")
-            if project.mobile.running {
-                Button { project.sheet = .mobile } label: {
+            if studio.mobile.running {
+                Button { studio.showingMobile = true } label: {
                     HStack(spacing: 4) {
                         Symbol("iphone", size: 13)
-                        if !narrow { Text("\(project.mobile.devices.count)").monospacedDigit() }
+                        if !narrow { Text("\(studio.mobile.devices.count)").monospacedDigit() }
                     }.padding(5)
                 }
                 .buttonStyle(HoverStyle())
-                .foregroundStyle(project.mobile.allowsApprovals ? Color.warn : Color.brand)
-                .accessibilityLabel("Mobile control on, \(project.mobile.devices.count) paired devices")
-                .help("Manage mobile control for this project")
+                .foregroundStyle(studio.mobile.allowsApprovals ? Color.warn : Color.brand)
+                .accessibilityLabel("Mobile control on, \(studio.mobile.devices.count) paired devices")
+                .help("Manage mobile control for all Conductor projects")
             }
             if project.snapshot.activeCount > 0 {
                 Button { project.select(.overview) } label: {

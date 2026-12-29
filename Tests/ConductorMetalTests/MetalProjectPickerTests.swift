@@ -97,6 +97,43 @@ final class MetalProjectPickerTests: XCTestCase {
         XCTAssertFalse(review.accessibilityPerformPress())
     }
 
+    @MainActor func testDurationMenuRenderingAndKeyboard() async throws {
+        _ = NSApplication.shared
+        guard let canvas = MetalChrome.canvas else { throw XCTSkip("Requires Metal") }
+        let rows = MetalMenuRows(MobileSessionDuration.allCases.map(\.renewalLabel),
+                                 checked: [0], disabled: [1], separators: [])
+        let list = MetalMenuList(frame: CGRect(x: 0, y: 0, width: 200, height: rows.height), device: canvas.device)
+        list.isPaused = true
+        list.rows = rows
+        list.canvas = canvas
+        list.prepare()
+        func key(_ code: UInt16) throws {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: 0, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "",
+                isARepeat: false, keyCode: code))
+            XCTAssertTrue(list.handle(event))
+        }
+        try key(125)
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm,
+            width: 400, height: Int(rows.height * 2), mipmapped: false)
+        descriptor.storageMode = .shared
+        descriptor.usage = .renderTarget
+        let texture = try XCTUnwrap(canvas.device.makeTexture(descriptor: descriptor))
+        for mode in ["dark", "light"] {
+            let appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
+            let command = try XCTUnwrap(canvas.render(texture, scale: 2, appearance: appearance) { list.paint() })
+            await command.completed()
+            XCTAssertNil(command.error)
+            if let path = ProcessInfo.processInfo.environment["CONDUCTOR_CAPTURE_DIR"] {
+                let folder = URL(fileURLWithPath: path)
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try capture(texture, to: folder.appending(path: "mobile-menu-\(mode).png"))
+            }
+        }
+        try key(36)
+        XCTAssertEqual(list.result, 2)
+    }
+
     @MainActor func testOfflinePicker() async throws {
         _ = NSApplication.shared
         guard let gpu = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Requires Metal") }

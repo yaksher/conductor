@@ -26,6 +26,8 @@ struct StudioCommands: Commands {
             Button("Project Settings…") { studio.current?.sheet = .settings(.project) }
                 .keyboardShortcut(",").disabled(studio.current == nil)
             SettingsLink { Text("Global Settings…") }
+            Button("Mobile Control…") { studio.showingMobile = true }
+                .disabled(studio.showingMobile || studio.current?.sheet != nil || studio.setup != nil || studio.opening != nil)
         }
         CommandMenu("Project") {
             Button("Conductor") { studio.current?.show(Agent.mainID) }.keyboardShortcut("1")
@@ -38,8 +40,6 @@ struct StudioCommands: Commands {
             Button(studio.current?.state.paused == true ? "Resume Project" : "Pause Project") { studio.current?.togglePause() }
                 .keyboardShortcut("p", modifiers: [.shift, .command])
             Button("Preview HTML…") { studio.current?.chooseDemo() }
-            Button("Mobile Control…") { studio.current?.sheet = .mobile }
-                .disabled(studio.current == nil || studio.current?.sheet != nil)
             Button("Show in Finder") {
                 if let path = studio.current?.directory { NSWorkspace.shared.activateFileViewerSelecting([path]) }
             }
@@ -115,6 +115,9 @@ struct StudioView: View {
         .foregroundStyle(Color.ink)
         .tint(Color.brand)
         .ignoresSafeArea()
+        .sheet(isPresented: $studio.showingMobile) {
+            MobileControlSheet(mobile: studio.mobile)
+        }
         .sheet(item: $studio.setup) { plan in
             ProjectSetupSheet(plan: plan) {
                 studio.setup = nil
@@ -179,6 +182,9 @@ private struct Welcome: View {
                 Button { studio.create() } label: { Label("New Project…", systemImage: "plus") }
                     .buttonStyle(FilledStyle(prominent: false))
             }.padding(.top, 27)
+            Button { studio.showingMobile = true } label: {
+                Label(studio.mobile.running ? "Mobile Control On…" : "Mobile Control…", systemImage: "iphone")
+            }.buttonStyle(.link).padding(.top, 14)
             if !studio.recent.isEmpty {
                 VStack(alignment: .leading, spacing: 3) {
                     GroupHeading("Recent projects").padding(8)
