@@ -1,0 +1,14 @@
+{
+  "createdAt" : "2026-12-29T22:32:14.841Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Verify trusted restart and correct UI delivery.",
+  "id" : "replace-check",
+  "labels" : [
+
+  ],
+  "status" : "todo",
+  "title" : "P0 Resolve replacement warning and missing chat controls",
+  "updatedAt" : "2026-12-29T22:32:14.843Z"
+}

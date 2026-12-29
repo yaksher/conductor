@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T22:32:14.841Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Compare binaries, verify actual interaction paths and fix defects with regression tests.",
+  "id" : "replace-ui",
+  "labels" : [
+
+  ],
+  "parentID" : "replace-check",
+  "status" : "todo",
+  "title" : "P0 Verify installed and staged UI and fix missing controls",
+  "updatedAt" : "2026-12-29T22:32:14.843Z"
+}

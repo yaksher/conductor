@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T22:32:14.841Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Identify cause, preserve peer trust, test isolated replacement and supply widget fix if relevant.",
+  "id" : "replace-peer",
+  "labels" : [
+
+  ],
+  "parentID" : "replace-check",
+  "status" : "todo",
+  "title" : "P0 Diagnose and repair replacement peer verification",
+  "updatedAt" : "2026-12-29T22:32:14.843Z"
+}
