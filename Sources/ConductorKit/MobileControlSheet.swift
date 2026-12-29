@@ -66,6 +66,11 @@ struct MobileControlSheet: View {
                         .disabled(mobile.busy)
                 }
             }
+            if let warning = mobile.warning {
+                Label(warning.message, systemImage: "exclamationmark.triangle")
+                    .font(.callout).foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
             if let error = mobile.error {
                 Text(error).font(.callout).foregroundStyle(Color.trouble).lineLimit(3).textSelection(.enabled)
             }
@@ -89,7 +94,7 @@ struct MobileControlSheet: View {
                             consent = MobileConsent()
                         }
                     }
-                    .buttonStyle(FilledStyle()).disabled(mobile.cancellationPending || !consent.allProjects || address.clean.isEmpty || mobile.statusUnavailable)
+                    .buttonStyle(FilledStyle()).disabled(mobile.warning == .pending || mobile.cancellationPending || !consent.allProjects || address.clean.isEmpty || mobile.statusUnavailable)
                 }
             }.disabled(mobile.starting || mobile.busy)
         }

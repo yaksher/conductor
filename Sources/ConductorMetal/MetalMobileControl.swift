@@ -63,14 +63,16 @@ final class MetalMobileControl: NSObject {
     private var operation: Task<Void, Never>?
     private var revision = 0
     private var requestingCode = false
+    private var issued: MobilePairing?
     private(set) var cancellationPending = false
     private var detached = false
     private(set) var starting = false
     private(set) var busy = false
     private(set) var pairing: MobilePairing?
     var error: String? { operationError ?? statusError }
+    var warning: MobileStatus.ShutdownWarning? { status?.warning }
     var statusUnavailable: Bool { statusError != nil }
-    var readyToDetach: Bool { !busy && !starting && pairing == nil && !cancellationPending }
+    var readyToDetach: Bool { !busy && !starting && issued == nil && pairing == nil && !cancellationPending }
     var running: Bool { status?.running == true }
     var origin: String { status?.origin ?? "" }
     var localPort: UInt16? { status?.localPort }
@@ -87,7 +89,7 @@ final class MetalMobileControl: NSObject {
     deinit { monitor?.cancel() }
 
     func start(address: String, proxyPort: String?, consent: MobileConsent) async {
-        guard consent.allProjects, !running, !statusUnavailable, !busy, !starting, !detached else { return }
+        guard consent.allProjects, !running, warning != .pending, !statusUnavailable, !busy, !starting, !detached else { return }
         starting = true
         operationError = nil
         update()
@@ -121,7 +123,8 @@ final class MetalMobileControl: NSObject {
 
     func stop() async {
         guard !busy, !starting, !detached else { return }
-        if pairing != nil { cancellationPending = true }
+        if pairing != nil || issued != nil { cancellationPending = true }
+        issued = nil
         pairing = nil
         await perform { [self] in
             try await client.stop()
@@ -132,21 +135,23 @@ final class MetalMobileControl: NSObject {
 
     @discardableResult
     func beginPairing(duration: MobileSessionDuration = .sevenDays) -> Task<Void, Never>? {
-        guard running, !busy, !statusUnavailable, !starting, !cancellationPending, pairing == nil, !detached else { return nil }
+        guard running, !busy, !statusUnavailable, !starting, !cancellationPending, issued == nil, pairing == nil, !detached else { return nil }
         requestingCode = true
         return perform { [self] in
             defer { requestingCode = false }
             let code = try await client.issuePairing(duration: duration)
-            if requestingCode { pairing = code }
+            // Keep a late reply private until status confirms the challenge.
+            if requestingCode { issued = code }
         }
     }
 
     @objc private func resigning(_ notification: Notification) { cancelPairing() }
 
     func cancelPairing() {
-        guard pairing != nil || requestingCode || (cancellationPending && !busy) else { return }
+        guard pairing != nil || issued != nil || requestingCode || (cancellationPending && !busy) else { return }
         // Hide immediately and order revocation after any in-flight issuance.
         requestingCode = false
+        issued = nil
         pairing = nil
         cancellationPending = true
         perform { [self] in
@@ -229,28 +234,37 @@ final class MetalMobileControl: NSObject {
         do {
             let updated = try await client.status()
             guard version == revision, !detached else { return }
-            if running, !updated.running, operationError == nil {
+            if let warning = updated.warning, operationError == warning.message { operationError = nil }
+            if running, !updated.running, updated.warning == nil, operationError == nil {
                 operationError = "The mobile listener stopped. Check the management service and start mobile control again."
             }
             status = updated
             statusError = nil
-            if updated.pairingExpiresAt != pairing?.expiresAt { pairing = nil }
-            if updated.pairingExpiresAt == nil { cancellationPending = false }
+            if !updated.running || updated.pairingExpiresAt == nil {
+                pairing = nil
+                cancellationPending = false
+            } else if let code = issued ?? pairing, code.expiresAt == updated.pairingExpiresAt,
+                      code.expiresAt > Date(), !cancellationPending {
+                pairing = code
+            } else {
+                pairing = nil
+            }
+            issued = nil
         } catch {
             guard version == revision, !detached else { return }
             statusError = error.localizedDescription
-            if pairing != nil { cancelPairing() }
+            if pairing != nil || issued != nil { cancelPairing() }
         }
         if let code = pairing, code.expiresAt <= Date() { pairing = nil }
         // Preserve focus, selections and scroll position during unchanged status polls.
-        if previous?.running != status?.running || previous?.origin != status?.origin ||
+        if previous?.warning != warning || previous?.running != status?.running || previous?.origin != status?.origin ||
             previous?.localPort != status?.localPort || previous?.allowsApprovals != status?.allowsApprovals ||
             previous?.devices != status?.devices || previousError != statusError ||
             previousPairing != pairing?.expiresAt || pending != cancellationPending {
             update()
         }
         // A transport failure does not prove that the listener has stopped.
-        if !running && !statusUnavailable {
+        if !running && !statusUnavailable && warning != .pending {
             monitor?.cancel()
             monitor = nil
         } else if monitor == nil {

@@ -186,6 +186,60 @@ final class MobileRevocationTests: XCTestCase {
         XCTAssertTrue(state.workspaces.isEmpty)
     }
 
+    func testAutomaticShutdownReportsPendingThenClearsAfterAcknowledgement() async throws {
+        try await automaticShutdown(acknowledge: true)
+    }
+
+    func testAutomaticShutdownRetainsLostAcknowledgementUntilNewLease() async throws {
+        try await automaticShutdown(acknowledge: false)
+    }
+
+    private func automaticShutdown(acknowledge: Bool) async throws {
+        let (release, gate) = AsyncStream<Void>.makeStream()
+        defer { gate.finish() }
+        let send: ManagementMobile.Host = { request in
+            switch request.action {
+            case .begin: return Data()
+            case .stop:
+                for await _ in release { break }
+                guard acknowledge else { throw DaemonTransportError.disconnected }
+                return try DaemonRPC.encode(request.listener)
+            default: throw DaemonTransportError.disconnected
+            }
+        }
+        let service = ManagementMobile(host: send)
+        let client = MobileClient(service: service)
+        func makeListener() -> ManagementMobile.Listener {
+            ManagementMobile.Listener(support: .temporaryDirectory, origin: "https://fixture.invalid",
+                                      localPort: nil, approvals: false, host: send)
+        }
+        let listener = makeListener()
+        try await service.begin(listener)
+        let expired = ForwardedMobileSession(send: listener.send)
+        listener.authorities.append(expired)
+        expired.invalidate()
+        // No user-initiated stop or revoke. Only the monitor observes expiry.
+        let pulse = Task { try await service.heartbeat(listener) }
+        try await eventually { listener.closing != nil }
+        let pending = try await client.status()
+        XCTAssertEqual(pending.warning, .pending)
+        XCTAssertFalse(pending.running)
+        XCTAssertTrue(pending.devices.isEmpty)
+        XCTAssertNil(pending.pairingExpiresAt)
+        gate.finish()
+        do { try await pulse.value; XCTFail("Expected automatic closure") } catch {}
+        for _ in 0..<2 {
+            let stopped = try await client.status()
+            XCTAssertFalse(stopped.running)
+            XCTAssertEqual(stopped.warning, acknowledge ? nil : .unconfirmed)
+            XCTAssertNil(stopped.pairingExpiresAt)
+        }
+        try await service.begin(makeListener())
+        let replacement = try await client.status()
+        XCTAssertNil(replacement.warning)
+        service.stop()
+    }
+
     func testStalledIPCAndWrongAcknowledgementAreBounded() async throws {
         let id = UUID()
         let wrong = await ForwardedMobileSession.confirm(.revoke(id), expecting: id, attempts: 1) { _ in

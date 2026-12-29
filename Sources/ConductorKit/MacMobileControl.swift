@@ -66,6 +66,7 @@ final class MacMobileControl {
     private(set) var busy = false
     private(set) var pairing: MobilePairing?
     var error: String? { operationError ?? statusError }
+    var warning: MobileStatus.ShutdownWarning? { status?.warning }
     var statusUnavailable: Bool { statusError != nil }
     var readyToDetach: Bool { !busy && !starting && pairing == nil && !cancellationPending }
     var running: Bool { status?.running == true }
@@ -82,7 +83,7 @@ final class MacMobileControl {
     deinit { monitor?.cancel(); expiry?.cancel() }
 
     func start(address: String, proxyPort: String?, consent: MobileConsent) async {
-        guard consent.allProjects, !running, !statusUnavailable, !cancellationPending, !busy, !starting, !detached else { return }
+        guard consent.allProjects, !running, warning != .pending, !statusUnavailable, !cancellationPending, !busy, !starting, !detached else { return }
         starting = true
         operationError = nil
         defer { starting = false }
@@ -260,7 +261,8 @@ final class MacMobileControl {
         do {
             let updated = try await client.status()
             guard version == revision, !detached else { return }
-            if running, !updated.running, operationError == nil {
+            if let warning = updated.warning, operationError == warning.message { operationError = nil }
+            if running, !updated.running, updated.warning == nil, operationError == nil {
                 operationError = "The mobile listener stopped. Check the management service and start mobile control again."
             }
             status = updated
@@ -288,7 +290,7 @@ final class MacMobileControl {
 
     private func updateMonitor() {
         // A transport failure does not prove that the listener has stopped.
-        if !running && !statusUnavailable {
+        if !running && !statusUnavailable && warning != .pending {
             monitor?.cancel()
             monitor = nil
         } else if monitor == nil {

@@ -89,10 +89,10 @@ final class MetalMobileSheet: NSView, NSTextFieldDelegate {
         control.onSheetUpdate = { [weak self, weak dialog] in
             guard let self else { return }
             dialog?.busy = control.starting
-            dialog?.problem(control.error ?? "")
+            dialog?.problem(control.error ?? control.warning?.message ?? "")
             render()
         }
-        dialog.problem(control.error ?? "")
+        dialog.problem(control.error ?? control.warning?.message ?? "")
         control.dismissSheet = { [weak self, weak dialog] in
             self?.dismissing = true
             if let confirmation = self?.terminalDialog {
@@ -157,6 +157,10 @@ final class MetalMobileSheet: NSView, NSTextFieldDelegate {
         let unavailable = control.statusUnavailable
         let state = unavailable ? "Unavailable" : running ? "On" : control.starting ? "Starting…" : "Off"
         label(state, 0, 1, 110, 20, unavailable ? MetalColor.warn.native : running ? MetalColor.success.native : muted.native, bold: true)
+        if let warning = control.warning {
+            label(warning == .pending ? "Waiting for host confirmation" : "Host revocation unconfirmed",
+                  114, 1, 416, 20, MetalColor.warn.native, bold: true)
+        }
         if displayedExpiry != control.pairing?.expiresAt || qrOrigin != control.origin {
             displayedExpiry = control.pairing?.expiresAt
             qrOrigin = control.origin
@@ -215,7 +219,7 @@ final class MetalMobileSheet: NSView, NSTextFieldDelegate {
 
     func controlTextDidChange(_ obj: Notification) { updateStart() }
     private func updateStart() {
-        start.isEnabled = enabled && consent.allProjects && !address.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        start.isEnabled = enabled && control.warning != .pending && consent.allProjects && !address.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     @objc private func changeConnectionMode(_ sender: NSSegmentedControl) { direct = sender.selectedSegment == 1; render() }

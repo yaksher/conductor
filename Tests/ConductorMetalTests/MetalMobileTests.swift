@@ -6,6 +6,7 @@ import XCTest
 @MainActor
 private final class MobileFixture: MetalMobileService {
     var running = false
+    var warning: MobileStatus.ShutdownWarning?
     var devices = [MobileDevice]()
     var unavailable = false
     var pending: MobilePairing?
@@ -17,7 +18,7 @@ private final class MobileFixture: MetalMobileService {
     func status() async throws -> MobileStatus {
         if unavailable { throw ConductorError("Unavailable") }
         return MobileStatus(running: running, origin: running ? origin : "", localPort: running ? 8787 : nil,
-                            allowsApprovals: false, devices: devices, pairingExpiresAt: pending?.expiresAt)
+                            allowsApprovals: false, devices: devices, pairingExpiresAt: pending?.expiresAt, warning: warning)
     }
 
     func start(origin: String, port: UInt16, identity: SecIdentity?, approvals: Bool) async throws -> MobileStatus {
@@ -26,6 +27,8 @@ private final class MobileFixture: MetalMobileService {
         XCTAssertNil(identity)
         XCTAssertFalse(approvals)
         events.append("start")
+        warning = nil
+        pending = nil
         running = true
         return try await status()
     }
@@ -73,6 +76,68 @@ final class MetalMobileTests: XCTestCase {
             try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
                 .write(to: folder.appending(path: "mobile-\(name)-\(mode).png"))
         }
+    }
+
+    @MainActor func testPairingReplyAfterShutdownIsNeverDisplayed() async throws {
+        let fixture = MobileFixture()
+        fixture.running = true
+        let control = MetalMobileControl(client: fixture, notifications: NotificationCenter())
+        defer { control.detach() }
+        await control.refresh()
+        control.onSheetUpdate = { [weak control] in
+            XCTAssertNil(control?.pairing, "Displayed an unverified reply during shutdown")
+        }
+        fixture.running = false
+        fixture.warning = .pending
+        let request = try XCTUnwrap(control.beginPairing())
+        await request.value
+        XCTAssertNotNil(fixture.pending)
+        XCTAssertEqual(control.warning, .pending)
+        XCTAssertTrue(control.readyToDetach)
+        fixture.warning = nil
+        await control.refresh()
+        XCTAssertNil(control.warning)
+        XCTAssertNil(control.error)
+    }
+
+    @MainActor func testAutomaticShutdownWarnsInSheetAndClearsAfterRestart() async throws {
+        _ = NSApplication.shared
+        let fixture = MobileFixture()
+        fixture.running = true
+        let control = MetalMobileControl(client: fixture, notifications: NotificationCenter())
+        let parent = NSWindow(contentRect: .init(x: 0, y: 0, width: 650, height: 660),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        parent.alphaValue = 0
+        parent.orderFront(nil)
+        defer { control.detach(); parent.orderOut(nil) }
+        await control.refresh()
+        await control.beginPairing()?.value
+        XCTAssertNotNil(control.pairing)
+        let sheet = MetalMobileSheet(control: control)
+        sheet.present(parent: parent)
+        let root = try XCTUnwrap(parent.attachedSheet?.contentView)
+        func shows(_ message: String) -> Bool {
+            root.subviews.compactMap { $0 as? NSTextField }.contains { $0.stringValue == message }
+        }
+        fixture.running = false
+        fixture.warning = .pending
+        await control.refresh()
+        XCTAssertNil(control.pairing)
+        XCTAssertTrue(shows(MobileStatus.ShutdownWarning.pending.message))
+        XCTAssertNil(control.beginPairing())
+        fixture.warning = .unconfirmed
+        let deadline = ContinuousClock.now + .seconds(3)
+        while control.warning == .pending, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertTrue(shows(MobileStatus.ShutdownWarning.unconfirmed.message))
+        XCTAssertFalse(control.statusUnavailable)
+        XCTAssertTrue(control.readyToDetach)
+        await control.start(address: fixture.origin, proxyPort: "8787", consent: .init(allProjects: true))
+        XCTAssertTrue(control.running)
+        XCTAssertNil(control.warning)
+        XCTAssertFalse(shows(MobileStatus.ShutdownWarning.unconfirmed.message))
+        XCTAssertNil(control.pairing)
     }
 
     @MainActor

@@ -16,10 +16,12 @@ private final class PairingService: MacMobileService {
     var nextStatus: (() async -> Void)?
     var nextIssue: (() async -> Void)?
     var running = true
+    var warning: MobileStatus.ShutdownWarning?
+    var allowRestart = false
 
     func status() async throws -> MobileStatus {
         let snapshot = MobileStatus(running: running, origin: "https://fixture.invalid", localPort: 8787,
-                                    allowsApprovals: false, devices: [], pairingExpiresAt: challenge)
+                                    allowsApprovals: false, devices: [], pairingExpiresAt: challenge, warning: warning)
         let hook = nextStatus
         nextStatus = nil
         await hook?()
@@ -48,7 +50,11 @@ private final class PairingService: MacMobileService {
     }
 
     func start(origin: String, port: UInt16, identity: SecIdentity?, approvals: Bool) async throws -> MobileStatus {
-        throw ConductorError("Unexpected start")
+        guard allowRestart else { throw ConductorError("Unexpected start") }
+        warning = nil
+        challenge = nil
+        running = true
+        return try await status()
     }
     func revoke(_ id: UUID) async throws { XCTFail("Unexpected revoke") }
     func setTerminal(_ enabled: Bool, for deviceID: UUID) async throws { XCTFail("Unexpected grant") }
@@ -64,6 +70,35 @@ final class MobileCancellationTests: XCTestCase {
     @MainActor private func drain(_ control: MacMobileControl) async {
         for _ in 0..<1000 where control.busy { await Task.yield() }
         XCTAssertFalse(control.busy)
+    }
+
+    @MainActor func testAutomaticStopKeepsPollingUntilHostRespondsAndAllowsRestart() async throws {
+        let service = PairingService()
+        let control = await makeControl(service)
+        defer { control.detach() }
+        await control.beginPairing()?.value
+        XCTAssertNotNil(control.pairing)
+        service.running = false
+        service.warning = .pending
+        await control.refresh()
+        XCTAssertEqual(control.warning, .pending)
+        XCTAssertNil(control.pairing)
+        XCTAssertNil(control.error)
+        XCTAssertTrue(control.readyToDetach)
+        XCTAssertNil(control.beginPairing())
+        service.warning = .unconfirmed
+        let deadline = ContinuousClock.now + .seconds(3)
+        while control.warning == .pending, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(control.warning, .unconfirmed)
+        XCTAssertFalse(control.statusUnavailable)
+        service.allowRestart = true
+        await control.start(address: "https://fixture.invalid", proxyPort: "8787", consent: .init(allProjects: true))
+        XCTAssertTrue(control.running)
+        XCTAssertNil(control.warning)
+        XCTAssertNil(control.error)
+        XCTAssertNil(control.pairing)
     }
 
     @MainActor func testCopyRequiresCurrentVisibleUnexpiredCodeAndUsesPrivateBoard() async throws {

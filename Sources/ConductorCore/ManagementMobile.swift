@@ -2,12 +2,24 @@ import Foundation
 import Security
 
 public struct MobileStatus: Codable, Sendable {
+    public enum ShutdownWarning: String, Codable, Sendable {
+        case pending, unconfirmed
+
+        public var message: String {
+            switch self {
+            case .pending: "Mobile access stopped locally. Waiting for the host to confirm revocation."
+            case .unconfirmed: "Mobile access stopped locally. The host did not confirm revocation. An in-flight action may still complete."
+            }
+        }
+    }
+
     public let running: Bool
     public let origin: String
     public let localPort: UInt16?
     public let allowsApprovals: Bool
     public let devices: [MobileDevice]
     public let pairingExpiresAt: Date?
+    public internal(set) var warning: ShutdownWarning?
 
     static let stopped = Self(running: false, origin: "", localPort: nil, allowsApprovals: false,
                               devices: [], pairingExpiresAt: nil)
@@ -146,7 +158,16 @@ final class ManagementMobile {
     private let host: Host
     private var stopping = false
     private var unconfirmed: Listener?
-    private let uncertain = ConductorError("Mobile access stopped locally. The host did not confirm revocation. An in-flight action may still complete.")
+    private let uncertain = ConductorError(MobileStatus.ShutdownWarning.unconfirmed.message)
+
+    // Local shutdown removes every device and challenge immediately. The
+    // host's acknowledgement may still be in flight, or may never arrive.
+    private var stoppedStatus: MobileStatus {
+        var status = MobileStatus.stopped
+        if active?.closing != nil { status.warning = .pending }
+        else if unconfirmed != nil { status.warning = .unconfirmed }
+        return status
+    }
 
     init(support: URL = .applicationSupportDirectory, host: @escaping Host = { try await DaemonRPC.call(.host, "mobile.session", $0) }) {
         self.support = support
@@ -187,9 +208,9 @@ final class ManagementMobile {
                 throw error
             }
         case .status:
-            guard let listener = active, listener.monitor != nil, listener.closing == nil else { return .status(.stopped) }
+            guard let listener = active, listener.monitor != nil, listener.closing == nil else { return .status(stoppedStatus) }
             do { try await validate(listener) }
-            catch { return .status(.stopped) }
+            catch { return .status(stoppedStatus) }
             return .status(listener.status)
         case .issuePairing(let duration):
             guard let listener = active, listener.server.isRunning, listener.issuing == nil else {
