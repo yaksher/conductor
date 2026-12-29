@@ -37,7 +37,8 @@ extension ProjectEngine {
                     state.agents[agent.id]?.run?.steering = message
                     guard checkpoint() else { return }
                     Task { [weak self] in
-                        await self?.deliver(message, to: agent.id, thread: thread, turn: turn, provider: provider)
+                        await self?.deliver(message, to: agent.id, thread: thread, turn: turn,
+                                            latestReport: agent.latestReport, provider: provider)
                     }
                 }
             } else if let message = agent.queue.first(where: { runnable($0, for: agent) }) {
@@ -189,11 +190,26 @@ extension ProjectEngine {
         closing || state.paused || state.agents[id].map(mayRun) != true || state.agents[id]?.paused == true || state.agents[id]?.run?.interrupting == true
     }
 
-    private func deliver(_ message: DispatchMessage, to id: String, thread: String, turn: String, provider: any InferenceProvider) async {
+    private func deliver(_ reserved: DispatchMessage, to id: String, thread: String, turn: String,
+                         latestReport: Int64?, provider: any InferenceProvider) async {
+        var message = reserved
         guard let agent = state.agents[id], agent.run?.steering?.id == message.id else { return }
         var accepted: DeliveredContext?
         var problem: String?
         if !isSuspended(id), pendingEnds[id] == nil {
+            // More reports may have landed between pump and this task. Fill
+            // the same bounded journal page without waiting or moving later
+            // reports ahead of a queued steer. Freeze it before the first await.
+            if message.origin == .reportContext, agent.latestReport != latestReport,
+               !agent.queue.contains(where: \.shouldSteer) {
+                do {
+                    if let page = try agent.reportContext(in: journal), page.reportThrough != message.reportThrough {
+                        message = page
+                        state.agents[id]?.run?.steering = page
+                        guard checkpoint() else { return }
+                    }
+                } catch { failStorage(error); return }
+            }
             do {
                 let input = prompt(for: message, agent: agent)
                 try await provider.steer(thread: thread, turn: turn, message: message, prompt: input.text)
