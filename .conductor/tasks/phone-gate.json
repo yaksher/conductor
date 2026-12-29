@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T19:12:03.963Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0 independent audit remediation. Pre-check cooldown before credential evaluation, handle image admission, browser and native client waits and terminal correctness. Test all with fixtures and update docs.",
+  "id" : "phone-gate",
+  "labels" : [
+
+  ],
+  "parentID" : "phone-global",
+  "status" : "todo",
+  "title" : "Enforce shared cooldown before credential validation and coordinate clients",
+  "updatedAt" : "2026-12-29T19:12:03.964Z"
+}
