@@ -145,8 +145,8 @@ final class Input: NSTextView {
         input.isAutomaticTextReplacementEnabled = false
         input.allowsUndo = true
         input.drawsBackground = false
-        input.insertionPointColor = .white
-        input.textColor = .white
+        input.insertionPointColor = ink.native
+        input.textColor = ink.native
         input.font = .systemFont(ofSize: 15)
         input.textContainer?.widthTracksTextView = true
         input.isHorizontallyResizable = false
@@ -158,7 +158,11 @@ final class Input: NSTextView {
         scroll.documentView = input
         addSubview(scroll)
         registerForDraggedTypes([.fileURL])
-        appearance = NSAppearance(named: .darkAqua)
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refresh()
     }
     required init(coder: NSCoder) { fatalError() }
     func refresh() { needsDisplay = true }
@@ -167,7 +171,7 @@ final class Input: NSTextView {
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) { refresh() }
     func draw(in view: MTKView) {
         guard let drawable = currentDrawable, bounds.width > 0 else { return }
-        canvas.render(drawable.texture, scale: CGFloat(drawable.texture.width)/bounds.width, drawable: drawable) { paint() }
+        canvas.render(drawable.texture, scale: CGFloat(drawable.texture.width)/bounds.width, drawable: drawable, appearance: effectiveAppearance) { paint() }
         layoutEditor()
         if page == .thread && items.needsEarlier { earlier?() }
         didDraw?()

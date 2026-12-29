@@ -26,7 +26,7 @@ import ServiceManagement
             UserDefaults.standard.set(modes[appearance.selectedSegment], forKey: "appAppearance")
             MetalSettingsDefaults.applyAppearance()
         }
-        dialog.label("Applies immediately to native app windows. The Metal canvas uses a dark palette.")
+        dialog.label("Applies immediately to all windows. System follows your Mac’s appearance.")
         dialog.section("Background activity", icon: "menubar.rectangle")
         background.refresh()
         renderService()

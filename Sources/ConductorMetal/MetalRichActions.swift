@@ -171,7 +171,7 @@ extension MetalChatMarkdown {
             }
             guard begin < cursor else { continue }
             let source = String(text[begin..<cursor])
-            for case let .table(body,columns) in MarkdownDocument(source,dark:true).blocks {
+            for case let .table(body,columns) in MarkdownDocument(source,dark:NSAppearance.currentDrawing().isDark).blocks {
                 let tsv = MarkdownTableClipboard.tabularText(body,columns:columns)
                 let header = part.prefix(while:{ !$0.isNewline })
                 guard tsv.hasPrefix(header), tsv.contains(part.dropFirst(header.count)) else { continue }

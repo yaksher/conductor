@@ -107,37 +107,45 @@ final class MetalUsageTests: XCTestCase {
         unavailable.limitsFailed = true
         var overflow = example
         overflow.windows += CodexEventDecoder.windows(["primary": ["usedPercent": 99, "resetsAt": 1799999999]], bucket: "other")
-        for (index, account) in [example, tokens, unavailable, overflow].enumerated() {
-            var panel = MetalUsagePanel(account: account, now: now)
-            if index == 3 { panel.offset = panel.limit }
-            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 720,
-                                                                     height: Int(panel.height)*2, mipmapped: false)
-            descriptor.storageMode = .shared
-            descriptor.usage = .renderTarget
-            let texture = try XCTUnwrap(device.makeTexture(descriptor: descriptor))
-            let command = try XCTUnwrap(canvas.render(texture, scale: 2) { panel.draw(canvas) })
-            await command.completed()
-            XCTAssertNil(command.error)
-            XCTAssertEqual(panel.plot.isEmpty, index == 2)
-            XCTAssertTrue(panel.hits.contains { $0.1 == .settings })
-            XCTAssertEqual(panel.hits.contains { $0.1 == .mode(false) }, index != 2)
-            if index == 3 {
-                XCTAssertEqual(panel.rows.height, 150)
-                XCTAssertTrue(panel.hits.contains { $0.1 == .row(account.windows[2].id) })
+        for name in [NSAppearance.Name.aqua, .darkAqua] {
+            let appearance = try XCTUnwrap(NSAppearance(named: name))
+            for (index, account) in [example, tokens, unavailable, overflow].enumerated() {
+                try await checkPanel(account, index: index, device: device, canvas: canvas, appearance: appearance)
             }
-            let bytes = texture.width * 4
-            let context = try XCTUnwrap(CGContext(data: nil, width: texture.width, height: texture.height, bitsPerComponent: 8,
-                                                   bytesPerRow: bytes, space: CGColorSpaceCreateDeviceRGB(),
-                                                   bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue |
-                                                       CGImageAlphaInfo.premultipliedFirst.rawValue))
-            texture.getBytes(try XCTUnwrap(context.data), bytesPerRow: bytes, from: MTLRegionMake2D(0,0,texture.width,texture.height), mipmapLevel: 0)
-            let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
-            let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-            XCTAssertGreaterThan(png.count, 5000)
-            if let path = ProcessInfo.processInfo.environment["CONDUCTOR_CAPTURE_DIR"] {
-                try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
-                try png.write(to: URL(fileURLWithPath: path).appending(path: "metal-usage-\(index).png"))
-            }
+        }
+    }
+
+    @MainActor private func checkPanel(_ account: AccountSummary, index: Int, device: MTLDevice,
+                                       canvas: Canvas, appearance: NSAppearance) async throws {
+        var panel = MetalUsagePanel(account: account, now: now)
+        if index == 3 { panel.offset = panel.limit }
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 720,
+                                                                 height: Int(panel.height)*2, mipmapped: false)
+        descriptor.storageMode = .shared
+        descriptor.usage = .renderTarget
+        let texture = try XCTUnwrap(device.makeTexture(descriptor: descriptor))
+        let command = try XCTUnwrap(canvas.render(texture, scale: 2, appearance: appearance) { panel.draw(canvas) })
+        await command.completed()
+        XCTAssertNil(command.error)
+        XCTAssertEqual(panel.plot.isEmpty, index == 2)
+        XCTAssertTrue(panel.hits.contains { $0.1 == .settings })
+        XCTAssertEqual(panel.hits.contains { $0.1 == .mode(false) }, index != 2)
+        if index == 3 {
+            XCTAssertEqual(panel.rows.height, 150)
+            XCTAssertTrue(panel.hits.contains { $0.1 == .row(account.windows[2].id) })
+        }
+        let bytes = texture.width * 4
+        let context = try XCTUnwrap(CGContext(data: nil, width: texture.width, height: texture.height, bitsPerComponent: 8,
+                                               bytesPerRow: bytes, space: CGColorSpaceCreateDeviceRGB(),
+                                               bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue |
+                                                   CGImageAlphaInfo.premultipliedFirst.rawValue))
+        texture.getBytes(try XCTUnwrap(context.data), bytesPerRow: bytes, from: MTLRegionMake2D(0,0,texture.width,texture.height), mipmapLevel: 0)
+        let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
+        let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        XCTAssertGreaterThan(png.count, 5000)
+        if let path = ProcessInfo.processInfo.environment["CONDUCTOR_CAPTURE_DIR"] {
+            try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+            try png.write(to: URL(fileURLWithPath: path).appending(path: "metal-usage-\(appearance.isDark ? "dark-" : "")\(index).png"))
         }
     }
 }

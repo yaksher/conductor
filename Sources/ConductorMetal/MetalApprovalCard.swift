@@ -165,7 +165,7 @@ extension Surface {
         let more = complete ? card.detailTitle : "Review full request"
         let detailWidth = min(width * 0.52, canvas.label(more, 0, 0, 240, 13, measure: true).width + 42)
         button(Rect(x: right - detailWidth, y: y, width: detailWidth, height: 29), review,
-               more, "chevron.right", fill: complete ? 0 : line, tint: accent)
+               more, "chevron.right", fill: complete ? nil : line, tint: accent)
         var next = left
         for option in card.decisions(fullyVisible: complete) {
             let confirm = option.effect == .rule || option.effect == .session || option.effect == .cancel

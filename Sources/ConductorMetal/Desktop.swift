@@ -7,6 +7,7 @@ import ConductorCore
     var view: Surface!
     static func main() {
         let app = NSApplication.shared
+        MetalSettingsDefaults.applyAppearance()
         let delegate = Desktop()
         do {
             guard let gpu = MTLCreateSystemDefaultDevice() else { throw ConductorError("Conductor Metal requires a Metal-capable GPU.") }
@@ -97,11 +98,10 @@ import ConductorCore
     var focusAfterDraw = false
     private var notice: Task<Void, Never>?
     var historyPaths = Set<String>()
-    let preferences = UserDefaults.standard
+    var preferences = UserDefaults.standard
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSWindow.allowsAutomaticWindowTabbing = false
-        MetalSettingsDefaults.applyAppearance()
         installMenus()
         window = NSWindow(contentRect: view.frame, styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)

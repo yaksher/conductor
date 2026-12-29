@@ -47,27 +47,7 @@ import ConductorCore
         didSet { buttons.forEach { $0.isEnabled = !busy } }
     }
 
-    static func color(_ hex: Int) -> NSColor {
-        // Keep the canvas palette in dark mode. Native sheet controls follow
-        // the app preference, including changes made while Settings is open.
-        let light: Int
-        switch hex {
-        case ink: light = 0x19212d
-        case muted, 0xb6bfce: light = 0x526071
-        case faint: light = 0x617080
-        case accent: light = 0x007253
-        case dark: light = 0xffffff
-        case backplate: light = 0xf4f6f9
-        case line: light = 0xcbd2dc
-        case 0x12161e: light = 0xffffff
-        default: light = hex
-        }
-        return NSColor(name: nil) { appearance in
-            let value = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? hex : light
-            return NSColor(srgbRed: CGFloat(value >> 16 & 255)/255, green: CGFloat(value >> 8 & 255)/255,
-                           blue: CGFloat(value & 255)/255, alpha: 1)
-        }
-    }
+    static func color(_ color: MetalColor) -> NSColor { color.native }
 
     init(_ title: String, _ detail: String = "", icon: String = "square.stack", width: CGFloat = 490) {
         self.width = width
@@ -83,7 +63,7 @@ import ConductorCore
         sheet.styleMask.insert(.fullSizeContentView)
         if !detail.isEmpty {
             label(detail)
-            (body.subviews.last as? NSTextField)?.textColor = Self.color(0xb6bfce)
+            (body.subviews.last as? NSTextField)?.textColor = Self.color(muted)
             y += 6
         }
     }
@@ -181,12 +161,11 @@ import ConductorCore
         let scroll = NSTextView.scrollableTextView()
         scroll.wantsLayer = true
         scroll.layer?.cornerRadius = 8
-        scroll.layer?.borderWidth = 1
-        scroll.layer?.borderColor = Self.color(line).cgColor
+        scroll.borderType = .lineBorder
         scroll.hasHorizontalScroller = false
         add(scroll, height: height)
         let input = scroll.documentView as! NSTextView
-        input.backgroundColor = Self.color(0x12161e)
+        input.backgroundColor = Self.color(MetalColor.background)
         input.textColor = Self.color(ink)
         input.insertionPointColor = Self.color(accent)
         input.isRichText = false
@@ -303,8 +282,8 @@ import ConductorCore
         root.addSubview(error)
         for button in buttons { button.frame.origin.y = height - 50 - button.frame.minY }
         root.frame.size = NSSize(width: total, height: height)
-        sheet.contentView = root
         sheet.setContentSize(root.frame.size)
+        sheet.contentView = root
         sheet.initialFirstResponder = focus ?? (cautious ? buttons.last : nil)
         sheet.recalculateKeyViewLoop()
     }

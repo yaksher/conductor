@@ -147,11 +147,15 @@ extension Surface {
 
     @objc private func closePopup() { surface?.dismissUsage() }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) { needsDisplay = true }
     func draw(in view: MTKView) {
         guard let canvas = surface?.canvas, let drawable = currentDrawable, bounds.width > 0 else { return }
         panel.now = Date()
-        canvas.render(drawable.texture, scale: CGFloat(drawable.texture.width)/bounds.width, drawable: drawable) {
+        canvas.render(drawable.texture, scale: CGFloat(drawable.texture.width)/bounds.width, drawable: drawable, appearance: effectiveAppearance) {
             if checking { canvas.usageText("Checking account…", in: bounds, size: 13) }
             else { panel.draw(canvas) }
         }

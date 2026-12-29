@@ -89,20 +89,20 @@ extension Surface {
         rail.mode = .fitted(body.width, requested: rail.requested)
         let width = rail.mode.width, left = body.maxX-width
         rail.frame = Rect(x:left,y:body.minY,width:width,height:body.height)
-        canvas.box(rail.frame,0x171a21)
+        canvas.box(rail.frame,MetalColor.panel)
         let control = rail.control(at: hover)
         let active = control == .divider || rail.dragStart != nil
-        canvas.box(Rect(x:left+2,y:body.minY,width:active ? 2 : 1,height:body.height),active ? 0x73e5c2 : 0x303641)
+        canvas.box(Rect(x:left+2,y:body.minY,width:active ? 2 : 1,height:body.height),active ? accent : line)
         if rail.mode == .closed {
-            canvas.label("chevron.left",left+6,body.midY-6,11,11,control == .toggle ? 0x73e5c2 : 0x969fac,icon:true)
+            canvas.label("chevron.left",left+6,body.midY-6,11,11,control == .toggle ? accent : muted,icon:true)
             return width
         }
         let labels = rail.mode == .labels
-        if labels { canvas.label("Widgets",left+17,body.minY+19,width-60,14,0xedf0f6,bold:true) }
+        if labels { canvas.label("Widgets",left+17,body.minY+19,width-60,14,ink,bold:true) }
         for (rect, icon, kind) in [(rail.layout, "slider.horizontal.3", WidgetRail.Control.layout),
                                    (rail.toggle, labels ? "chevron.right" : "chevron.left", .toggle)] {
-            if control == kind { canvas.box(rect,0x323b49,8) }
-            canvas.label(icon,rect.midX-7,rect.midY-7,14,14,0x969fac,icon:true)
+            if control == kind { canvas.box(rect,MetalColor.selection,8) }
+            canvas.label(icon,rect.midX-7,rect.midY-7,14,14,muted,icon:true)
         }
         let clip = Rect(x:left+7,y:body.minY+56,width:width-12,height:max(1,body.height-109))
         rail.limit = max(0,CGFloat(widgets.count)*42-4-clip.height)
@@ -114,10 +114,10 @@ extension Surface {
             guard rect.intersects(clip) else { continue }
             let hit = rect.intersection(clip)
             hits.append((hit,.widget(widget,nil)))
-            if rail.drop == widget { canvas.box(rect,0x255449,8) }
-            else if hit.contains(hover) { canvas.box(rect,0x323b49,8) }
+            if rail.drop == widget { canvas.box(rect,MetalColor.brandSurface,8) }
+            else if hit.contains(hover) { canvas.box(rect,MetalColor.selection,8) }
             let icon = NSImage(systemSymbolName:widget.icon,accessibilityDescription:nil) == nil ? "terminal" : widget.icon
-            canvas.label(icon,rect.minX+10,rect.midY-9,18,18,0x73e5c2,icon:true)
+            canvas.label(icon,rect.minX+10,rect.midY-9,18,18,accent,icon:true)
             if labels { canvas.label(widget.name,rect.minX+37,rect.midY-8,rect.width-44,13) }
         }
         canvas.clip = previous
@@ -125,7 +125,7 @@ extension Surface {
             let track = clip.height
             let length = max(12,track*track/(track+rail.limit))
             let y = clip.minY+(track-length)*rail.offset/rail.limit
-            canvas.box(Rect(x:body.maxX-4,y:y,width:3,height:length),0x566171,1.5)
+            canvas.box(Rect(x:body.maxX-4,y:y,width:3,height:length),MetalColor.disabled,1.5)
         }
         return width
     }

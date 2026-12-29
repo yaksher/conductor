@@ -23,8 +23,8 @@ enum MetalSettingsDefaults {
                 values[2] ?? ProjectSettings.defaultMaxSubagents)
     }
 
-    @MainActor static func applyAppearance() {
-        switch UserDefaults.standard.string(forKey: "appAppearance") {
+    @MainActor static func applyAppearance(defaults: UserDefaults = .standard) {
+        switch defaults.string(forKey: "appAppearance") {
         case "light": NSApp.appearance = NSAppearance(named: .aqua)
         case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
         default: NSApp.appearance = nil

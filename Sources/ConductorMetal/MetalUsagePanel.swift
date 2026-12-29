@@ -73,8 +73,8 @@ struct MetalUsagePanel {
     mutating func draw(_ canvas: Canvas) {
         hits.removeAll(keepingCapacity: true)
         let panel = Rect(x: 0, y: 0, width: 360, height: height)
-        canvas.box(panel, 0x424955, 12)
-        canvas.box(panel.insetBy(dx: 1, dy: 1), 0x15181e, 11)
+        canvas.box(panel, MetalColor.border, 12)
+        canvas.box(panel.insetBy(dx: 1, dy: 1), MetalColor.raised, 11)
         canvas.label("Codex usage", 18, 20, 260, 16, ink, bold: true)
         let reload = Rect(x: 317, y: 18, width: 25, height: 25)
         if loading {
@@ -99,9 +99,9 @@ struct MetalUsagePanel {
             let enabled = tokens || !account.windows.isEmpty
             if enabled { hits.append((item, .mode(tokens))) }
             if daily == tokens || (enabled && item.contains(hover)) {
-                canvas.box(item.insetBy(dx: 2, dy: 2), daily == tokens ? 0x555e6a : 0x414956, 5)
+                canvas.box(item.insetBy(dx: 2, dy: 2), daily == tokens ? .segment : backplate, 5)
             }
-            canvas.usageText(tokens ? "Daily tokens" : "Limit used", in: item, size: 12, color: enabled ? ink : faint)
+            canvas.usageText(tokens ? "Daily tokens" : "Limit used", in: item, size: 12, color: daily == tokens ? ink : enabled ? muted : faint)
         }
         let chartArea = Rect(x: 18, y: picker.maxY+14, width: 324, height: 172)
         if let chart {
@@ -131,14 +131,14 @@ struct MetalUsagePanel {
             let row = Rect(x: rows.minX, y: rows.minY+CGFloat(index)*66-offset, width: rows.width, height: 63)
             guard row.intersects(rows) else { continue }
             hits.append((row.intersection(rows), .row(window.id)))
-            if row.contains(hover) || active == window.id { canvas.box(row, active == window.id ? 0x2e3943 : backplate, 7) }
+            if row.contains(hover) || active == window.id { canvas.box(row, active == window.id ? MetalColor.selection : backplate, 7) }
             let expired = window.expired(at: now)
             canvas.label(window.usageTitle, 26, row.minY+8, 227, 13, ink)
             canvas.usageText(expired ? "—" : "\(window.remaining)% left",
                              in: Rect(x: 254, y: row.minY+7, width: 80, height: 19),
                              size: 13, color: expired ? muted : window.usageTint, right: true)
             var bar = Rect(x: 26, y: row.minY+30, width: 308, height: 5)
-            canvas.box(bar, 0x404753, 2.5)
+            canvas.box(bar, MetalColor.border, 2.5)
             if !expired {
                 bar.size.width *= CGFloat(window.remaining)/100
                 canvas.box(bar, window.usageTint, min(2.5, bar.width/2))
@@ -153,11 +153,11 @@ struct MetalUsagePanel {
 }
 
 extension Canvas {
-    func usageRing(center: CGPoint, percent: Int, tint: Int, angle: CGFloat = 0) {
+    func usageRing(center: CGPoint, percent: Int, tint: MetalColor, angle: CGFloat = 0) {
         for index in 0..<64 {
             let theta = CGFloat(index) * .pi / 32 + angle
             let dot = Rect(x: center.x+7.5*sin(theta)-1.25, y: center.y-7.5*cos(theta)-1.25, width: 2.5, height: 2.5)
-            box(dot, index*100 < percent*64 ? tint : 0x474f5b, 1.25)
+            box(dot, index*100 < percent*64 ? tint : MetalColor.border, 1.25)
         }
     }
 }

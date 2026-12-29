@@ -65,7 +65,7 @@ extension Surface {
             canvas.label(label, x+dx, y, width-dx, 13, icon.isEmpty ? accent : ink)
             y += 31
         }
-        func wrapped(_ value: String, _ left: CGFloat, _ size: CGFloat, _ color: Int, _ maxHeight: CGFloat,
+        func wrapped(_ value: String, _ left: CGFloat, _ size: CGFloat, _ color: MetalColor, _ maxHeight: CGFloat,
                      bold: Bool = false, trailing: Bool = false) -> CGFloat {
             let text = String(value.prefix(300))
             let bounds = canvas.label(text, left, y, end-left, size, color, bold: bold, wrap: true, measure: true)
@@ -79,7 +79,7 @@ extension Surface {
             let key = canvas.label(title, x, y, 94, 12, muted)
             y += max(16, wrapped(value, x+key.width+12, 12, ink, 33, trailing: true)) + 14
         }
-        func rightButton(_ offset: CGFloat, _ action: Action, _ icon: String, tint: Int = muted) {
+        func rightButton(_ offset: CGFloat, _ action: Action, _ icon: String, tint: MetalColor = muted) {
             button(Rect(x: end-offset-23, y: y, width: 23, height: 24), action, "", icon, tint: tint)
         }
         func rightLink(_ title: String, _ offset: CGFloat, _ action: Action) {
@@ -113,13 +113,13 @@ extension Surface {
                     if let texture = data.thumbnail(file, view: self) {
                         let scale = 30 / CGFloat(max(texture.width, texture.height))
                         canvas.box(imageRect.insetBy(dx: (30-CGFloat(texture.width)*scale)/2,
-                                                     dy: (30-CGFloat(texture.height)*scale)/2), 0xffffff, image: texture)
+                                                     dy: (30-CGFloat(texture.height)*scale)/2), MetalColor.white, image: texture)
                     } else { badge(file.kind.inspectorSymbol, x+7, y+9, 15, muted) }
                     canvas.label(file.name, x+38, y+1, main.width-38, 12, ink, bold: true)
                     let missing = data.missing.contains(file)
                     let detail = file.senderName.map { $0 + " · " + file.timestamp.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated)) }
                     canvas.label(missing ? "Unavailable" : detail ?? file.url.deletingLastPathComponent().path,
-                                 x+38, y+18, main.width-38, 10, missing ? 0xe7a33d : muted)
+                                 x+38, y+18, main.width-38, 10, missing ? MetalColor.warn : muted)
                     y += 5
                     if writable && (pinned || !missing) {
                         rightButton(25, .inspect(.pin(file, !pinned)), pinned ? "pin.fill" : "pin", tint: pinned ? accent : muted)
@@ -131,7 +131,7 @@ extension Surface {
             artifacts(sections.pins, pinned: true)
             artifacts(sections.recent, pinned: false)
             if let problem = data.problem {
-                canvas.label(problem, x, y, width, 11, 0xe7a33d)
+                canvas.label(problem, x, y, width, 11, MetalColor.warn)
                 y += 22
             }
             if data.files?.isLoading == true {
@@ -266,15 +266,15 @@ extension Surface {
 }
 
 private extension Agent {
-    func inspectorMark(approval: Bool) -> (String, Int)? {
-        if approval { return ("exclamationmark.circle.fill", 0xe7a33d) }
+    func inspectorMark(approval: Bool) -> (String, MetalColor)? {
+        if approval { return ("exclamationmark.circle.fill", MetalColor.warn) }
         if run != nil { return ("circle.dotted", accent) }
-        if failure != nil { return ("exclamationmark.triangle", 0xe96666) }
+        if failure != nil { return ("exclamationmark.triangle", MetalColor.trouble) }
         if paused { return ("pause.fill", muted) }
         if automaticPause != nil { return ("pause.circle", hasUnread ? accent : muted) }
         if waitingForResults { return ("hourglass", muted) }
-        if retired { return ("checkmark.circle", 0x4cba84) }
-        if !queue.isEmpty { return ("clock", 0xe7a33d) }
+        if retired { return ("checkmark.circle", MetalColor.success) }
+        if !queue.isEmpty { return ("clock", MetalColor.warn) }
         return hasUnread ? ("circle.fill", accent) : nil
     }
 }
@@ -338,10 +338,10 @@ private extension TicketAgents.Link {
         return agent.role.title
     }
 
-    var tint: Int {
-        if needsInput { return 0xe7a33d }
-        if agent.failure != nil && work != .queued { return 0xe96666 }
-        if work == .active && agent.run != nil && agent.run?.interrupting != true { return 0x4cba84 }
+    var tint: MetalColor {
+        if needsInput { return MetalColor.warn }
+        if agent.failure != nil && work != .queued { return MetalColor.trouble }
+        if work == .active && agent.run != nil && agent.run?.interrupting != true { return MetalColor.success }
         return muted
     }
 }

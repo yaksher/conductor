@@ -133,7 +133,7 @@ import AppKit
         regions.append(region)
         guard let range = range(in:region) else { return region }
         for rect in layout.selectionRects(range) {
-            canvas.box(rect.offsetBy(dx:origin.x-region.offset(at:rect.midY),dy:origin.y).intersection(frame),0x355677)
+            canvas.box(rect.offsetBy(dx:origin.x-region.offset(at:rect.midY),dy:origin.y).intersection(frame),MetalColor.highlight)
         }
         return region
     }

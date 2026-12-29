@@ -3,6 +3,13 @@ import ConductorCore
 
 private final class PromptRows: NSView {
     override var isFlipped: Bool { true }
+    var selected = false
+    override func draw(_ dirtyRect: NSRect) {
+        if selected {
+            MetalColor.brandSurface.native.setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: 7, yRadius: 7).fill()
+        }
+    }
 }
 
 private final class PromptButton: NSButton {
@@ -138,11 +145,7 @@ final class MetalPromptEditor: NSView, NSTextFieldDelegate, NSTextViewDelegate {
             if id == reveal { target = frame }
             let background = PromptRows(frame: frame)
             rows.addSubview(background)
-            if active {
-                background.wantsLayer = true
-                background.layer?.cornerRadius = 7
-                background.layer?.backgroundColor = Dialog.color(accent).withAlphaComponent(0.16).cgColor
-            }
+            background.selected = active
             let select = button(rowTitle(prompt, position: position),
                                 .init(x: 5, y: 0, width: position == nil ? 167 : 143, height: 36), in: background) {
                 $0.draft.select(id)
@@ -258,7 +261,7 @@ final class MetalPromptEditor: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         scroll.borderType = .bezelBorder
         scroll.hasHorizontalScroller = false
         let input = scroll.documentView as! NSTextView
-        input.backgroundColor = Dialog.color(0x12161e)
+        input.backgroundColor = Dialog.color(MetalColor.background)
         input.textColor = Dialog.color(ink)
         input.insertionPointColor = Dialog.color(accent)
         input.isRichText = false

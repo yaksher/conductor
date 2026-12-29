@@ -30,13 +30,13 @@ extension TicketStatus {
         }
     }
     var terminal: Bool { self == .done || self == .cancelled }
-    var tint: Int {
+    var tint: MetalColor {
         switch self {
         case .todo, .cancelled: faint
         case .inProgress: accent
-        case .done: 0x4cba84
-        case .blocked: 0xe96666
-        case .review: 0xe7a33d
+        case .done: MetalColor.success
+        case .blocked: MetalColor.trouble
+        case .review: MetalColor.warn
         }
     }
 }

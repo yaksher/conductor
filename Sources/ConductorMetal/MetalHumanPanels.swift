@@ -35,7 +35,7 @@ extension Surface {
                 let r = Rect(x: 10, y: y, width: right-10, height: 31)
                 guard canvas.clip.intersects(r) else { continue }
                 let count = directory.unread(channel)
-                button(r, .human(.select(channel.id)), "", fill: primary || secondary ? 0x2b343f : 0)
+                button(r, .human(.select(channel.id)), "", fill: primary || secondary ? MetalColor.selection : nil)
                 badge(direct ? "person.circle" : "number", 21, y+8, 15, muted)
                 canvas.label(channel.name, 45, y+7, right-50-(count > 0 ? 29 : 0), 13, ink, bold: count > 0)
                 if count > 0 { canvas.label(count > 99 ? "99+" : String(count), right-29, y+8, 28, 12, accent, bold: true) }
@@ -53,7 +53,7 @@ extension Surface {
         var top = rect.minY
         let selected = split ? human.split : human.primary
         if split {
-            canvas.box(rect, 0x161b23)
+            canvas.box(rect, MetalColor.panel)
             canvas.box(Rect(x: rect.minX, y: top, width: 1, height: rect.height), line)
             button(Rect(x: x-5, y: top+5, width: min(149,rect.width-96), height: 29),
                    .human(.switchSplit), "Switch chat", "chevron.down", tint: muted)
@@ -105,7 +105,7 @@ extension Surface {
         var bottom = humanComposer(session, title: title, in: rect.insetBy(dx: 14, dy: 14))
         if let error = directory.error ?? session.loadError {
             bottom -= 34
-            canvas.label(error, x, bottom+6, right-x-78, 13, 0xff9088)
+            canvas.label(error, x, bottom+6, right-x-78, 13, MetalColor.trouble)
             button(Rect(x: right-74, y: bottom, width: 74, height: 28), .human(.reload), "Reload", tint: accent)
         }
         session.viewport = Rect(x: x, y: top+1, width: right-x, height: max(1, bottom-top-8))
@@ -128,7 +128,7 @@ extension Surface {
             height = min(150, max(height, ceil(layout.usedRect(for: container).height)+6))
         }
         let box = Rect(x: rect.minX, y: rect.maxY-height-18, width: rect.width, height: height+18)
-        canvas.box(box, 0x414b58, 17)
+        canvas.box(box, MetalColor.border, 17)
         canvas.box(box.insetBy(dx: 1, dy: 1), backplate, 16)
         let frame = Rect(x: box.minX+9, y: box.minY+9, width: width, height: height)
         if scroll.frame != frame {
@@ -150,7 +150,7 @@ extension Surface {
                         humanWritable ? nil : "Sending is unavailable while disconnected or read-only."]
         for warning in warnings.compactMap({ $0 }) {
             top -= canvas.label(warning, 0, 0, rect.width, 12, wrap: true, measure: true).height + 7
-            canvas.label(warning, rect.minX, top, rect.width, 12, 0xf6bf7b, wrap: true)
+            canvas.label(warning, rect.minX, top, rect.width, 12, MetalColor.warn, wrap: true)
         }
         return top
     }
@@ -207,13 +207,13 @@ extension Surface {
             canvas.label(name, left, y, nameWidth, 12, own ? accent : ink, bold: true)
             canvas.label(date, left+nameWidth+5, y, width-nameWidth-58, 12, muted)
             button(Rect(x: left+width-49, y: y-5, width: 24, height: 24), .human(.copy(id, message.id)), "", "doc.on.doc", tint: faint)
-            if own { canvas.box(Rect(x: left, y: y+23, width: width-24, height: rowHeight-23), 0x242d3b, 15) }
+            if own { canvas.box(Rect(x: left, y: y+23, width: width-24, height: rowHeight-23), MetalColor.message, 15) }
             _ = richLabel(message.text, left+inset, y+23+inset, textWidth,
                           projectCommands: localWidgets, messageID: message.id)
         }
         if session.offset < session.limit {
             button(Rect(x: viewport.midX-66, y: viewport.maxY-35, width: 132, height: 30),
-                   .human(.latest(id)), "Jump to Latest", fill: 0x323b49, tint: accent)
+                   .human(.latest(id)), "Jump to Latest", fill: MetalColor.selection, tint: accent)
         } else if let last, last.sequence > session.readThrough, !canvas.clip.isEmpty {
             session.markRead(last.sequence)
             refresh()

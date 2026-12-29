@@ -5,7 +5,7 @@ import AppKit
 @MainActor
 enum MetalComposerMarkdown {
     static let font = NSFont.systemFont(ofSize: 15)
-    static let plain: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.white]
+    static let plain: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ink.native]
     private static let trailingSpaces = try! NSRegularExpression(pattern: "(?<! ) +$", options: .anchorsMatchLines)
 
     static func refresh(_ editor: NSTextView) {
@@ -28,7 +28,7 @@ enum MetalComposerMarkdown {
         // Unconsumed source (list markers, delimiters, link targets, table
         // separators) stays visible at a lower contrast than the content.
         storage.setAttributes([.font: NSFont.monospacedSystemFont(ofSize: font.pointSize - 1, weight: .regular),
-                               .foregroundColor: NSColor.lightGray], range: full)
+                               .foregroundColor: muted.native], range: full)
         // Markdown omits trailing prose spaces until the next word is typed.
         // Give them their normal advance, letting explicit runs (e.g. code) win.
         for match in trailingSpaces.matches(in: source, range: full) {
@@ -55,7 +55,7 @@ enum MetalComposerMarkdown {
                     }
                 }
                 CodeStyle.highlight(storage, range: NSRange(content.startIndex..<content.endIndex, in: source),
-                                    language: String(language), dark: true)
+                                    language: String(language))
             }
         }
     }
@@ -73,7 +73,7 @@ enum MetalComposerMarkdown {
             case .header(let level):
                 size += CGFloat(max(1, 6 - level))
                 bold = true
-            case .blockQuote: result[.foregroundColor] = NSColor.lightGray
+            case .blockQuote: result[.foregroundColor] = muted.native
             case .table: table = true
             case .tableHeaderRow: bold = true
             default: break
@@ -87,10 +87,10 @@ enum MetalComposerMarkdown {
             face = NSFontManager.shared.convert(face, toHaveTrait: .italicFontMask)
         }
         result[.font] = face
-        if code { result[.backgroundColor] = NSColor.white.withAlphaComponent(0.08) }
+        if code { result[.backgroundColor] = ink.native.withAlphaComponent(0.08) }
         if inline.contains(.strikethrough) { result[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
         if run.link != nil {
-            result[.foregroundColor] = NSColor.systemTeal
+            result[.foregroundColor] = accent.native
             result[.underlineStyle] = NSUnderlineStyle.single.rawValue
         }
         return result

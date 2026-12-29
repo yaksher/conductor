@@ -196,7 +196,7 @@ extension Surface {
         let draft = !files.isEmpty || input.string.rangeOfCharacter(from:.whitespacesAndNewlines.inverted) != nil
         let canSend = draft && !chatState.pendingAttachments && snapshot.connection == .ready
         var right = r.maxX-14
-        func circle(_ icon: String, _ action: Action?, _ fill: Int, _ tint: Int, _ size: CGFloat) {
+        func circle(_ icon: String, _ action: Action?, _ fill: MetalColor, _ tint: MetalColor, _ size: CGFloat) {
             right -= 30
             let target = Rect(x:right,y:y-15,width:30,height:30)
             if let action { hits.append((target,action)) }
@@ -204,7 +204,7 @@ extension Surface {
             badge(icon,right+15-size/2,y-size/2,size,tint)
             right -= 5
         }
-        if !running || draft { circle("arrow.up",canSend ? .send : nil,canSend ? ink : 0x555961,canSend ? backplate : 0xffffff,16) }
+        if !running || draft { circle("arrow.up",canSend ? .send : nil,canSend ? ink : MetalColor.disabled,canSend ? backplate : MetalColor.white,16) }
         if running {
             circle("stop.fill",.stop,line,ink,11)
             if draft { circle("text.append",canSend ? .chat(.enqueue) : nil,backplate,muted,16) }
@@ -218,7 +218,7 @@ extension Surface {
         if available > 80 {
             right -= shieldWidth
             button(Rect(x:right,y:y-13,width:shieldWidth,height:26),.inspect(.permissions),shieldWidth > 34 ? title : "",
-                   sandbox == .full ? "exclamationmark.shield" : "shield",tint:sandbox == .full ? 0xff9587 : muted)
+                   sandbox == .full ? "exclamationmark.shield" : "shield",tint:sandbox == .full ? MetalColor.trouble : muted)
             if shieldWidth > 34 { badge("chevron.down",right+104,y-4,9,muted) }
         }
         let selection = current.model

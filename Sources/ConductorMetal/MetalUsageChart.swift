@@ -14,7 +14,7 @@ extension AccountSummary.UsageWindow {
         return "\(bucket) · \(usagePeriod)"
     }
 
-    var usageTint: Int { remaining == 0 ? 0xff817c : remaining <= 10 ? 0xe7a33d : accent }
+    var usageTint: MetalColor { remaining == 0 ? MetalColor.trouble : remaining <= 10 ? MetalColor.warn : accent }
 
     func usageReset(_ now: Date) -> String {
         guard let resets else { return "Reset time unavailable" }
@@ -108,7 +108,7 @@ struct MetalUsageChart {
                 canvas.box(Rect(x: x, y: y, width: 3, height: 1), line)
             }
         }
-        let dim = 0x448277
+        let dim = MetalColor.dim
         func position(_ p: Point) -> CGPoint {
             CGPoint(x: plot.minX + fraction(p) * plot.width, y: plot.maxY - Double(p.value) / upper * plot.height)
         }
@@ -150,7 +150,7 @@ struct MetalUsageChart {
 }
 
 extension Canvas {
-    func usageText(_ text: String, in rect: Rect, size: CGFloat = 11, color: Int = muted, right: Bool = false) {
+    func usageText(_ text: String, in rect: Rect, size: CGFloat = 11, color: MetalColor = muted, right: Bool = false) {
         let lines = text.components(separatedBy: "\n")
         for (i, part) in lines.enumerated() {
             let extent = label(part, 0, 0, rect.width, size, measure: true)

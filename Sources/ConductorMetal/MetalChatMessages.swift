@@ -17,7 +17,7 @@ extension Surface {
                     let action = row.linkedAgent.map(Action.thread) ?? .chat(.rich(.toggle(row.id)))
                     hits.append((r.intersection(canvas.clip),action))
                     if r.contains(hover) { canvas.box(r,backplate,5) }
-                    let color = row.failed ? 0xff9587 : muted
+                    let color = row.failed ? MetalColor.trouble : muted
                     badge(row.failed ? "xmark.circle" : row.streaming ? "ellipsis.circle" : icon,r.minX+5,y+5,13,color)
                     let title = row.text.isEmpty ? "Working…" : String(row.text.prefix(160))
                     canvas.label(title,r.minX+25,y+3,r.width-46,row.kind == .command ? 12 : 13,color)
@@ -62,7 +62,7 @@ extension Surface {
         let r = Rect(x:x-padding,y:start,width:rect.maxX-x+padding,height:end-start)
         let target = Rect(x:rect.minX,y:y,width:rect.width,height:total-(part.last ? 15 : 0))
         hits.append((target.intersection(canvas.clip),.message(row)))
-        if mine { canvas.box(r,0x2b303a,17) }
+        if mine { canvas.box(r,MetalColor.message,17) }
         if panel { canvas.box(r,backplate,12) }
         if header && part.first {
             let label = response ? (row.isForUser ? "Conductor to you" : "Conductor   ·   Internal") :
@@ -81,7 +81,7 @@ extension Surface {
             canvas.label(quote.excerpt,x+9,ty-25,width-10,12,muted)
             hits.append((Rect(x:x,y:ty-42,width:width,height:36).intersection(canvas.clip),.chat(.jump(quote.itemID))))
         }
-        let color = row.failed || row.kind == .problem ? 0xffada2 : ink
+        let color = row.failed || row.kind == .problem ? MetalColor.trouble : ink
         if style == .plain {
             canvas.label(part.text,x,ty,width,15,color,wrap:true)
         } else {
@@ -117,7 +117,7 @@ extension Surface {
         if let texture = inspectorState.thumbnail(file,view:self) {
             let factor = 44 / CGFloat(max(texture.width,texture.height))
             let w = CGFloat(texture.width)*factor, h = CGFloat(texture.height)*factor
-            canvas.box(Rect(x:card.minX+29-w/2,y:card.midY-h/2,width:w,height:h),0xffffff,image:texture)
+            canvas.box(Rect(x:card.minX+29-w/2,y:card.midY-h/2,width:w,height:h),MetalColor.white,image:texture)
         } else { badge(symbol,card.minX+17,card.midY-11,22,accent) }
         canvas.label(file.name,card.minX+58,card.minY+9,card.width-90,13,ink,bold:true)
         let status = inspectorState.missing.contains(file) ? "File unavailable" : file.kind.rawValue.capitalized

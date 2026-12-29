@@ -28,12 +28,12 @@ enum MetalChatMarkdown {
     /// A bounded slice of the same paragraph on either side lets the
     /// Markdown parser resolve emphasis, inline code and link labels across
     /// hard fragment cuts. Keep context out of glyph layout and selection.
-    static func inlineBlocks(_ text:String, before:String, after:String) -> [MarkdownDocument.Block]? {
+    static func inlineBlocks(_ text:String, before:String, after:String, dark:Bool) -> [MarkdownDocument.Block]? {
         let marker = "\u{F8FE}"
         guard !text.contains(marker), !before.contains(marker), !after.contains(marker) else { return nil }
         var source = before.isEmpty ? text : before + marker + text
         if !after.isEmpty { source += marker + after }
-        var blocks = MarkdownDocument(source,dark:true).blocks
+        var blocks = MarkdownDocument(source,dark:dark).blocks
         func trim(_ index:Int,leading:Bool) -> Bool {
             let body:NSAttributedString
             let quoted:Bool
@@ -55,26 +55,26 @@ enum MetalChatMarkdown {
         return blocks
     }
 
-    static func blocks(_ text: String, style: Style, size: CGFloat) -> [MarkdownDocument.Block] {
+    static func blocks(_ text: String, style: Style, size: CGFloat, dark:Bool = NSAppearance.currentDrawing().isDark) -> [MarkdownDocument.Block] {
         var source = text
         switch style {
         case .code(let opening), .table(let opening): source = opening + "\n" + source
         case .inline(let before,let after):
-            if let result = inlineBlocks(text,before:before,after:after) { return result }
-        case .literal: return [.prose(CodeStyle.format(source, language:"", dark:true))]
+            if let result = inlineBlocks(text,before:before,after:after,dark:dark) { return result }
+        case .literal: return [.prose(CodeStyle.format(source, language:"", dark:dark))]
         default: break
         }
         // Keep ordinary text and multiline logs literal. Foundation folds soft
         // breaks, and invoking its parser for each log segment adds no value.
         if source.contains(where: { "#>*_~\u{60}[]<$\\|-+".contains($0) }) ||
             source.range(of: #"(?m)^\s*\d+[.)]\s"#,options:.regularExpression) != nil {
-            let blocks = MarkdownDocument(source, dark:true).blocks
+            let blocks = MarkdownDocument(source, dark:dark).blocks
             if !blocks.isEmpty { return blocks }
         }
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 3
         return [.prose(NSAttributedString(string:source, attributes:[
-            .font:NSFont.systemFont(ofSize:size), .foregroundColor:NSColor.white, .paragraphStyle:paragraph
+            .font:NSFont.systemFont(ofSize:size), .foregroundColor:ink.native, .paragraphStyle:paragraph
         ]))]
     }
 }
@@ -98,7 +98,7 @@ enum MetalChatMarkdown {
     private(set) var size = CGSize.zero
     private(set) var rasterWidth:CGFloat = 0
 
-    init(text:String, style:MetalChatMarkdown.Style, width:CGFloat, pt:CGFloat) {
+    init(text:String, style:MetalChatMarkdown.Style, width:CGFloat, pt:CGFloat, dark:Bool = NSAppearance.currentDrawing().isDark) {
         container = NSTextContainer(size:CGSize(width:max(1,width),height:.greatestFiniteMagnitude))
         container.lineFragmentPadding = 0
         storage.addLayoutManager(manager)
@@ -111,20 +111,20 @@ enum MetalChatMarkdown {
             let start = body.length
             body.append(NSAttributedString(string:title,attributes:[
                 .font:NSFont.systemFont(ofSize:12,weight:.medium),
-                .foregroundColor:NSColor(srgbRed:0.58,green:0.81,blue:1,alpha:1)
+                .foregroundColor:accent.native
             ]))
             pending.append((NSRange(location:start,length:body.length-start),target))
             body.append(NSAttributedString(string:"\n"))
             controls.append(NSRange(location:start,length:body.length-start))
         }
-        for block in MetalChatMarkdown.blocks(text,style:style,size:pt) {
+        for block in MetalChatMarkdown.blocks(text,style:style,size:pt,dark:dark) {
             if body.length > 0 { body.append(NSAttributedString(string:"\n\n")) }
             switch block {
             case .divider:
                 body.append(NSAttributedString(string:"━━━━━━━━━━━━",attributes:[.foregroundColor:NSColor.gray]))
             case .prose(let value): body.append(value)
             case .quote(let value):
-                body.append(NSAttributedString(string:"▏ ",attributes:[.foregroundColor:NSColor.lightGray]))
+                body.append(NSAttributedString(string:"▏ ",attributes:[.foregroundColor:muted.native]))
                 body.append(value)
             case .code(let language,let value):
                 heading(language + "   ·   Copy code",target:.code(language,value.string,codeOrdinal))
@@ -133,7 +133,7 @@ enum MetalChatMarkdown {
                 body.append(value)
                 let natural = ceil(value.size().width)+6
                 if natural > width { spans.append((NSRange(location:start,length:value.length),natural)) }
-                body.addAttribute(.backgroundColor,value:NSColor(white:1,alpha:0.07),
+                body.addAttribute(.backgroundColor,value:NSColor(white:dark ? 1 : 0,alpha:0.07),
                                   range:NSRange(location:start,length:value.length))
             case .equation(let formula,let source):
                 heading("Copy LaTeX",target:.copy(source,table:false))

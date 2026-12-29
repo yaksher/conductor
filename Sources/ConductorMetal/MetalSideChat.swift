@@ -116,8 +116,8 @@ extension SideChat {
         editor.isAutomaticDashSubstitutionEnabled = false
         editor.isAutomaticTextReplacementEnabled = false
         editor.drawsBackground = false
-        editor.textColor = .white
-        editor.insertionPointColor = .white
+        editor.textColor = ink.native
+        editor.insertionPointColor = ink.native
         editor.font = .systemFont(ofSize: 14)
         editor.textContainer?.widthTracksTextView = true
         editor.isHorizontallyResizable = false

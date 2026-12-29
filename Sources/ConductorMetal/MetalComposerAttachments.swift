@@ -188,7 +188,7 @@ extension Surface {
                 let scale = 34/CGFloat(max(texture.width, texture.height))
                 let width = CGFloat(texture.width)*scale
                 let height = CGFloat(texture.height)*scale
-                canvas.box(Rect(x:r.minX+23-width/2,y:r.midY-height/2,width:width,height:height),0xffffff,4,image:texture)
+                canvas.box(Rect(x:r.minX+23-width/2,y:r.midY-height/2,width:width,height:height),MetalColor.white,4,image:texture)
             } else { badge("paperclip",r.minX+14,r.midY-8,16,muted) }
             if let file { hits.append((r,.inspect(.open(file)))) }
             canvas.label(url.lastPathComponent,r.minX+43,r.midY-8,r.width-72,12,ink)

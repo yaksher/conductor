@@ -37,6 +37,7 @@ private struct LabelKey: Hashable {
     var text: String
     var width, size: CGFloat
     var bold, wrap, icon: Bool
+    var truncateHead = false
     var lineSpacing: CGFloat
     var style: MetalChatMarkdown.Style
     var scale: CGFloat
@@ -77,6 +78,8 @@ private final class Tile {
     private(set) var size = CGSize.zero
     var scale: CGFloat = 1
     var clip = Rect.zero
+    private var appearanceName: NSAppearance.Name?
+    private var isDark = false
     private let limit = 64 * 1024 * 1024
 
     init(_ device: MTLDevice) throws {
@@ -102,7 +105,16 @@ private final class Tile {
 
     @discardableResult
     func render(_ target: MTLTexture, scale: CGFloat, drawable: CAMetalDrawable? = nil,
-                scene: () -> Void) -> MTLCommandBuffer? {
+                appearance: NSAppearance? = nil, scene: () -> Void) -> MTLCommandBuffer? {
+        let appearance = appearance ?? NSApp.effectiveAppearance
+        if appearanceName != appearance.name {
+            appearanceName = appearance.name
+            isDark = appearance.isDark
+            richText.removeAll()
+            metrics.removeAll()
+            cache.removeAll()
+            cost = 0
+        }
         self.scale = scale
         size = .init(width: CGFloat(target.width)/scale, height: CGFloat(target.height)/scale)
         clip = Rect(origin: .zero, size: size)
@@ -110,7 +122,7 @@ private final class Tile {
         let color = pass.colorAttachments[0]!
         color.texture = target
         color.loadAction = .clear
-        color.clearColor = MTLClearColorMake(0.071,0.078,0.094,1)
+        color.clearColor = MetalColor.background.clearColor(dark: isDark)
         color.storeAction = .store
         guard let command = queue.makeCommandBuffer(),
               let enc = command.makeRenderCommandEncoder(descriptor: pass) else { return nil }
@@ -120,7 +132,7 @@ private final class Tile {
         enc.setRenderPipelineState(pipeline)
         var dimensions = SIMD2<Float>(Float(size.width),Float(size.height))
         enc.setVertexBytes(&dimensions, length: 8, index: 1)
-        scene()
+        appearance.performAsCurrentDrawingAppearance(scene)
         enc.endEncoding()
         encoder = nil
         if let drawable { command.present(drawable) }
@@ -135,8 +147,9 @@ private final class Tile {
         return command
     }
 
-    func box(_ r: Rect, _ rgb: Int, _ radius: CGFloat = 0, image: MTLTexture? = nil) {
+    func box(_ r: Rect, _ color: MetalColor, _ radius: CGFloat = 0, image: MTLTexture? = nil) {
         guard !r.isEmpty, clip.intersects(r) else { return }
+        let rgb = color.rgb(dark: isDark)
         let tint = V4(Float(rgb >> 16 & 255)/255, Float(rgb >> 8 & 255)/255, Float(rgb & 255)/255, 1)
         var q = Quad(box: V4(Float(r.minX),Float(r.minY),Float(r.width),Float(r.height)), color: tint,
                      shape: V4(Float(r.width), Float(r.height), Float(radius), image == nil ? 0 : 1),
@@ -148,11 +161,11 @@ private final class Tile {
 
     @discardableResult
     func label(_ text: String, _ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ pt: CGFloat = 14,
-               _ color: Int = 0xe9ebf2, bold: Bool = false, wrap: Bool = false,
-               icon: Bool = false, measure: Bool = false, style: MetalChatMarkdown.Style = .plain,
+               _ color: MetalColor = ink, bold: Bool = false, wrap: Bool = false,
+               icon: Bool = false, truncateHead: Bool = false, measure: Bool = false, style: MetalChatMarkdown.Style = .plain,
                lineSpacing: CGFloat = 3, rasterWidth:CGFloat? = nil) -> CGSize {
         guard width > 0, !text.isEmpty else { return .zero }
-        let key = LabelKey(text: text, width: floor(width), size: pt, bold: bold, wrap: wrap, icon: icon, lineSpacing: lineSpacing, style: style, scale: scale)
+        let key = LabelKey(text: text, width: floor(width), size: pt, bold: bold, wrap: wrap, icon: icon, truncateHead: truncateHead, lineSpacing: lineSpacing, style: style, scale: scale)
         let size: CGSize
         if let cached = metrics[key] {
             size = cached
@@ -191,7 +204,7 @@ private final class Tile {
             }
             tile.used = frame
             let point = CGPoint(x: origin.x + CGFloat(pixelX)/scale, y: origin.y + CGFloat(pixelY)/scale)
-            box(Rect(origin: point, size: tile.size), color, image: tile.texture)
+            box(Rect(origin: point, size: tile.size), style == .plain ? color : .white, image: tile.texture)
           }
         }
         return size
@@ -199,7 +212,7 @@ private final class Tile {
 
     private func attributedString(_ key: LabelKey) -> NSAttributedString {
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineBreakMode = key.wrap ? .byWordWrapping : .byTruncatingTail
+        paragraph.lineBreakMode = key.wrap ? .byWordWrapping : key.truncateHead ? .byTruncatingHead : .byTruncatingTail
         paragraph.lineSpacing = key.wrap ? key.lineSpacing : 0
         let font = NSFont.systemFont(ofSize: key.size, weight: key.bold ? .semibold : .regular)
         return NSAttributedString(string: key.text, attributes: [.font: font, .foregroundColor: NSColor.white,
@@ -213,7 +226,7 @@ private final class Tile {
 
     private func layout(_ key:LabelKey) -> MetalRichLayout {
         if let cached = richText[key] { return cached }
-        let layout = MetalRichLayout(text:key.text,style:key.style,width:key.width,pt:key.size)
+        let layout = MetalRichLayout(text:key.text,style:key.style,width:key.width,pt:key.size,dark:isDark)
         if richText.count >= 96 { richText.removeAll(keepingCapacity:true) }
         richText[key] = layout
         return layout
@@ -246,7 +259,21 @@ private final class Tile {
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
         let rect = Rect(origin: .zero, size: size)
-        if key.icon, let icon = NSImage(systemSymbolName: key.text, accessibilityDescription: nil)?
+        if key.icon, key.text == "conductor.mark" {
+            // Same 40-point coordinate space as ConductorKit's ConductorMark.
+            let unit = rect.width / 40
+            for (i, top) in [CGFloat(16), 5.7, 9.8].enumerated() {
+                let bottom = [CGFloat(30.2), 34.3, 24][i]
+                let x = CGFloat(i) * 10.6 + 4.8
+                let stroke = NSBezierPath()
+                stroke.lineWidth = 6.4 * unit
+                stroke.lineCapStyle = .round
+                stroke.move(to: CGPoint(x: x * unit, y: bottom * unit))
+                stroke.line(to: CGPoint(x: (x + (bottom - top) * 0.30) * unit, y: top * unit))
+                (i == 2 ? ink : accent).native.setStroke()
+                stroke.stroke()
+            }
+        } else if key.icon, let icon = NSImage(systemSymbolName: key.text, accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(paletteColors: [.white])) {
             let ratio = min(rect.width/icon.size.width, rect.height/icon.size.height)
             let iw = icon.size.width*ratio, ih = icon.size.height*ratio
@@ -255,7 +282,7 @@ private final class Tile {
         } else {
             if key.style != .plain {
                 let region = Rect(x:CGFloat(pixelX)/scale,y:CGFloat(pixelY)/scale,width:CGFloat(w)/scale,height:CGFloat(h)/scale)
-                NSAppearance(named:.darkAqua)?.performAsCurrentDrawingAppearance { layout(key).draw(in:region) }
+                layout(key).draw(in:region)
             } else {
                 attributedString(key).draw(with: rect, options: drawingOptions(key))
             }

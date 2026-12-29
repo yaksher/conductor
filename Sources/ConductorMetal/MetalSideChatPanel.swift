@@ -20,7 +20,7 @@ extension Surface {
     }
 
     func drawSideChat(_ rect: Rect) {
-        canvas.box(rect, 0x161b23)
+        canvas.box(rect, MetalColor.panel)
         canvas.box(Rect(x: rect.minX, y: rect.minY, width: 1, height: rect.height), line)
         let x = rect.minX + 14, right = rect.maxX - 14, y = rect.minY
         badge("bubble.left.and.bubble.right", x, y+17, 16, accent)
@@ -58,7 +58,7 @@ extension Surface {
         let height = min(expanded ? 106 : 33, body, max(18, rect.height-header-footer-68))
         let frame = Rect(x: x+10, y: y+header, width: width-24, height: height)
         let box = Rect(x: x, y: y, width: width, height: header+height+footer+10)
-        canvas.box(box, 0x1c3436, 10)
+        canvas.box(box, MetalColor.brandSurface, 10)
         let title = command ? "Command context" : "Message context"
         button(Rect(x: x, y: y, width: width-32, height: 30), .sideChat(.context),
                title + (text.hasSuffix(SideChat.truncation) ? " · Truncated" : ""),
@@ -123,7 +123,7 @@ extension Surface {
                          x+2, y+36, width-4, 14, muted, wrap: true)
         }
         for (message, inset, h) in messages {
-            if message.isUser { canvas.box(Rect(x: x, y: y, width: width, height: h), 0x242d3b, 12) }
+            if message.isUser { canvas.box(Rect(x: x, y: y, width: width, height: h), MetalColor.message, 12) }
             canvas.label(message.isUser ? "YOU" : "CODEX", x+inset, y+inset+4, width-50, 11, muted, bold: true)
             button(Rect(x: rect.maxX-inset-24, y: y+inset-1, width: 24, height: 24),
                    .sideChat(.copy(message.id)), "", "doc.on.doc", tint: faint)
@@ -168,7 +168,7 @@ extension Surface {
         }
         let box = Rect(x: x, y: y, width: width, height: height+56)
         sideChat.composerFrame = box
-        canvas.box(box, 0x414b58, 15)
+        canvas.box(box, MetalColor.border, 15)
         canvas.box(box.insetBy(dx: 1, dy: 1), backplate, 14)
         if editor.string.isEmpty {
             canvas.label(chat.messages.isEmpty ? "Ask a question…" : "Ask a follow-up…", x+16, y+11, width-32, 14, muted)
@@ -192,7 +192,7 @@ extension Surface {
         var top = y
         if editor.string.utf8.count > SideChat.maxMessageBytes {
             top -= 26
-            canvas.label("Shorten your message to 16 KiB or less.", x, top, width, 12, 0xff9088)
+            canvas.label("Shorten your message to 16 KiB or less.", x, top, width, 12, MetalColor.trouble)
         }
         if let error = chat.error {
             let errorHeight = canvas.label(error, 0, 0, width-65, 13, wrap: true, measure: true).height
@@ -202,7 +202,7 @@ extension Surface {
             hits.append((frame, .sideChat(.readError)))
             let clip = canvas.clip
             canvas.clip = clip.intersection(frame)
-            canvas.label(error, x, frame.minY, frame.width, 13, 0xf6bf7b, wrap: true)
+            canvas.label(error, x, frame.minY, frame.width, 13, MetalColor.warn, wrap: true)
             canvas.clip = clip
             button(Rect(x: right-60, y: top, width: 60, height: 28), .sideChat(.retry), "Retry", tint: accent)
         }
