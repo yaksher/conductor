@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T17:19:43.706Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Own Sources/ConductorCore/CodexTransport.swift and new NativeCodex*.swift and corresponding new Swift tests only. Load trusted bundled dylib opt-in only, no untrusted PATH, keep stdio default and explicit executable overrides. Preserve framing, approvals, disconnects, routing, cancellation. No silent retries/account fallback. Verify concurrent starts and steer with fake library, measure overhead. Coordinate with FFI.",
+  "id" : "rust-swift",
+  "labels" : [
+
+  ],
+  "parentID" : "rust-agents",
+  "status" : "todo",
+  "title" : "Swift transport adapter and opt-in selection",
+  "updatedAt" : "2026-12-29T17:19:43.707Z"
+}

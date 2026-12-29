@@ -1,0 +1,14 @@
+{
+  "createdAt" : "2026-12-29T17:19:43.706Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Deliver an opt-in working Rust backend without invoking Codex CLI, controlling instructions, minimizing interruptions and preserving safeguards. Verify signed bundle, concurrent agents, steering and tool round trips.",
+  "id" : "rust-agents",
+  "labels" : [
+
+  ],
+  "status" : "inProgress",
+  "title" : "Embed Codex Rust components in Swift with low-overhead steerable agents",
+  "updatedAt" : "2026-12-29T17:19:43.707Z"
+}

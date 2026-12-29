@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T17:19:43.706Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Own Native/CodexBridge (except src/ffi.rs, include and tests/ffi*), Rust dependency pinning/build helper scripts/build-codex-bridge.sh. Use installed version rust-v0.178.0 openai/codex components. Implement in-process API with upstream InProcessAppServerClient or direct components where feasible; preserve auth, permissions, project and tool semantics, no CLI launch. Expose existing JSON-RPC frames through Rust API to ffi owner. Use reproducible pinned source, license notices, avoid large tracked vendor artifacts. Verify real build and offline smoke; no live credentials or model calls. Alert promptly re dependency/network hurdles.",
+  "id" : "rust-engine",
+  "labels" : [
+
+  ],
+  "parentID" : "rust-agents",
+  "status" : "todo",
+  "title" : "Pin upstream Rust components and implement embedded engine",
+  "updatedAt" : "2026-12-29T17:19:43.707Z"
+}

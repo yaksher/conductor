@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T17:19:43.706Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P1. Own Dispatcher.swift and new SteeringContinuityTests.swift. Audit turn scheduling, identify and reduce unnecessary internal steers/wakes or duplicate work; preserve prompt explicit user steering, pause, exact-turn fallback, delivery ordering and no lost reports. Test burst of reports alongside user steer, completion race, unaffected agents, measure. No approval or permission changes. If no safe improvement, tests + findings.",
+  "id" : "rust-steer",
+  "labels" : [
+
+  ],
+  "parentID" : "rust-agents",
+  "status" : "todo",
+  "title" : "Reduce avoidable agent interruptions and test steering",
+  "updatedAt" : "2026-12-29T17:19:43.707Z"
+}

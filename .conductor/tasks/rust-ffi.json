@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T17:19:43.706Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Own Native/CodexBridge/src/ffi.rs, include and tests/ffi* only. Safe panic-contained lifecycle, bounded ordered frames with async replies, cancellation and backpressure, one shared Tokio runtime, no per-agent process, avoid blocking on active turns. Coordinate Rust API with engine and ABI with Swift. Mock concurrency, cleanup and measure overhead. No model calls.",
+  "id" : "rust-ffi",
+  "labels" : [
+
+  ],
+  "parentID" : "rust-agents",
+  "status" : "todo",
+  "title" : "Small C ABI and concurrent Rust bridge",
+  "updatedAt" : "2026-12-29T17:19:43.707Z"
+}
