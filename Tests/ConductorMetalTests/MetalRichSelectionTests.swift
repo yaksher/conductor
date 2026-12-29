@@ -1,0 +1,72 @@
+import MetalKit
+import AppKit
+import XCTest
+@testable import ConductorCore
+@testable import ConductorMetal
+
+final class MetalRichSelectionTests:XCTestCase {
+    @MainActor func testSelectionAcrossEvictedSoftBreaksAndReversedDrag() throws {
+        let text = String(repeating:"az",count:30_000)
+        let row = TranscriptItem(agentID:Agent.mainID,kind:.assistant,text:text)
+        let transcript = Transcript()
+        transcript.reset([row])
+        let selection = MetalRichSelection()
+        let viewport = Rect(x:0,y:0,width:300,height:100)
+        func frame() throws -> MetalRichSelection.Region {
+            var region:MetalRichSelection.Region?
+            transcript.layout(in:viewport,height:{ _ in 100 }) { _,_,_ in
+                guard let part = transcript.fragment else { return }
+                let layout = MetalRichLayout(text:part.text,style:part.style,width:300,pt:14)
+                let key = MetalRichSelection.Key(row:.thread(row.id,0),start:part.start)
+                region = .init(key:key,end:part.end,layout:layout,origin:.zero,visible:viewport)
+            }
+            XCTAssertLessThanOrEqual(transcript.visited,2)
+            return try XCTUnwrap(region)
+        }
+        let tail = try frame()
+        selection.anchor = .init(region:tail,index:tail.layout.length-3)
+        for _ in 0..<7 { transcript.scroll(100); _ = try frame() }
+        let earlier = try frame()
+        selection.regions = [earlier]
+        selection.cursor = .init(region:earlier,index:3)
+        let start = try XCTUnwrap(earlier.key.start)
+        let expected = String(text[start...].dropFirst(3).dropLast(3))
+        XCTAssertTrue(selection.text(in:transcript) == expected)
+        XCTAssertTrue(selection.range(in:earlier)?.location == 3)
+        for _ in 0..<7 { transcript.scroll(-100); _ = try frame() }
+        let again = try frame()
+        XCTAssertEqual(selection.range(in:again)?.length,tail.layout.length-3)
+        XCTAssertTrue(selection.text(in:transcript) == expected)
+        let oldAnchor = selection.anchor
+        selection.anchor = selection.cursor
+        selection.cursor = oldAnchor
+        XCTAssertTrue(selection.text(in:transcript) == expected)
+        transcript.receive(row,visible:false)
+        XCTAssertNil(selection.text(in:transcript))
+    }
+
+    @MainActor func testScopeResetInvalidatesSelectionBeforeRepaint() throws {
+        _ = NSApplication.shared
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Metal unavailable") }
+        let view = Surface(canvas:try Canvas(device))
+        let row = TranscriptItem(agentID:Agent.mainID,kind:.assistant,text:"private")
+        let selection = view.canvas.selection
+        view.items.reset([row])
+        let key = MetalRichSelection.Key(row:.thread(row.id,0),start:row.text.startIndex)
+        let layout = MetalRichLayout(text:row.text,style:.prose,width:320,pt:14)
+        let region = MetalRichSelection.Region(key:key,end:row.text.endIndex,layout:layout,origin:.zero,
+                                               visible:Rect(origin:.zero,size:layout.size))
+        for change in [{ view.filtered.toggle() }, { view.selected = "worker" }, { view.items.reset([row]) },
+                       { view.page = .overview }, { view.sideChatVisible.toggle() }] {
+            view.page = .thread
+            selection.validate(view)
+            selection.anchor = .init(region:region,index:0)
+            selection.cursor = .init(region:region,index:layout.length)
+            XCTAssertEqual(selection.text(in:view.items),"private")
+            change()
+            selection.validate(view)
+            XCTAssertNil(selection.anchor)
+            XCTAssertNil(selection.text(in:view.items))
+        }
+    }
+}

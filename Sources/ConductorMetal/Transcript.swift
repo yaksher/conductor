@@ -160,6 +160,7 @@ private final class MessageBody {
         let first, last: Bool
         let style: MetalChatMarkdown.Style
         let start: String.Index
+        let end: String.Index
     }
 
     private struct Position: Hashable {
@@ -168,6 +169,13 @@ private final class MessageBody {
     }
 
     private(set) var items: [TranscriptItem] = []
+    private(set) var selectionScope = UUID()
+    private var revisions = [String:Int]()
+    func revision(_ id:String) -> Int? { index[id] == nil ? nil : revisions[id,default:0] }
+    func original(_ id:String) -> String? {
+        guard let i = index[id] else { return nil }
+        return bodies[id]?.text ?? MessageBody(items[i],compact:!expanded.contains(id)).text
+    }
     private var index: [String:Int] = [:]
     private var bodies = [String:MessageBody]()
     private var anchor: Position?
@@ -180,6 +188,7 @@ private final class MessageBody {
     var attachmentCount = [String:Int]()
     func toggle(_ id:String) {
         guard let i = index[id] else { return }
+        revisions[id,default:0] += 1
         if !expanded.insert(id).inserted { expanded.remove(id) }
         bodies[id] = nil
         if anchor?.row == i { anchor = last(i); anchorHeight = 0; offset = 0 }
@@ -192,6 +201,8 @@ private final class MessageBody {
     private(set) var visited = 0
 
     func reset(_ page: [TranscriptItem], earlier: Bool = false) {
+        selectionScope = UUID()
+        revisions.removeAll()
         index.removeAll()
         items.removeAll()
         for item in page where index[item.id] == nil {
@@ -216,6 +227,7 @@ private final class MessageBody {
 
     func receive(_ row: TranscriptItem, visible: Bool) {
         if let i = index[row.id] {
+            revisions[row.id,default:0] += 1
             if visible {
                 items[i] = row
                 if let body = bodies[row.id] {
@@ -332,7 +344,7 @@ private final class MessageBody {
             let first = p.range.lowerBound == text.startIndex, last = p.range.upperBound == text.endIndex
             let part = Fragment(text:first && last ? text : String(text[p.range]), first:first, last:last,
                                 style:items[p.row].operationSymbol == nil ? body(p.row).context(at:p.range.lowerBound) : .literal,
-                                start:p.range.lowerBound)
+                                start:p.range.lowerBound,end:p.range.upperBound)
             fragment = part
             let h = max(1,height(items[p.row]))
             measured[p] = (part,h)

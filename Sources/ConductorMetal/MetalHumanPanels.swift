@@ -208,7 +208,8 @@ extension Surface {
             canvas.label(date, left+nameWidth+5, y, width-nameWidth-58, 12, muted)
             button(Rect(x: left+width-49, y: y-5, width: 24, height: 24), .human(.copy(id, message.id)), "", "doc.on.doc", tint: faint)
             if own { canvas.box(Rect(x: left, y: y+23, width: width-24, height: rowHeight-23), 0x242d3b, 15) }
-            _ = richLabel(message.text, left+inset, y+23+inset, textWidth, projectCommands: localWidgets)
+            _ = richLabel(message.text, left+inset, y+23+inset, textWidth,
+                          projectCommands: localWidgets, messageID: message.id)
         }
         if session.offset < session.limit {
             button(Rect(x: viewport.midX-66, y: viewport.maxY-35, width: 132, height: 30),

@@ -13,14 +13,21 @@ enum MetalRichAction {
 extension Surface {
     @discardableResult
     func richLabel(_ text:String, _ x:CGFloat, _ y:CGFloat, _ width:CGFloat, _ pt:CGFloat = 14,
-                   measure:Bool = false, agentID:String? = nil, projectCommands:Bool = false,
+                   measure:Bool = false, agentID:String? = nil, projectCommands:Bool = false, messageID:UUID? = nil,
                    row:TranscriptItem? = nil, style:MetalChatMarkdown.Style = .prose,
                    start:String.Index? = nil) -> CGSize {
         let size = canvas.label(text,x,y,width,pt,ink,wrap:true,measure:true,style:style)
         guard !measure, width >= 1, style != .plain,
               canvas.clip.intersects(Rect(x:x,y:y,width:size.width,height:size.height)) else { return size }
         let layout = canvas.richLayout(text,width:width,pt:pt,style:style)
-        canvas.selection.add(layout,origin:CGPoint(x:x,y:y),row:row?.id,start:start,canvas:canvas)
+        canvas.selection.validate(self)
+        let source:MetalRichSelection.Source?
+        if let row, let revision = items.revision(row.id) { source = .thread(row.id,revision) }
+        else if let messageID { source = agentID == nil ? .human(messageID) : .side(messageID) }
+        else { source = nil }
+        if let source {
+            canvas.selection.add(layout,origin:CGPoint(x:x,y:y),row:source,fragment:row == nil ? nil : items.fragment,canvas:canvas)
+        }
         canvas.label(text,x,y,width,pt,ink,wrap:true,style:style)
         for (region,target) in layout.targets {
             let rect = region.offsetBy(dx:x,dy:y).intersection(canvas.clip)
