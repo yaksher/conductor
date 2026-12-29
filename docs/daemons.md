@@ -43,4 +43,11 @@ scripts/test-daemons.sh debug
 
 The smoke test checks signatures and uses a temporary bundle, home directory and Git project. A test app opens two clients, checks board updates and starts loopback-only multiplayer and mobile listeners. It verifies that an unused pairing code expires on app exit. No phone is paired. A test menu client holds the same connections as the real menu without registering with macOS. The test verifies that both services stay alive across app exit and reconnection, that removing the menu leaves both listeners active and that final shutdown releases the journal lock. A cold start with both original helpers checks durable history and requires hosting to start fresh.
 
+To check a signed pair, run the following commands with both bundles built from the same checkout. Each run uses a disposable home, signed test clients, a test menu and two loopback-only phone listeners. It checks shared board delivery and writer lifetime, separate management processes, menu and listener scope, and activity reporting before the other edition opens the project.
+
+```sh
+scripts/test-daemons.sh release dist/Conductor.app --paired
+scripts/test-daemons.sh release dist/metal/Conductor.app --paired
+```
+
 The test skips the interactive permission dialog, menu UI and live model turns. To check permission handling manually, use a disposable macOS account and a test project. Check the default setting, cancellation and denial, then grant permission and host without peers. Quit and reopen from the menu, confirm the same session is active and turn background operation off with the app open. Stop hosting and quit. For broader coverage, see the [regression suite](architecture.md#verification).

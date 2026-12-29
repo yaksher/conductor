@@ -5,11 +5,11 @@ cd "$(dirname "$0")/.."
 mode="${1:-release}"
 case "$mode" in
     release|debug) ;;
-    *) echo "Usage: scripts/test-daemons.sh [debug|release] [app path] [--offline]" >&2; exit 2 ;;
+    *) echo "Usage: scripts/test-daemons.sh [debug|release] [app path] [--offline|--paired]" >&2; exit 2 ;;
 esac
 source_app="${2:-dist/Conductor.app}"
-if [[ $# -gt 3 || ( $# -eq 3 && "$3" != --offline ) ]]; then
-    echo "Expected --offline as the optional third argument" >&2
+if [[ $# -gt 3 || ( $# -eq 3 && "$3" != --offline && "$3" != --paired ) ]]; then
+    echo "Expected --offline or --paired as the optional third argument" >&2
     exit 2
 fi
 codesign --verify --deep --strict "$source_app"
@@ -32,8 +32,27 @@ cleanup() {
 }
 trap cleanup EXIT
 app="$fixture/Conductor.app"
+if [[ "${3:-}" == --paired ]]; then
+    mkdir "$fixture/metal"
+    if [[ "$executable" == ConductorMetal ]]; then
+        app="$fixture/metal/Conductor.app"
+        other="$fixture/Conductor.app"
+        other_source="$(dirname "$(dirname "$source_app")")/Conductor.app"
+        other_executable=Conductor
+    else
+        other="$fixture/metal/Conductor.app"
+        other_source="$(dirname "$source_app")/metal/Conductor.app"
+        other_executable=ConductorMetal
+    fi
+    codesign --verify --deep --strict "$other_source"
+    [[ "$(plutil -extract CFBundleExecutable raw "$other_source/Contents/Info.plist")" == "$other_executable" ]]
+    for bundle in "$source_app" "$other_source"; do
+        [[ "$(plutil -extract ConductorSharedHostVersion raw "$bundle/Contents/Info.plist")" == 1 ]]
+    done
+    cp -cR "$other_source" "$other"
+fi
 mac="$app/Contents/MacOS"
-ditto "$source_app" "$app"
+cp -cR "$source_app" "$app"
 mkdir "$fixture/tmp" "$fixture/codex"
 # Empty environment also drops inherited agent credentials and local Git overrides.
 isolated() {
@@ -62,13 +81,22 @@ isolated git -C "$fixture/project" -c user.name=Smoke -c user.email=smoke@exampl
     commit --quiet --allow-empty -m "Disposable project"
 
 # Use a copy so the real app's signature, launch agent and binaries are untouched.
-swiftc -parse-as-library -I "$bin" "$bin/ConductorCore.o" scripts/DaemonProbe.swift -o "$mac/$executable"
+swiftc -parse-as-library -I "$bin" "$bin/ConductorCore.o" scripts/DaemonProbe.swift scripts/DaemonPairProbe.swift -o "$mac/$executable"
 mv "$mac/ConductorManagement" "$fixture/original-management"
 swiftc -I "$bin" "$bin/ConductorCore.o" Sources/ConductorManagement/main.swift \
     scripts/DaemonProbeMenu.swift -o "$mac/ConductorManagement"
 codesign -f -s - -i "$identifier.management" "$mac/ConductorManagement"
 codesign -f -s - "$app"
 codesign --verify --deep --strict "$app"
+if [[ "$probe_mode" == --paired ]]; then
+    second="$other/Contents/MacOS/$other_executable"
+    cp "$mac/$executable" "$second"
+    codesign -f -s - "$other"
+    codesign --verify --deep --strict "$other"
+    isolated "$mac/$executable" pair "$second"
+    echo "Paired daemon lifecycle passed with $executable first"
+    exit 0
+fi
 isolated "$mac/$executable" host
 # Wait beyond the grace period with only a menu lease.
 sleep 7
