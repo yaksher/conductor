@@ -10,7 +10,7 @@
 
   ],
   "parentID" : "phone-global",
-  "status" : "review",
+  "status" : "done",
   "title" : "Verify merged iOS paste, networking and logout on both simulators",
-  "updatedAt" : "2026-12-29T19:27:30.966Z"
+  "updatedAt" : "2026-12-29T19:27:35.840Z"
 }
