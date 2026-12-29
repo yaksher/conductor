@@ -162,17 +162,23 @@ import ConductorCore
     }
 
     private func didDraw() {
-        if focusAfterDraw && view.showEditor {
+        if view.projectPicker == nil && focusAfterDraw && view.showEditor {
             focusAfterDraw = false
             window.makeFirstResponder(view.input)
         }
         session?.markReadIfVisible()
     }
 
+    func windowDidResignKey(_ notification: Notification) { view.projectPicker?.dismiss() }
+
     func windowDidBecomeKey(_ notification: Notification) { view.refresh() }
 
     func handle(_ action: Action) {
         guard !view.loading else { return }
+        if let picker = view.projectPicker {
+            picker.dismiss()
+            if case .projects = action { return }
+        }
         switch action {
         case .worker, .coordinator, .addAgent, .worktrees, .pause, .page(.newTicket):
             guard !view.remoteMode, view.canControl else { return }
@@ -195,7 +201,7 @@ import ConductorCore
             }
         case .recent(let path): openFolder(URL(fileURLWithPath: path), history: historyPaths.contains(path))
         case .sample: switchProject(nil)
-        case .projects: projectMenu()
+        case .projects: toggleProjectPicker()
         case .thread(let id): showThread(id)
         case .overview: showPage(.overview)
         case .tickets: showPage(.tickets)
@@ -292,6 +298,7 @@ import ConductorCore
     func openFolder(_ root: URL, history: Bool) {
         let next = ProjectLocation(root: root)
         if next == location && history == view.preview {
+            if !view.recent.contains(next.id) { remember(next, history: history) }
             if history { retry() }
             return
         }
@@ -561,6 +568,7 @@ import ConductorCore
         guard !view.chatState.imports.values.contains(where: { $0 > 0 }) else { notify("Wait for attachments to finish importing."); return false }
         guard pendingCreations == 0 else { notify("Wait for agent creation to finish."); return false }
         guard !submitting else { notify("Wait for the message to finish sending."); return false }
+        view.projectPicker?.dismiss()
         view.loading = true
         view.input.isEditable = false
         view.refresh()
@@ -601,11 +609,14 @@ import ConductorCore
     }
 
     @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(openLive) { return !view.loading && reader != nil }
         guard let action = item.representedObject as? Action else { return !view.loading }
         guard !view.loading else { return false }
         switch action {
         case .open, .browse, .setup, .sample, .projects, .recent, .globalSettings: return true
-        case .settings, .network, .sideChat, .mobile: return engine != nil
+        case .human(.list): return engine != nil && view.human.directory?.status != nil
+        case .mobile: return engine != nil || mobileControl != nil
+        case .settings, .network, .sideChat: return engine != nil
         case .worker, .worktrees, .page(.newTicket), .pause:
             return engine != nil && !view.remoteMode && view.canControl
         case .inspect: return location != nil && !view.remoteMode
@@ -636,6 +647,11 @@ import ConductorCore
         add(file, "Open Project…", .open, "o")
         add(file, "Browse History…", .browse, "o", [.command, .shift])
         add(file, "Switch Project…", .projects)
+        file.addItem(withTitle: "Open This Project Live", action: #selector(openLive), keyEquivalent: "").target = self
+        add(file, "Team Chat…", .human(.list))
+        add(file, "Permissions…", .inspect(.permissions))
+        add(file, "Prompts…", .inspect(.prompts))
+        add(file, "Account and Usage…", .usage)
         add(file, "New Worker…", .worker(nil), "n")
         add(file, "New Ticket…", .page(.newTicket), "t")
         add(file, "Manage Worktrees…", .worktrees)
@@ -706,60 +722,10 @@ import ConductorCore
         handle(.thread(view.threads[(i + (item.keyEquivalent == "[" ? count - 1 : 1)) % count].id))
     }
 
-    @objc private func installWidget() { addInstallAppWidget() }
-
     @objc private func openLive() {
-        if let location { openFolder(location.root, history: false) }
+        if reader != nil, let location { openFolder(location.root, history: false) }
     }
 
-    private func projectMenu() {
-        let menu = NSMenu()
-        add(menu, "New Project…", .setup)
-        add(menu, "Open Project…", .open)
-        add(menu, "Browse History…", .browse)
-        if reader != nil {
-            menu.addItem(withTitle: "Open This Project Live", action: #selector(openLive), keyEquivalent: "").target = self
-        }
-        if engine != nil {
-            add(menu, "Mobile Control…", .mobile)
-            if view.human.directory?.status != nil { add(menu, "Team Chat…", .human(.list)) }
-            add(menu, "Project Settings…", .settings)
-            if !view.remoteMode {
-                add(menu, "Manage Worktrees…", .worktrees)
-                add(menu, "Ask Conductor to Create a Widget…", .inspect(.askForWidget))
-                menu.addItem(withTitle: "Add Install App Widget…", action: #selector(installWidget), keyEquivalent: "").target = self
-            }
-        }
-        if let location {
-            menu.addItem(WidgetMenuItem("Show in Finder") {
-                NSWorkspace.shared.activateFileViewerSelecting([location.root])
-            })
-            add(menu, "Permissions…", .inspect(.permissions))
-            add(menu, "Prompts…", .inspect(.prompts))
-            add(menu, "Account and Usage…", .usage)
-            add(menu, "Multiplayer…", .network)
-            menu.addItem(.separator())
-            add(menu, "Overview", .overview)
-            add(menu, "Tickets", .tickets)
-            add(menu, "Message Board", .board)
-        }
-        add(menu, "Global Settings…", .globalSettings)
-        add(menu, view.sidebar ? "Hide Sidebar" : "Show Sidebar", .sidebar)
-        if !view.threads.isEmpty {
-            let threads = NSMenu()
-            for agent in view.threads { add(threads, agent.name + "  " + agent.path, .thread(agent.id)) }
-            menu.addItem(withTitle: "Threads", action: nil, keyEquivalent: "").submenu = threads
-        }
-        if !view.recent.isEmpty {
-            menu.addItem(.separator())
-            for path in view.recent {
-                let suffix = historyPaths.contains(path) ? "  (History)" : ""
-                add(menu, (path as NSString).abbreviatingWithTildeInPath + suffix, .recent(path))
-            }
-        }
-        let origin = view.bounds.contains(view.hover) ? view.hover : NSPoint(x: 14, y: 56)
-        menu.popUp(positioning: nil, at: origin, in: view)
-    }
 }
 
 extension Desktop {

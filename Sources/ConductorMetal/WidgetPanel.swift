@@ -46,6 +46,10 @@ extension Desktop {
         MetalMenu.popUp(menu, at: view.convert(event.locationInWindow, from: nil), in: view)
     }
 
+    func reviewWidget(_ widget: ProjectWidget) {
+        presentWidget(widget, file: nil, review: true)
+    }
+
     func runWidget(_ widget: ProjectWidget, file: URL?) {
         presentWidget(widget, file: file, review: file != nil)
     }
