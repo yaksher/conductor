@@ -1,0 +1,14 @@
+{
+  "createdAt" : "2026-12-29T19:49:37.294Z",
+  "dependencies" : [
+    "metal-window-scroll"
+  ],
+  "details" : "P0. One-time validated import from local.conductor.desktop before appearance and Surface setup, preserving existing local choices and shared project data. Test isolated suites, transitions, migration and signed app.",
+  "id" : "metal-inherit",
+  "labels" : [
+
+  ],
+  "status" : "todo",
+  "title" : "Inherit existing Conductor preferences on the first launch of the renamed app",
+  "updatedAt" : "2026-12-29T19:49:37.295Z"
+}
