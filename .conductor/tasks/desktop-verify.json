@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-1e34e954-e9d",
   "createdAt" : "2026-12-29T21:08:59.570Z",
   "dependencies" : [
     "desktop-colors",
@@ -18,5 +19,5 @@
   "parentID" : "desktop-polish",
   "status" : "todo",
   "title" : "Integrate desktop fixes and verify both editions",
-  "updatedAt" : "2026-12-29T21:24:01.554Z"
+  "updatedAt" : "2026-12-29T21:29:23.223Z"
 }
