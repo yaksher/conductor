@@ -6,7 +6,8 @@
     "desktop-paste",
     "desktop-scroll",
     "desktop-tabs",
-    "desktop-hover"
+    "desktop-hover",
+    "mint-icon"
   ],
   "details" : "",
   "id" : "desktop-verify",
@@ -16,5 +17,5 @@
   "parentID" : "desktop-polish",
   "status" : "todo",
   "title" : "Integrate desktop fixes and verify both editions",
-  "updatedAt" : "2026-12-29T21:09:48.988Z"
+  "updatedAt" : "2026-12-29T21:17:57.252Z"
 }
