@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T21:08:59.570Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Support image clipboard paste into chat and long text pastes as removable file attachments, reusing existing policy and storage where possible. Preserve ordinary paste and test submission.",
+  "id" : "desktop-paste",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "desktop-polish",
+  "status" : "todo",
+  "title" : "Support image clipboard paste into chat and long text pastes as removable file attachments, reusing existing policy and storage where possible",
+  "updatedAt" : "2026-12-29T21:08:59.571Z"
+}

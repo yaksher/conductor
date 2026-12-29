@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T21:08:59.570Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Vertically center concurrent turn count digits and caret while editing and idle. Remove blue focus background/halo in screenshot, preserve stepping and validation.",
+  "id" : "desktop-counts",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "desktop-polish",
+  "status" : "todo",
+  "title" : "Vertically center concurrent turn count digits and caret while editing and idle",
+  "updatedAt" : "2026-12-29T21:08:59.571Z"
+}

@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T21:08:59.570Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Audit all desktop segmented tab selectors including multiplayer Host/Join and project settings. Match hitboxes to drawn bounds including edges and remove default blue outlines while preserving keyboard access.",
+  "id" : "desktop-tabs",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "desktop-polish",
+  "status" : "todo",
+  "title" : "Audit all desktop segmented tab selectors including multiplayer Host/Join and project settings",
+  "updatedAt" : "2026-12-29T21:08:59.571Z"
+}

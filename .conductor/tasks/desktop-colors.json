@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T21:08:59.570Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Fix blue tint of attached image thumbnails. Verify actual image color channels and rendering with regression coverage.",
+  "id" : "desktop-colors",
+  "labels" : [
+    "P1"
+  ],
+  "parentID" : "desktop-polish",
+  "status" : "todo",
+  "title" : "Fix blue tint of attached image thumbnails",
+  "updatedAt" : "2026-12-29T21:08:59.571Z"
+}
