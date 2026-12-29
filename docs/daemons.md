@@ -1,10 +1,10 @@
 # Keep Conductor running after you quit
 
-**Run Conductor in the background** is off by default. Enable it if you want open projects to keep working, serve paired phones or host multiplayer sessions after you quit the app. The setting applies to all open projects for your Mac user account.
+**Run Conductor in the background** is off by default. Enable it if you want open projects to keep working, serve paired phones or host multiplayer sessions after you quit the app. Each edition has its own background setting and menu item.
 
 ## Setup
 
-1. Open the built **Conductor.app** from the location where you plan to keep it. Choose **Global Settings** and turn on **Run Conductor in the background**. Closing the project window or quitting with active work, mobile control or a hosted multiplayer session also offers **Run in Background**, even with no guests connected. Choose **Cancel** to stay in the app or **Stop and Quit** to end the session.
+1. Open the built **Conductor.app** from the location where you plan to keep it. Choose **Global Settings** and turn on **Run Conductor in the background**. Closing the project window or quitting with active work, mobile control or a hosted multiplayer session also offers **Run in Background**, even with no guests connected. Choose **Cancel** to stay in the app or **Quit Anyway** to leave the app. Shared work may continue while another app or menu stays connected.
 2. If macOS asks for permission, click **Open Login Items…** or go to [System Settings → General → Login Items & Extensions](https://support.apple.com/guide/mac-help/change-login-items-extensions-settings-mtusr003/mac) and allow Conductor to run in the background. To withdraw a pending request, choose **Remove Request** in Global Settings. On some versions this pane is called **Login Items**.
 3. Click the Conductor icon in the menu bar and check for **Conductor services are running**. Use **Open Conductor** to return to your projects or **Background Settings…** to change the setting.
 
@@ -13,6 +13,12 @@ If permission is pending, denied or unavailable, keep Conductor open for work yo
 With background activity enabled, choose **Global Settings → Restart Menu Bar Item** to relaunch just the menu helper. Conductor checks that the foreground app is connected to both services first. Restarting preserves login settings. Only the windowed app appears in the Dock and Command-Tab switcher.
 
 If the setting is on but the menu item stops launching after an update, keep the app open and choose **Global Settings → Repair Menu Bar Registration**. Conductor checks that the app is connected to both services before it removes and registers the login item again. Approve the item in System Settings if prompted, then check the menu before quitting. Conductor can ask macOS to start an enabled item once per outage. It never replaces the registration automatically.
+
+## Using both editions
+
+Keep Standard at `Conductor.app` and Metal at `metal/Conductor.app` under the same private distribution folder. Move the whole folder together while both apps and their background services are stopped. Compatible builds in these locations share one project host and writer. Opening the same folder in both apps joins the existing work. Each edition restores its own open projects and has its own menu and mobile listener.
+
+A device paired with an edition can access every project opened live in that edition during the host session, including hidden and future projects. Opening the same project in both editions makes it available to both sets of paired devices. Review **Mobile Control** in both apps before sharing a project. When an edition loses its last app and menu connection, its phone listener stops after the shutdown grace period. Its management helper can remain active to serve shared work.
 
 ## What stays active
 
@@ -24,7 +30,7 @@ Background operation does not prevent sleep or preserve live sessions across log
 
 ## Stopping services
 
-Open Conductor and turn off **Run Conductor in the background** in **Global Settings**. The app can keep working while it is open. Quit Conductor to stop the services after the last client disconnects. Allow a few seconds for shutdown. Revoking background permission in macOS also ends background operation, which can interrupt work if the app is closed.
+Open Conductor and turn off **Run Conductor in the background** in **Global Settings**. The app can keep working while it is open. For paired installations, disable background operation and quit in both editions to stop the shared host. The services stop after the last client disconnects. Allow a few seconds for shutdown. Revoking background permission in macOS also ends background operation, which can interrupt work if the app is closed.
 
 ## Verification
 

@@ -65,6 +65,9 @@ public enum DaemonRPC {
 struct DaemonIdentity: Sendable {
     let peer: DaemonPeer
     let audit: Data
+    var family = ConductorInstallation.frontend
+
+    static let caller = TaskLocal(wrappedValue: ConductorInstallation.frontend)
 }
 
 /// Both ends authenticate the kernel-provided identity before accepting bytes.
@@ -96,7 +99,23 @@ enum DaemonPeer: String, Sendable {
         return peer
     }
 
-    static func authenticate(_ fd: Int32) throws -> DaemonIdentity {
+    private struct SigningInfo { let team: String? }
+
+    // Team-signed distributions cannot be joined by an ad-hoc build. For
+    // local ad-hoc builds the paired directory is the trust boundary.
+    private static let signingInfo: SigningInfo? = {
+        let flags = SecCSFlags(rawValue: 0)
+        var own: SecCode?
+        var code: SecStaticCode?
+        var info: CFDictionary?
+        guard SecCodeCopySelf(flags, &own) == errSecSuccess, let own,
+              SecCodeCopyStaticCode(own, flags, &code) == errSecSuccess, let code,
+              SecCodeCopySigningInformation(code, flags, &info) == errSecSuccess else { return nil }
+        guard let values = info as? [String: Any] else { return nil }
+        return SigningInfo(team: values[kSecCodeInfoTeamIdentifier as String] as? String)
+    }()
+
+    static func authenticate(_ fd: Int32, on role: DaemonRole, accepting: Bool) throws -> DaemonIdentity {
         var uid = uid_t(), gid = gid_t(), token = audit_token_t()
         var length = socklen_t(MemoryLayout.size(ofValue: token))
         guard getpeereid(fd, &uid, &gid) == 0, uid == geteuid(),
@@ -114,14 +133,24 @@ enum DaemonPeer: String, Sendable {
               SecCodeCopyStaticCode(guest, flags, &code) == errSecSuccess, let code,
               SecCodeCopySigningInformation(code, flags, &info) == errSecSuccess,
               let values = info as? [String: Any],
-              let executable = values[kSecCodeInfoMainExecutable as String] as? URL,
-              let peer = resolve(name: executable.lastPathComponent,
-                                 identifier: values[kSecCodeInfoIdentifier as String] as? String,
-                                 family: ConductorInstallation.family),
-              executable.resolvingSymlinksInPath().path == peer.url.path else {
+              let executable = values[kSecCodeInfoMainExecutable as String] as? URL else {
             throw DaemonTransportError.untrustedPeer
         }
-        return DaemonIdentity(peer: peer, audit: audit)
+        let identifier = values[kSecCodeInfoIdentifier as String] as? String
+        if let peer = resolve(name: executable.lastPathComponent, identifier: identifier,
+                              family: ConductorInstallation.family),
+           executable.resolvingSymlinksInPath().path == peer.url.path {
+            return DaemonIdentity(peer: peer, audit: audit)
+        }
+        let other = ConductorInstallation.frontend.other
+        guard let pair = DaemonPair.current, let signingInfo,
+              signingInfo.team == values[kSecCodeInfoTeamIdentifier as String] as? String,
+              let peer = pair.resolve(executable, identifier: identifier, family: other),
+              // Only the host spans editions. Never let a foreign app or
+              // accessory control the other edition's management service.
+              role == .host || peer == (accepting ? .host : .management),
+              accepting || peer == role.executable else { throw DaemonTransportError.untrustedPeer }
+        return DaemonIdentity(peer: peer, audit: audit, family: other)
     }
 
     func permits(_ method: String, on role: DaemonRole) -> Bool {
@@ -139,7 +168,11 @@ struct DaemonEndpoint: Sendable {
     let role: DaemonRole
     let path: String
 
-    init(_ role: DaemonRole, support: URL = .applicationSupportDirectory) throws {
+    let target: ConductorInstallation.Family
+
+    init(_ role: DaemonRole, support: URL = .applicationSupportDirectory,
+         target: ConductorInstallation.Family = ConductorInstallation.frontend) throws {
+        self.target = target
         self.role = role
         let app = ConductorInstallation.appURL
         let family = ConductorInstallation.family
@@ -148,12 +181,24 @@ struct DaemonEndpoint: Sendable {
         guard !ConductorInstallation.unbundledMetal, app == nil || family != nil else {
             throw DaemonTransportError.untrustedPeer
         }
-        let directory = Self.socketDirectory(support: support, metalApp: family == .metal ? app : nil)
+        let directory: String
+        if let pair = DaemonPair.current {
+            directory = Self.pairedDirectory(pair, support: support, role: role, target: target)
+        } else {
+            guard target == ConductorInstallation.frontend else { throw DaemonTransportError.untrustedPeer }
+            directory = Self.socketDirectory(support: support, metalApp: family == .metal ? app : nil)
+        }
         guard mkdir(directory, 0o700) == 0 || errno == EEXIST else { throw DaemonTransportError.unsafeEndpoint }
         var st = stat()
         guard lstat(directory, &st) == 0, st.st_mode & S_IFMT == S_IFDIR,
               st.st_uid == geteuid(), st.st_mode & 0o777 == 0o700 else { throw DaemonTransportError.unsafeEndpoint }
         path = directory + "/" + role.rawValue + ".sock"
+    }
+
+    static func pairedDirectory(_ pair: DaemonPair, support: URL, role: DaemonRole,
+                                target: ConductorInstallation.Family) -> String {
+        let service = role == .host ? "host" : target.rawValue
+        return hashedDirectory(support.standardizedFileURL.path + "\0paired-v1\0" + pair.root.path + "\0" + service)
     }
 
     // Preserve the existing desktop socket key. Each Metal install has its
@@ -163,6 +208,10 @@ struct DaemonEndpoint: Sendable {
         if let metalApp {
             seed += "\0\(ConductorInstallation.Family.metal.rawValue)\0" + metalApp.resolvingSymlinksInPath().path
         }
+        return hashedDirectory(seed)
+    }
+
+    private static func hashedDirectory(_ seed: String) -> String {
         let hash = SHA256.hash(data: Data(seed.utf8))
         let key = hash.prefix(12).map { String(format: "%02x", $0) }.joined()
         return "/private/tmp/local.conductor.\(geteuid()).\(key)"
@@ -200,12 +249,22 @@ struct DaemonEndpoint: Sendable {
                 if errno == ENOENT || errno == ECONNREFUSED { throw DaemonTransportError.unavailable }
                 throw DaemonTransportError.unsafeEndpoint
             }
-            guard try DaemonPeer.authenticate(fd).peer == role.executable else { throw DaemonTransportError.untrustedPeer }
+            let identity = try DaemonPeer.authenticate(fd, on: role, accepting: false)
+            guard identity.peer == role.executable, role == .host || identity.family == target else { throw DaemonTransportError.untrustedPeer }
             return DaemonChannel(fd)
         } catch {
             Darwin.close(fd)
             throw error
         }
+    }
+
+    func isOwned() throws -> Bool {
+        let lock = Darwin.open(path + ".lock", O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard lock >= 0 else { throw DaemonTransportError.unsafeEndpoint }
+        defer { Darwin.close(lock) }
+        if flock(lock, LOCK_NB | LOCK_EX) == 0 { return false }
+        guard errno == EWOULDBLOCK else { throw DaemonTransportError.unsafeEndpoint }
+        return true
     }
 
     /// Never remove a socket until this process holds the exclusive service

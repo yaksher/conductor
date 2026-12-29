@@ -62,6 +62,16 @@ public struct DaemonStatus: Codable, Sendable {
         } catch { return nil }
     }
 
+    fileprivate nonisolated static func launch(_ role: DaemonRole) {
+        let process = Process()
+        process.executableURL = role.executable.url
+        process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try? process.run()
+    }
+
     private nonisolated static func maintainLease(_ role: DaemonRole) async {
         var nextLaunch = ContinuousClock.now
         while !Task.isCancelled {
@@ -75,13 +85,7 @@ public struct DaemonStatus: Codable, Sendable {
                 // Only the winner of the service lock may create a listener.
                 if !Task.isCancelled, ContinuousClock.now >= nextLaunch {
                     nextLaunch = .now.advanced(by: .seconds(2))
-                    let process = Process()
-                    process.executableURL = role.executable.url
-                    process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
-                    process.standardInput = FileHandle.nullDevice
-                    process.standardOutput = FileHandle.nullDevice
-                    process.standardError = FileHandle.nullDevice
-                    try? process.run()
+                    launch(role)
                 }
             } catch {
                 // Never try to displace an unverified or incompatible helper.
@@ -98,10 +102,13 @@ actor DaemonLeases {
     private let role: DaemonRole
     private let onAppDetach: @Sendable () async -> Void
     private let onHostDetach: @Sendable () async -> Void
+    private let onIdle: @Sendable () async -> Void
+    private var families = [UUID: ConductorInstallation.Family]()
     private var clients: [UUID: DaemonPeer] = [:]
     private var idleTimer: Task<Void, Never>?
     private var stopping = false
-    private var managementReady = false
+    private var managementReady = Set<ConductorInstallation.Family>()
+    private var providerOwner = false
     private var owner: Data?
     private var retiringOwner = false
     private var requests: [UUID: Task<Data, Error>] = [:]
@@ -109,8 +116,10 @@ actor DaemonLeases {
     nonisolated let stopped: AsyncStream<Void>
 
     init(_ role: DaemonRole, onAppDetach: @escaping @Sendable () async -> Void = {},
+         onIdle: @escaping @Sendable () async -> Void = {},
          onHostDetach: @escaping @Sendable () async -> Void = {}) {
         self.role = role
+        self.onIdle = onIdle
         self.onAppDetach = onAppDetach
         self.onHostDetach = onHostDetach
         (stopped, exit) = AsyncStream.makeStream()
@@ -118,23 +127,26 @@ actor DaemonLeases {
 
     func start() { scheduleExit(after: .seconds(5)) }
 
-    func attach(_ peer: DaemonPeer) throws -> UUID {
+    func attach(_ peer: DaemonPeer, family: ConductorInstallation.Family = ConductorInstallation.frontend) throws -> UUID {
         guard !stopping, peer == .app || peer == .management else { throw DaemonTransportError.untrustedPeer }
         idleTimer?.cancel()
         let id = UUID()
         clients[id] = peer
+        families[id] = family
         return id
     }
 
     func detach(_ id: UUID) async {
         guard let peer = clients.removeValue(forKey: id) else { return }
+        families[id] = nil
         // Let the host close its providers before management shuts down.
         scheduleExit(after: role == .host ? .seconds(1) : .seconds(3))
         if peer == .app && !clients.values.contains(.app) { await onAppDetach() }
     }
 
-    func status() throws -> DaemonStatus {
+    func status(for family: ConductorInstallation.Family = ConductorInstallation.frontend) throws -> DaemonStatus {
         guard !stopping else { throw DaemonTransportError.disconnected }
+        let clients = self.clients.filter { families[$0.key] == family }
         return DaemonStatus(pid: getpid(), hasApp: clients.values.contains(.app),
                             hasMenu: clients.values.contains(.management),
                             embeddedCodex: (try? NativeCodexLibrary.bundled.get()) != nil)
@@ -142,19 +154,39 @@ actor DaemonLeases {
 
     /// Bind management's provider generation to the actual host process. This
     /// connection conveys ownership only, never consent to run in background.
-    func followManagement() async {
+    func followManagement(_ family: ConductorInstallation.Family) async {
         guard role == .host else { return }
+        var nextLaunch = ContinuousClock.now
         while !Task.isCancelled && !stopping {
             do {
-                let channel = try DaemonEndpoint(.management).connect()
+                let channel = try DaemonEndpoint(.management, target: family).connect()
                 defer { channel.close() }
                 _ = try await channel.request("runtime.owner", Data(), timeout: 5)
-                managementReady = true
+                managementReady.insert(family)
                 await channel.waitForDisconnect()
-                managementReady = false
+                managementReady.remove(family)
+            } catch DaemonTransportError.unavailable {
+                // Only launch our own signed sibling. It serves providers even
+                // when the remaining windows belong to the other edition.
+                if family == ConductorInstallation.frontend, DaemonPair.current != nil,
+                   !clients.isEmpty, ContinuousClock.now >= nextLaunch {
+                    nextLaunch = .now.advanced(by: .seconds(2))
+                    DaemonRuntime.launch(.management)
+                }
             } catch {}
-            try? await Task.sleep(for: .milliseconds(100), clock: .suspending)
+            try? await Task.sleep(for: .milliseconds(200), clock: .suspending)
         }
+    }
+
+    private func readyForOpen() throws -> Bool {
+        let local = ConductorInstallation.frontend
+        guard managementReady.contains(local) else { return false }
+        // A previous host may have run providers in the opposite edition.
+        // Wait for its owner handshake (retirement complete) or lock release.
+        if DaemonPair.current != nil, !managementReady.contains(local.other) {
+            return try !DaemonEndpoint(.management, target: local.other).isOwned()
+        }
+        return true
     }
 
     func attachHost(_ identity: DaemonIdentity) throws {
@@ -163,17 +195,20 @@ actor DaemonLeases {
             throw ConductorError("Waiting for the previous host to shut down.")
         }
         owner = identity.audit
+        providerOwner = DaemonPair.current != nil && identity.family == ConductorInstallation.frontend
     }
 
     func detachHost(_ identity: DaemonIdentity) async {
         guard identity.audit == owner else { return }
         owner = nil
+        providerOwner = false
         retiringOwner = true
         let active = Array(requests.values)
         for request in active { request.cancel() }
         await onHostDetach()
         for request in active { _ = await request.result }
         retiringOwner = false
+        scheduleExit(after: .seconds(3))
     }
 
     func perform(_ method: String, _ payload: Data, from identity: DaemonIdentity,
@@ -184,14 +219,22 @@ actor DaemonLeases {
             // previous host's managed turns are still touching its worktrees.
             if method == "project.open" {
                 let deadline = SuspendingClock.now.advanced(by: .seconds(10))
-                while !managementReady && !stopping {
+                while try !stopping && !readyForOpen() {
                     guard SuspendingClock.now < deadline else { throw DaemonTransportError.unavailable }
                     try await Task.sleep(for: .milliseconds(50), clock: .suspending)
                 }
             }
             guard !stopping else { throw DaemonTransportError.disconnected }
-            return try await handle(method, payload)
+            if method == "side.read", identity.family != ConductorInstallation.frontend {
+                throw DaemonTransportError.untrustedPeer
+            }
+            return try await DaemonIdentity.caller.withValue(identity.family) {
+                try await handle(method, payload)
+            }
         }
+        // A cross-edition owner fences retirement only. Provider execution
+        // and mobile control remain with the helper's own signed siblings.
+        guard identity.family == ConductorInstallation.frontend else { throw DaemonTransportError.untrustedPeer }
         guard !stopping, let owner, identity.peer == .app || identity.audit == owner else {
             throw ConductorError("The host connection changed. Reconnect to Conductor.")
         }
@@ -214,8 +257,13 @@ actor DaemonLeases {
         }
     }
 
-    private func stopIfIdle() {
-        if clients.isEmpty && !Task.isCancelled { stop() }
+    private func stopIfIdle() async {
+        guard clients.isEmpty, !Task.isCancelled else { return }
+        if providerOwner || retiringOwner {
+            await onIdle()
+        } else {
+            stop()
+        }
     }
 
     func stop() {
@@ -234,13 +282,14 @@ public enum DaemonService {
     public static func run(_ role: DaemonRole, onStart: @escaping @Sendable () async -> Void = {},
                            onStop: @escaping @Sendable () async -> Void = {},
                            onAppDetach: @escaping @Sendable () async -> Void = {},
+                           onIdle: @escaping @Sendable () async -> Void = {},
                            onHostDetach: @escaping @Sendable () async -> Void = {},
                            handle: @escaping Handler) async {
         do {
             let endpoint = try DaemonEndpoint(role)
             let (fd, lock) = try endpoint.listen()
             defer { Darwin.close(lock) }
-            let leases = DaemonLeases(role, onAppDetach: onAppDetach, onHostDetach: onHostDetach)
+            let leases = DaemonLeases(role, onAppDetach: onAppDetach, onIdle: onIdle, onHostDetach: onHostDetach)
             let signals = [SIGTERM, SIGINT].map { number in
                 signal(number, SIG_IGN)
                 let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
@@ -267,7 +316,7 @@ public enum DaemonService {
                     catch { Darwin.close(client); admission.signal(); continue }
                     Task {
                         defer { admission.signal() }
-                        guard let peer = try? DaemonPeer.authenticate(client) else { Darwin.close(client); return }
+                        guard let peer = try? DaemonPeer.authenticate(client, on: role, accepting: true) else { Darwin.close(client); return }
                         let channel = DaemonChannel(client)
                         defer { channel.close() }
                         await serve(channel, identity: peer, leases: leases, handle: handle)
@@ -278,12 +327,15 @@ public enum DaemonService {
             await onStart()
             await leases.start()
             listener.activate()
-            let owner = Task { await leases.followManagement() }
+            let local = ConductorInstallation.frontend
+            let owners = (DaemonPair.current == nil ? [local] : [local, local.other]).map { family in
+                Task { await leases.followManagement(family) }
+            }
             for await _ in leases.stopped {}
             listener.cancel()
             unlink(endpoint.path)
             await onStop()
-            owner.cancel()
+            for owner in owners { owner.cancel() }
         } catch DaemonTransportError.unavailable {
             // Another instance already owns this role.
         } catch {
@@ -301,7 +353,7 @@ public enum DaemonService {
             let reply: Data
             switch method {
             case "runtime.lease":
-                let id = try await leases.attach(identity.peer)
+                let id = try await leases.attach(identity.peer, family: identity.family)
                 do {
                     try await channel.send("ok", Data())
                     await channel.waitForDisconnect()
@@ -317,7 +369,7 @@ public enum DaemonService {
                 await leases.detachHost(identity)
                 return
             case "runtime.status":
-                reply = try await DaemonRPC.encode(leases.status())
+                reply = try await DaemonRPC.encode(leases.status(for: identity.family))
             default:
                 reply = try await leases.perform(method, request, from: identity, handle: handle)
             }

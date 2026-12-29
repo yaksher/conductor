@@ -6,7 +6,8 @@ import MachO
 public enum ConductorInstallation {
     // Helpers may have a different Bundle.main. Resolve their enclosing app
     // from the kernel executable path, including for a launchd menu launch.
-    enum Family: String {
+    enum Family: String, Sendable {
+        var other: Self { self == .desktop ? .metal : .desktop }
         case desktop = "local.conductor.desktop"
         case metal = "local.conductor.metal"
 
@@ -59,4 +60,42 @@ public enum ConductorInstallation {
         guard let appURL else { return .module }
         return Bundle(url: appURL.appendingPathComponent("Contents/Resources/Conductor_ConductorCore.bundle"))
     }()
+}
+
+/// Only the two explicit distribution slots form a pair. Relocating the
+/// enclosing folder preserves the pairing. Standalone copies stay isolated.
+struct DaemonPair: Sendable {
+    static let current = DaemonPair(app: ConductorInstallation.appURL, family: ConductorInstallation.family)
+    let root: URL
+
+    func bundle(_ family: ConductorInstallation.Family) -> URL {
+        root.appending(path: family == .desktop ? "Conductor.app" : "metal/Conductor.app")
+    }
+
+    init?(app: URL?, family: ConductorInstallation.Family?) {
+        guard let app, let family else { return nil }
+        let parent = app.deletingLastPathComponent()
+        root = family == .desktop ? parent : parent.deletingLastPathComponent()
+        guard bundle(family).path == app.path else { return nil }
+        for directory in [root, root.appending(path: "metal")] {
+            var metadata = stat()
+            guard lstat(directory.path, &metadata) == 0, metadata.st_mode & S_IFMT == S_IFDIR,
+                  metadata.st_uid == geteuid() || metadata.st_uid == 0,
+                  metadata.st_mode & 0o022 == 0 else { return nil }
+        }
+        for slot in [family, family.other] {
+            let url = bundle(slot)
+            guard url.resolvingSymlinksInPath().path == url.path,
+                  ConductorInstallation.Family.enclosing(url) == slot,
+                  Bundle(url: url)?.infoDictionary?["ConductorSharedHostVersion"] as? String == "1"
+            else { return nil }
+        }
+    }
+
+    func resolve(_ executable: URL, identifier: String?, family: ConductorInstallation.Family) -> DaemonPeer? {
+        guard let peer = DaemonPeer.resolve(name: executable.lastPathComponent, identifier: identifier, family: family),
+              executable.path == bundle(family).appending(path: "Contents/MacOS").appending(path: executable.lastPathComponent).path,
+              executable.resolvingSymlinksInPath().path == executable.path else { return nil }
+        return peer
+    }
 }

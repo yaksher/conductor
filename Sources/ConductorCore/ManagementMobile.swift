@@ -327,6 +327,10 @@ final class ManagementMobile {
         try? await flush(listener)
     }
 
+    func endAccess() async {
+        if let listener = active { try? await close(listener) }
+    }
+
     func stop() {
         stopping = true
         if let listener = active {

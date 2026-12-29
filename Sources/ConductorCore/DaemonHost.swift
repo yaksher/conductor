@@ -12,6 +12,7 @@ actor HostRegistry {
 
     private let factory: Factory
     private var engines = [String: ProjectEngine]()
+    private var membership = [String: Set<ConductorInstallation.Family>]()
     private var opening = [String: Opening]()
     private var stopping = false
 
@@ -33,7 +34,10 @@ actor HostRegistry {
             throw ConductorError("Open a local project with its standard storage directory.")
         }
         let key = canonical.id
-        if let existing = engines[key] { return existing }
+        if let existing = engines[key] {
+            membership[key, default: []].insert(DaemonIdentity.caller.get())
+            return existing
+        }
         let pending: Opening
         if let existing = opening[key] {
             pending = existing
@@ -46,6 +50,7 @@ actor HostRegistry {
         defer { if opening[key]?.id == pending.id { opening[key] = nil } }
         let engine = try await pending.task.value
         guard !stopping else { throw ConductorError("The project host is closing.") }
+        membership[key, default: []].insert(DaemonIdentity.caller.get())
         engines[key] = engine
         return engine
     }
@@ -57,11 +62,13 @@ actor HostRegistry {
         return engine
     }
 
-    func projectIDs() -> [String] { engines.keys.sorted() }
+    func projectIDs() -> [String] {
+        engines.keys.filter { membership[$0]?.contains(DaemonIdentity.caller.get()) == true }.sorted()
+    }
 
     /// Includes background projects. Never expose the dictionary's path keys to clients.
-    func mobileEngines() -> [ProjectEngine] {
-        stopping ? [] : Array(engines.values)
+    func mobileEngines(for family: ConductorInstallation.Family = ConductorInstallation.frontend) -> [ProjectEngine] {
+        stopping ? [] : engines.compactMap { membership[$0.key]?.contains(family) == true ? $0.value : nil }
     }
 
     func shutdown() async {
@@ -78,6 +85,7 @@ actor HostRegistry {
             }
         }
         engines.removeAll()
+        membership.removeAll()
     }
 }
 
@@ -85,11 +93,14 @@ public enum HostDaemon {
     public static func run() async {
         let registry = HostRegistry()
         let projects = HostProjectRPC(registry: registry)
-        let mobile = HostMobileRPC(registry: registry)
+        let desktop = HostMobileRPC(registry: registry, family: .desktop)
+        let metal = HostMobileRPC(registry: registry, family: .metal)
         await DaemonService.run(.host, onStop: { await registry.shutdown() }) { method, payload in
             switch method {
             case "runtime.projects": return try await DaemonRPC.encode(registry.projectIDs())
-            case "mobile.session": return try await mobile.handle(method, payload)
+            case "mobile.session":
+                let mobile = DaemonIdentity.caller.get() == .desktop ? desktop : metal
+                return try await mobile.handle(method, payload)
             case "side.read": return try await HostSideChat.shared.handle(payload)
             default: return try await projects.handle(method, payload)
             }

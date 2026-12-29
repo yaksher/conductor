@@ -10,6 +10,8 @@ public enum ManagementDaemon {
             await services.retire(stopping: true)
         }, onAppDetach: {
             await services.cancelPairings()
+        }, onIdle: {
+            await services.endAccess()
         }, onHostDetach: {
             await services.retire(stopping: false)
         }) { method, payload in
@@ -66,6 +68,7 @@ public enum ManagementDaemon {
         return try await current.handle(method, payload)
     }
 
+    func endAccess() async { await current?.mobile.endAccess() }
     func cancelPairings() async { await current?.mobile.cancelPairings() }
 
     func retire(stopping: Bool) async {

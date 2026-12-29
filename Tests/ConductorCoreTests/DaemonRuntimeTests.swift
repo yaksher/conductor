@@ -46,6 +46,35 @@ final class DaemonRuntimeTests: XCTestCase {
         } catch {}
     }
 
+    func testSharedWriterScopesRestoreAndPhoneAccessToOpeningEditions() async throws {
+        let fixture = try ProjectFixture()
+        defer { withExtendedLifetime(fixture) {} }
+        let registry = HostRegistry { [storage = fixture.location] _, _, _, _, _ in
+            try ProjectEngine(location: storage, provider: { TestProvider() })
+        }
+        let location = ProjectLocation(root: fixture.location.root)
+        let first = try await registry.open(location)
+        let other = ConductorInstallation.frontend.other
+        let hidden = await DaemonIdentity.caller.withValue(other) { await registry.projectIDs() }
+        let before = await registry.mobileEngines(for: other)
+        XCTAssertTrue(hidden.isEmpty && before.isEmpty)
+        let second = try await DaemonIdentity.caller.withValue(other) { try await registry.open(location) }
+        let after = await registry.mobileEngines(for: other)
+        XCTAssertTrue(first === second && after.first === first)
+        await registry.shutdown()
+    }
+
+    func testSharedHostReportsOnlyOwnEditionLeases() async throws {
+        let leases = DaemonLeases(.host)
+        _ = try await leases.attach(.app, family: .metal)
+        _ = try await leases.attach(.management, family: .desktop)
+        let desktop = try await leases.status(for: .desktop)
+        let metal = try await leases.status(for: .metal)
+        XCTAssertTrue(desktop.hasMenu && !desktop.hasApp)
+        XCTAssertTrue(metal.hasApp && !metal.hasMenu)
+        await leases.stop()
+    }
+
     func testRegistryRejectsNonstandardStorageAndRecoversFromFailedOpen() async throws {
         let fixture = try ProjectFixture()
         defer { withExtendedLifetime(fixture) {} }
@@ -184,6 +213,14 @@ final class DaemonRuntimeTests: XCTestCase {
             unlink(endpoint.path + ".lock")
             rmdir(directory.path)
         }
+        XCTAssertFalse(try endpoint.isOwned())
+        let lock = Darwin.open(endpoint.path + ".lock", O_RDWR | O_CLOEXEC)
+        XCTAssertGreaterThanOrEqual(lock, 0)
+        XCTAssertEqual(flock(lock, LOCK_EX | LOCK_NB), 0)
+        XCTAssertTrue(try endpoint.isOwned())
+        XCTAssertThrowsError(try endpoint.listen())
+        Darwin.close(lock)
+        XCTAssertFalse(try endpoint.isOwned())
         let sentinel = Data("fixture".utf8)
         try sentinel.write(to: socket)
         XCTAssertThrowsError(try endpoint.listen())
@@ -197,7 +234,7 @@ final class DaemonRuntimeTests: XCTestCase {
         try XCTSkipUnless(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0, "Unix socket pairs unavailable")
         let client = DaemonChannel(pair[0]), server = DaemonChannel(pair[1])
         defer { client.close(); server.close() }
-        XCTAssertThrowsError(try DaemonPeer.authenticate(pair[1]), "The XCTest runner isn't an authorized app")
+        XCTAssertThrowsError(try DaemonPeer.authenticate(pair[1], on: .host, accepting: true), "The XCTest runner isn't an authorized app")
         let payload = Data(repeating: 0xF1, count: 1_500_000)
         let request = Task { try await client.request("project.test", payload, timeout: 5) }
         let (method, received) = try await server.receive()

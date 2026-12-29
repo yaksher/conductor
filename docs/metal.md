@@ -53,7 +53,7 @@ Replace the example path with the folder of an existing project. Choose one mode
 - `--browse PATH` reads saved history without starting the project engine or taking the writer lock. Use it to inspect a project owned by another window or background host.
 - `--project PATH` opens a live client of the bundled host. Use the executable inside the signed app for live work. The host owns the journal writer and the management helper handles delegated work and mobile control.
 
-Metal authenticates peers from the same app bundle and uses separate local sockets for each Metal installation. Both frontends share project data and the same writer lock. If a different host owns a checkout, browse its history or stop that host before retrying. Closing a window may leave the background host running. Never remove the lock file to force access.
+Compatible builds at `Conductor.app` and `metal/Conductor.app` in the same private distribution folder share one authenticated host socket and one project writer. Open the same project live in either edition to join it. Each edition retains its own management socket, menu and mobile access. Keep the pair together when moving it. A standalone Metal installation uses private sockets. If a different host owns a checkout, browse its history or stop that host before retrying. Closing a window may leave the background host running. Never remove the lock file to force access.
 
 ### Keep a project running after quit
 
@@ -91,7 +91,7 @@ Click the gauge at the bottom of the sidebar. Choose a usage window to see **Lim
 
 Open **Project Settings → Prompts** to select a role. Move prompts up or down to change their order for that role. Editing a shared prompt changes its text for every assigned role. Uncheck a role to remove just that assignment. **Preview prompt** shows the combined text including standing instructions. **Copy** copies that text to the system clipboard. Deleting a prompt and restoring defaults each require confirmation. Use **Cancel → Discard changes** to leave the saved library unchanged.
 
-Use **File → Multiplayer** to host or join a session. Hosting defaults to loopback. Treat the invite as private. Use **File → Mobile Control** to review access and revoke devices. Switching projects can leave a listener running for the previous project. Stop mobile control in that project to revoke all sessions.
+Use **File → Multiplayer** to host or join a session. Hosting defaults to loopback. Treat the invite as private. Use **File → Mobile Control** to review access and revoke devices. Pairing covers every project opened live in Metal during the host session, including hidden and future projects. A project opened in both editions is available to devices paired with either. Choose **Stop Mobile Control** in each edition where you want to revoke access. See [shared background operation](daemons.md#using-both-editions).
 
 ## Verification and limits
 
@@ -105,4 +105,4 @@ Use `debug` for a debug build. The probe signs temporary clients, opens a dispos
 
 Run `swift test --filter ConductorMetalTests` in a graphical macOS session. The tests use disposable project storage. They exercise the demo, read-only pagination and filtering, writer ownership, agent creation during quit, and cancellation of a local widget script. They leave the provider disconnected. Set `CONDUCTOR_CAPTURE_DIR` to an empty writable directory before running the tests to save light and dark fixture images, including the prompt sheet and the two usage plots composited at their sidebar position. Run the benchmark from inside the signed bundle to check that SwiftMath can typeset a fraction with its packaged fonts. The benchmark also checks scrolling and resizing a very long message, including rendering its last line. Its offscreen frame times include waiting for GPU completion and exclude display presentation.
 
-History is a read-only snapshot. Refresh to see changes made by the writer. If another process owns the project, opening it in live mode falls back to history. Wait for agent creation to finish before switching projects or quitting. Either transition cancels a running widget and waits for its cleanup. Widget scripts execute locally with your Mac permissions and can change files. Review scripts before running them.
+History is a read-only snapshot. Refresh to see changes made by the writer. If an unrelated host owns the project, use history until that host releases the writer lock. Wait for agent creation to finish before switching projects or quitting. Either transition cancels a running widget and waits for its cleanup. Widget scripts execute locally with your Mac permissions and can change files. Review scripts before running them.

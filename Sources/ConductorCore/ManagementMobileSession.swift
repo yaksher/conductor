@@ -87,8 +87,8 @@ actor HostMobileRPC {
 
     private static let perform: Operation = { await $0.handle($1, imageSubmission: $2) }
 
-    init(registry: HostRegistry) {
-        engines = { await registry.mobileEngines() }
+    init(registry: HostRegistry, family: ConductorInstallation.Family = ConductorInstallation.frontend) {
+        engines = { await registry.mobileEngines(for: family) }
         lifetime = .seconds(9)
         operation = Self.perform
     }

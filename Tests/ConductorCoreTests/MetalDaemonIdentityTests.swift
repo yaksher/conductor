@@ -36,7 +36,38 @@ final class MetalDaemonIdentityTests: XCTestCase {
         }
     }
 
-    func testMetalSocketsArePrivateToEachInstallationAndHome() {
+    func testPairedLayoutAndNamespaces() throws {
+        let root = URL.temporaryDirectory.resolvingSymlinksInPath().appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let desktop = root.appending(path: "Conductor.app")
+        let metal = root.appending(path: "metal/Conductor.app")
+        func install(_ app: URL, family: ConductorInstallation.Family) throws {
+            let contents = app.appending(path: "Contents")
+            try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+            let info = ["CFBundleIdentifier": family.rawValue, "CFBundleExecutable": family.appName,
+                        "CFBundlePackageType": "APPL", "ConductorSharedHostVersion": "1"]
+            try PropertyListEncoder().encode(info).write(to: contents.appending(path: "Info.plist"))
+        }
+        try install(desktop, family: .desktop)
+        XCTAssertNil(DaemonPair(app: desktop, family: .desktop))
+        try install(metal, family: .metal)
+        let first = try XCTUnwrap(DaemonPair(app: desktop, family: .desktop))
+        let second = try XCTUnwrap(DaemonPair(app: metal, family: .metal))
+        let host = DaemonEndpoint.pairedDirectory(first, support: root, role: .host, target: .desktop)
+        XCTAssertEqual(host, DaemonEndpoint.pairedDirectory(second, support: root, role: .host, target: .metal))
+        XCTAssertNotEqual(host, DaemonEndpoint.socketDirectory(support: root, metalApp: nil))
+        XCTAssertNotEqual(host, DaemonEndpoint.pairedDirectory(second, support: metal, role: .host, target: .metal))
+        XCTAssertNotEqual(DaemonEndpoint.pairedDirectory(first, support: root, role: .management, target: .desktop),
+                          DaemonEndpoint.pairedDirectory(second, support: root, role: .management, target: .metal))
+        let executable = metal.appending(path: "Contents/MacOS/ConductorMetal")
+        XCTAssertEqual(first.resolve(executable, identifier: "local.conductor.metal", family: .metal), .app)
+        XCTAssertNil(first.resolve(executable, identifier: "local.conductor.desktop", family: .metal))
+        XCTAssertNil(first.resolve(root.appending(path: "ConductorMetal"), identifier: "local.conductor.metal", family: .metal))
+        try FileManager.default.setAttributes([.posixPermissions: 0o777], ofItemAtPath: root.path)
+        XCTAssertNil(DaemonPair(app: metal, family: .metal))
+    }
+
+    func testStandaloneMetalSocketsArePrivateToEachInstallationAndHome() {
         let home = URL(filePath: "/tmp/example/home")
         let app = URL(filePath: "/tmp/example/Renamed.app")
         let desktop = DaemonEndpoint.socketDirectory(support: home, metalApp: nil)
