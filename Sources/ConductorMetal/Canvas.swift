@@ -37,6 +37,7 @@ private struct LabelKey: Hashable {
     var text: String
     var width, size: CGFloat
     var bold, wrap, icon: Bool
+    var style: MetalChatMarkdown.Style
     var scale: CGFloat
 }
 
@@ -65,6 +66,7 @@ private final class Tile {
     private let pipeline: MTLRenderPipelineState
     private let white: MTLTexture
     private var encoder: MTLRenderCommandEncoder!
+    private var richText = [LabelKey:NSAttributedString]()
     private var metrics = [LabelKey: CGSize]()
     private var cache = [TileKey: Tile]()
     private(set) var cost = 0
@@ -144,9 +146,9 @@ private final class Tile {
     @discardableResult
     func label(_ text: String, _ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ pt: CGFloat = 14,
                _ color: Int = 0xe9ebf2, bold: Bool = false, wrap: Bool = false,
-               icon: Bool = false, measure: Bool = false) -> CGSize {
+               icon: Bool = false, measure: Bool = false, style: MetalChatMarkdown.Style = .plain) -> CGSize {
         guard width > 0, !text.isEmpty else { return .zero }
-        let key = LabelKey(text: text, width: floor(width), size: pt, bold: bold, wrap: wrap, icon: icon, scale: scale)
+        let key = LabelKey(text: text, width: floor(width), size: pt, bold: bold, wrap: wrap, icon: icon, style: style, scale: scale)
         let size: CGSize
         if let cached = metrics[key] {
             size = cached
@@ -188,6 +190,13 @@ private final class Tile {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = key.wrap ? .byWordWrapping : .byTruncatingTail
         paragraph.lineSpacing = key.wrap ? 3 : 0
+        if key.style != .plain {
+            if let cached = richText[key] { return cached }
+            let text = MetalChatMarkdown.render(key.text,style:key.style,size:key.size,paragraph:paragraph)
+            if richText.count >= 128 { richText.removeAll(keepingCapacity:true) }
+            richText[key] = text
+            return text
+        }
         let font = NSFont.systemFont(ofSize: key.size, weight: key.bold ? .semibold : .regular)
         return NSAttributedString(string: key.text, attributes: [.font: font, .foregroundColor: NSColor.white,
                                                                         .paragraphStyle: paragraph])

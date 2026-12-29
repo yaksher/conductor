@@ -19,6 +19,7 @@ extension TranscriptItem {
 private final class MessageBody {
     private(set) var text: String
     private var ends = [String.Index:String.Index]()
+    private var contexts = [String.Index:MetalChatMarkdown.Style]()
     private var starts = [String.Index:String.Index]()
 
     init(_ item: TranscriptItem, compact: Bool = false) {
@@ -62,7 +63,26 @@ private final class MessageBody {
     func trim(keeping visible: Range<String.Index>) {
         guard ends.count > 512 else { return }
         ends = ends.filter { visible.contains($0.key) }
+        contexts = contexts.filter { visible.contains($0.key) }
         starts = starts.filter { visible.contains($0.value) }
+    }
+
+    // A backwards jump may land halfway through a fenced block. Bound
+    // lookbehind and cache it per breakpoint, independent of message size.
+    func context(at start: String.Index) -> MetalChatMarkdown.Style {
+        guard start != text.startIndex else { return .prose }
+        if let style = contexts[start] { return style }
+        let bytes = text.utf8[..<start].suffix(8192)
+        var open: String?
+        if bytes.contains(96) || bytes.contains(126) {
+            let prefix = String(decoding:bytes,as:UTF8.self)
+            for line in prefix.split(whereSeparator: \.isNewline) {
+                open = MetalChatMarkdown.nextFence(open,line:line)
+            }
+        }
+        let style = open.map(MetalChatMarkdown.Style.code) ?? .prose
+        contexts[start] = style
+        return style
     }
 
     func range(from edge: String.Index, backward: Bool) -> Range<String.Index> {
@@ -96,6 +116,7 @@ private final class MessageBody {
     struct Fragment {
         let text: String
         let first, last: Bool
+        let style: MetalChatMarkdown.Style
     }
 
     private struct Position: Hashable {
@@ -246,7 +267,8 @@ private final class MessageBody {
             if let cached = measured[p] { return cached.1 }
             let text = body(p.row).text
             let first = p.range.lowerBound == text.startIndex, last = p.range.upperBound == text.endIndex
-            let part = Fragment(text:first && last ? text : String(text[p.range]), first:first, last:last)
+            let part = Fragment(text:first && last ? text : String(text[p.range]), first:first, last:last,
+                                style:body(p.row).context(at:p.range.lowerBound))
             fragment = part
             let h = max(1,height(items[p.row]))
             measured[p] = (part,h)

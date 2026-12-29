@@ -24,7 +24,8 @@ extension Surface {
         let panel = !mine && !response
         let padding: CGFloat = mine ? 15 : (panel ? 13 : 0)
         let width = max(1,rect.width-2*padding-(mine ? 38 : 0))
-        let size = canvas.label(part.text,0,0,width,15,wrap:true,measure:true)
+        let style: MetalChatMarkdown.Style = (mine || response || row.kind == .report) ? part.style : .plain
+        let size = canvas.label(part.text,0,0,width,15,wrap:true,measure:true,style:style)
         let quote = row.reply.flatMap { $0.canDisplay(in:row.agentID) ? $0 : nil }
         let strip = !row.streaming && (mine || row.kind == .assistant || row.canReply)
         let gap: CGFloat = mine ? 13 : 0
@@ -58,7 +59,7 @@ extension Surface {
             hits.append((Rect(x:x,y:ty-42,width:width,height:36).intersection(canvas.clip),.chat(.jump(quote.itemID))))
         }
         let color = row.failed || row.kind == .problem ? 0xffada2 : ink
-        canvas.label(part.text,x,ty,width,15,color,wrap:true)
+        canvas.label(part.text,x,ty,width,15,color,wrap:true,style:style)
         if strip && part.last && (!mine || target.contains(hover)) {
             drawMessageActions(row,rect:rect,y:end+6)
         }
