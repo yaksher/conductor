@@ -75,12 +75,14 @@ final class AppLifecycle: NSObject, NSApplicationDelegate {
         if !background.enabled, let warning = review.interruption {
             let alert = NSAlert()
             alert.messageText = "Keep Conductor running in the background?"
-            alert.informativeText = warning + "\n\n" + (background.explanation ??
+            alert.informativeText = warning + "\n\n" +
+                "Shared work and hosting may continue if another Conductor app or menu bar item is running.\n\n" +
+                (background.explanation ??
                 "Allow Conductor to keep working after you quit. A menu bar item will start at login. You can turn it off in Global Settings.")
             alert.addButton(withTitle: "Cancel")
             alert.addButton(withTitle: background.status == .requiresApproval ? "Open Login Items…" : "Run in Background")
                 .isEnabled = background.canRegister || background.status == .requiresApproval
-            alert.addButton(withTitle: "Stop and Quit").hasDestructiveAction = true
+            alert.addButton(withTitle: "Quit Anyway").hasDestructiveAction = true
             switch alert.runModal() {
             case .alertSecondButtonReturn:
                 if background.status == .requiresApproval {
@@ -148,8 +150,8 @@ struct QuitReview {
     var interruption: String? {
         var reasons = [String]()
         if let turns = quitWarning(active: active, drafts: 0, settings: false) { reasons.append(turns) }
-        if hosting { reasons.append("Quitting stops multiplayer hosting and disconnects guests.") }
-        if mobile { reasons.append("Quitting stops mobile control.") }
+        if hosting { reasons.append("Quitting may stop multiplayer hosting and disconnect guests.") }
+        if mobile { reasons.append("Quitting may stop mobile control.") }
         if pending { reasons.append("Project changes are still in progress. Quitting may interrupt work.") }
         if uncertain { reasons.append("Conductor couldn’t verify all background activity. Quitting may interrupt work.") }
         return reasons.isEmpty ? nil : reasons.joined(separator: "\n")
@@ -213,7 +215,7 @@ extension QuitReview {
 
 func quitWarning(active: Int, drafts: Int, settings: Bool) -> String? {
     var reasons = [String]()
-    if active > 0 { reasons.append("Quitting interrupts \(active) active turn\(active == 1 ? "" : "s").") }
+    if active > 0 { reasons.append("Quitting may interrupt \(active) active turn\(active == 1 ? "" : "s").") }
     if drafts > 0 { reasons.append("\(drafts) unsent draft\(drafts == 1 ? "" : "s") will be lost.") }
     if settings { reasons.append("Unsaved project settings, including any role prompt edits, will be lost.") }
     return reasons.isEmpty ? nil : reasons.joined(separator: "\n\n")

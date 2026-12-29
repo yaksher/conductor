@@ -61,7 +61,7 @@ final class DesktopTests: XCTestCase {
         window.alphaValue = 0
         window.orderFront(nil)
         defer { window.orderOut(nil) }
-        for choice in [Desktop.InterruptionChoice.register, .loginItems, .stop] {
+        for choice in [Desktop.InterruptionChoice.register, .loginItems, .quit] {
             let finished = expectation(description: "interruption response")
             Task {
                 let selected = await desktop.reviewInterruption(needsApproval: choice == .loginItems,
@@ -73,7 +73,7 @@ final class DesktopTests: XCTestCase {
             let sheet = try XCTUnwrap(window.attachedSheet)
             let buttons = try XCTUnwrap(sheet.contentView).subviews.compactMap { $0 as? NSButton }
             XCTAssertTrue(buttons.contains { $0.title == "Cancel" })
-            XCTAssertTrue(buttons.contains { $0.title == "Stop and Quit" })
+            XCTAssertTrue(buttons.contains { $0.title == "Quit Anyway" })
             XCTAssertNil(sheet.defaultButtonCell)
             try XCTUnwrap(buttons.first { $0.title == choice.rawValue }).performClick(nil)
             await fulfillment(of: [finished], timeout: 3)

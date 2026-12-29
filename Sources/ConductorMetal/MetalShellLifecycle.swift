@@ -56,14 +56,15 @@ extension Desktop {
     enum InterruptionChoice: String {
         case loginItems = "Open Login Items…"
         case register = "Run in Background"
-        case stop = "Stop and Quit"
+        case quit = "Quit Anyway"
     }
 
     func reviewInterruption(needsApproval: Bool, canRegister: Bool, explanation: String?) async -> InterruptionChoice? {
         let warning = Dialog("Keep Conductor running in the background?",
             "Quitting may interrupt active work, multiplayer hosting or Metal mobile control.")
+        warning.label("Shared work and hosting may continue if another Conductor app or menu bar item is running.")
         warning.label(explanation ?? "A menu bar item can keep working after you quit and start at login.")
-        var options: [InterruptionChoice] = [.stop]
+        var options: [InterruptionChoice] = [.quit]
         if needsApproval { options.insert(.loginItems, at: 0) }
         else if canRegister { options.insert(.register, at: 0) }
         guard let choice = await quitChoice(warning, options.map(\.rawValue)) else { return nil }
@@ -85,7 +86,7 @@ extension Desktop {
                                                 explanation: background.explanation) {
                 case .loginItems: SMAppService.openSystemSettingsLoginItems(); return false
                 case .register: register = true
-                case .stop: break
+                case .quit: break
                 case nil: return false
                 }
             }
