@@ -1,0 +1,17 @@
+{
+  "createdAt" : "2026-12-29T17:32:02.467Z",
+  "dependencies" : [
+    "rust-engine",
+    "rust-swift",
+    "rust-ffi"
+  ],
+  "details" : "P0. Implement async native shutdown completion through Rust/C/Swift, preserve nonblocking close. Test process termination before immediate replacement and disconnects. Coordinate shared files/cache with integration.",
+  "id" : "rust-shutdown",
+  "labels" : [
+
+  ],
+  "parentID" : "rust-agents",
+  "status" : "todo",
+  "title" : "Wait for native session cleanup before reuse",
+  "updatedAt" : "2026-12-29T17:32:02.468Z"
+}
