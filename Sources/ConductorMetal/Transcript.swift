@@ -1,6 +1,19 @@
 import AppKit
 import ConductorCore
 
+extension TranscriptItem {
+    var operationSymbol: String? {
+        switch kind {
+        case .command: "terminal"
+        case .changes: "doc.text"
+        case .tool: "wrench.and.screwdriver"
+        case .review: "shield.lefthalf.filled"
+        case .notice: linkedAgent == nil ? "info.circle" : "arrow.turn.down.right"
+        default: nil
+        }
+    }
+}
+
 /// Discover adjacent fragments lazily from either end of a message. Remember
 /// boundaries while it is onscreen so reversing direction doesn't reflow it.
 private final class MessageBody {
@@ -8,7 +21,13 @@ private final class MessageBody {
     private var ends = [String.Index:String.Index]()
     private var starts = [String.Index:String.Index]()
 
-    init(_ item: TranscriptItem) {
+    init(_ item: TranscriptItem, compact: Bool = false) {
+        if compact, item.operationSymbol != nil {
+            // Keep the one-line summary bounded even for enormous commands.
+            // The action opens the unabridged item, including its output.
+            text = item.text.isEmpty ? "Working…" : String(item.text.prefix(160))
+            return
+        }
         text = item.text.isEmpty ? (item.detail ?? "…") : item.text
         if text.isEmpty { text = "…" }
         for file in item.files { text += "\n↳ " + file.lastPathComponent }
@@ -18,7 +37,7 @@ private final class MessageBody {
     /// Only the incomplete final fragment needs reshaping on a stream delta.
     /// Check the actual bytes (an update can also be an edit or replacement).
     func extend(_ item: TranscriptItem) -> Bool {
-        guard item.files.isEmpty, !item.text.isEmpty else { return false }
+        guard item.operationSymbol == nil, item.files.isEmpty, !item.text.isEmpty else { return false }
         var update = item.text
         let matches = text.withUTF8 { old in
             update.withUTF8 { new in
@@ -92,7 +111,7 @@ private final class MessageBody {
     private var offset: CGFloat = 0
     private var delta: CGFloat = 0
     private(set) var fragment: Fragment?
-    var following: Bool { anchor == nil && delta == 0 }
+    var following: Bool { jumpID == nil && anchor == nil && delta == 0 }
     var firstSequence: Int64 { items.first?.sequence ?? .max }
     var needsEarlier = false
     var hasEarlier = false
@@ -162,7 +181,17 @@ private final class MessageBody {
         }
     }
 
-    func latest() { offset = 0; delta = 0; anchor = nil; anchorHeight = 0; needsEarlier = false }
+    private var jumpID: String?
+
+    @discardableResult
+    func jump(to id: String) -> Bool {
+        guard index[id] != nil else { return false }
+        latest()
+        jumpID = id
+        return true
+    }
+
+    func latest() { jumpID = nil; offset = 0; delta = 0; anchor = nil; anchorHeight = 0; needsEarlier = false }
     func scroll(_ amount: CGFloat) {
         guard !items.isEmpty, amount.isFinite, amount != 0 else { return }
         if anchor == nil { anchor = last(items.count-1) }
@@ -172,7 +201,7 @@ private final class MessageBody {
     private func body(_ i: Int) -> MessageBody {
         let item = items[i]
         if let cached = bodies[item.id] { return cached }
-        let body = MessageBody(item)
+        let body = MessageBody(item,compact:true)
         bodies[item.id] = body
         return body
     }
@@ -225,6 +254,14 @@ private final class MessageBody {
         }
 
         var bottom = anchor ?? last(items.count-1)
+        // Position the first fragment at the top, filling downward through
+        // the normal anchor path without measuring intervening history.
+        if let id = jumpID, let row = index[id] {
+            let b = body(row)
+            bottom = Position(row: row, range: b.range(from: b.text.startIndex, backward: false))
+            offset = measure(bottom) - rect.height
+        }
+        jumpID = nil
         if anchorHeight > 0 {
             // Hold the fragment's top in place when its tail grows or rewraps.
             offset = max(0,offset + measure(bottom) - anchorHeight)
