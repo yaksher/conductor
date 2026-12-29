@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-b914a196-912",
   "createdAt" : "2026-12-29T17:37:42.821Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "prompt-refresh",
   "status" : "todo",
   "title" : "Expose frontend guidance and compose role delegation policy",
-  "updatedAt" : "2026-12-29T17:37:42.822Z"
+  "updatedAt" : "2026-12-29T17:37:52.033Z"
 }
