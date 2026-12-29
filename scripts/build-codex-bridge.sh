@@ -4,6 +4,12 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BRIDGE="$ROOT/Native/CodexBridge"
 OUT="${1:-$ROOT/.build/codex-bridge}"
+mode="${2:-debug}"
+case "$mode" in
+    debug) profile=dev ;;
+    release) profile=release ;;
+    *) echo "Expected debug or release" >&2; exit 2 ;;
+esac
 CACHE="${CONDUCTOR_CODEX_CACHE:-$HOME/Library/Caches/Conductor/codex-bridge}/rust-v0.178.0"
 SHA=44a68c4466567396139c47c29b8e7f254f19eaf442e989246f3d06396720410a
 mkdir -p "$CACHE" "$OUT"
@@ -61,7 +67,10 @@ for file in Cargo.toml src/{lib,ffi,helper}.rs; do
 done
 export CARGO_TARGET_DIR="$PWD/target"
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DEV_PANIC=unwind
-cargo +stable build --locked -p conductor-codex --lib --bin conductor-codex-helper
+export CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_PANIC=unwind
+export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_STRIP=symbols
+export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_OPT_LEVEL=2
+cargo +stable build --profile "$profile" --locked -p conductor-codex --lib --bin conductor-codex-helper
 for file in libconductor_codex.dylib conductor-codex-helper; do
-    install -m 755 "$CARGO_TARGET_DIR/debug/$file" "$OUT/$file"
+    install -m 755 "$CARGO_TARGET_DIR/$mode/$file" "$OUT/$file"
 done

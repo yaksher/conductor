@@ -3,21 +3,24 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 mode="${1-release}"
-if [[ $# -gt 1 || ( "$mode" != debug && "$mode" != release ) ]]; then
-    echo "Usage: scripts/build-metal.sh [debug|release]" >&2
+if [[ $# -gt 2 || ( $# -eq 2 && "$2" != --embedded ) || ( "$mode" != debug && "$mode" != release ) ]]; then
+    echo "Usage: scripts/build-metal.sh [debug|release] [--embedded]" >&2
     exit 2
 fi
+out=dist
+if [[ "${2:-}" == --embedded ]]; then out=dist/embedded; fi
+out="$out/metal"
 
 build=(swift build --build-system swiftbuild --configuration "$mode")
 "${build[@]}" --product ConductorMetal
 "${build[@]}" --product conductorctl
 bin="$("${build[@]}" --show-bin-path)"
 
-mkdir -p dist/metal
-stage="$(mktemp -d dist/metal/.stage.XXXXXX)"
+mkdir -p "$out"
+stage="$(mktemp -d "$out"/.stage.XXXXXX)"
 trap 'rm -rf "$stage"' EXIT
 app="$stage/Conductor Metal.app"
-dest="dist/metal/Conductor Metal.app"
+dest="$out/Conductor Metal.app"
 mac="$app/Contents/MacOS"
 resources="$app/Contents/Resources"
 mkdir -p "$mac" "$resources"
@@ -48,6 +51,9 @@ for executable in "$mac/ConductorMetal" "$mac/conductorctl"; do
 done
 
 identity="${CODE_SIGN_IDENTITY:--}"
+if [[ "${2:-}" == --embedded ]]; then
+    scripts/package-codex-bridge.sh "$app" "$mode" "$identity"
+fi
 codesign --force --sign "$identity" --identifier "$id.cli" "$mac/conductorctl"
 codesign --force --sign "$identity" "$app"
 codesign --verify --strict "$mac/conductorctl"

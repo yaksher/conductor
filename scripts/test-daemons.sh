@@ -28,7 +28,7 @@ mkdir "$fixture/tmp" "$fixture/codex"
 # Empty environment also drops inherited agent credentials and local Git overrides.
 isolated() {
     env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$fixture" CFFIXED_USER_HOME="$fixture" \
-        CODEX_HOME="$fixture/codex" TMPDIR="$fixture/tmp/" GIT_CONFIG_NOSYSTEM=1 "$@"
+        CONDUCTOR_CODEX_BACKEND="${CONDUCTOR_CODEX_BACKEND:-stdio}" CODEX_HOME="$fixture/codex" TMPDIR="$fixture/tmp/" GIT_CONFIG_NOSYSTEM=1 "$@"
 }
 isolated git init -q -b main "$fixture/project"
 isolated git -C "$fixture/project" -c user.name=Smoke -c user.email=smoke@example.invalid \

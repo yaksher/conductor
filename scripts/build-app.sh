@@ -2,13 +2,15 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mode="${1:-release}"
-case "$mode" in
-    release|debug) ;;
-    *) echo "Usage: scripts/build-app.sh [debug|release]" >&2; exit 2 ;;
-esac
+if [[ $# -gt 2 || ( $# -eq 2 && "$2" != --embedded ) || ( "$mode" != debug && "$mode" != release ) ]]; then
+    echo "Usage: scripts/build-app.sh [debug|release] [--embedded]" >&2
+    exit 2
+fi
+out=dist
+if [[ "${2:-}" == --embedded ]]; then out=dist/embedded; fi
 swift build --build-system swiftbuild --configuration "$mode"
 bin="$(swift build --build-system swiftbuild --configuration "$mode" --show-bin-path)"
-mkdir -p dist
+mkdir -p "$out"
 stage="$(mktemp -d .build/bundle.XXXXXX)"
 app="$stage/Conductor.app"
 mac="$app/Contents/MacOS"
@@ -28,6 +30,9 @@ iconutil -c icns -o "$resources/Conductor.icns" "$stage/Conductor.iconset"
 # Seal each nested executable before the outer app. By default use local
 # ad-hoc signatures, or supply one signing identity for the entire bundle.
 identity="${CODE_SIGN_IDENTITY:--}"
+if [[ "${2:-}" == --embedded ]]; then
+    scripts/package-codex-bridge.sh "$app" "$mode" "$identity"
+fi
 codesign --force --sign "$identity" --identifier local.conductor.desktop.cli "$mac/conductorctl"
 codesign --force --sign "$identity" --identifier local.conductor.desktop.host "$mac/ConductorHost"
 codesign --force --sign "$identity" --identifier local.conductor.desktop.management "$mac/ConductorManagement"
@@ -36,9 +41,9 @@ for tool in conductorctl ConductorHost ConductorManagement; do
     codesign --verify --strict "$mac/$tool"
 done
 codesign --verify --deep --strict "$app"
-if [ -e dist/Conductor.app ]; then
-    test "$(plutil -extract CFBundleIdentifier raw dist/Conductor.app/Contents/Info.plist)" = "local.conductor.desktop"
-    mv dist/Conductor.app "$stage/previous.app"
+if [ -e "$out/Conductor.app" ]; then
+    test "$(plutil -extract CFBundleIdentifier raw "$out/Conductor.app/Contents/Info.plist")" = "local.conductor.desktop"
+    mv "$out/Conductor.app" "$stage/previous.app"
 fi
-mv "$app" dist/Conductor.app
-echo "Built $(pwd)/dist/Conductor.app"
+mv "$app" "$out/Conductor.app"
+echo "Built $(pwd)/$out/Conductor.app"
