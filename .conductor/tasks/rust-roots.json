@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T17:33:39.052Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Verify pinned upstream protocol and pin runtimeWorkspaceRoots for embedded workspace thread/start and turn/start. Fail closed on unexpected returned roots, preserve read-only, full, managed restrictions and temporary directory semantics. Offline regression including sibling root in local config.",
+  "id" : "rust-roots",
+  "labels" : [
+
+  ],
+  "parentID" : "rust-agents",
+  "status" : "todo",
+  "title" : "Pin native workspace writes to the assigned checkout",
+  "updatedAt" : "2026-12-29T17:33:39.053Z"
+}
