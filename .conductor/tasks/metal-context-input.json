@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-eeec4104-281",
   "createdAt" : "2026-12-29T21:56:12.194Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "metal-message-controls",
   "status" : "todo",
   "title" : "P0 Restore right-click on chats and messages",
-  "updatedAt" : "2026-12-29T21:56:12.195Z"
+  "updatedAt" : "2026-12-29T21:56:12.849Z"
 }
