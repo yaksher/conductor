@@ -28,12 +28,13 @@ if [[ ! -f source.tar.gz ]]; then
 fi
 echo "$SHA  source.tar.gz" | shasum -a 256 -c -
 # Keep source mtimes stable for incremental rebuilds across worktrees.
-STAGE="$(cat "$BRIDGE"/{bootstrap.rs,local.rs,transport.patch} "$ROOT/scripts/build-codex-bridge.sh" | shasum -a 256)"
+STAGE="$(cat "$BRIDGE"/{bootstrap.rs,local.rs,transport.patch,embedded.patch} "$ROOT/scripts/build-codex-bridge.sh" | shasum -a 256)"
 WORKSPACE=codex-rust-v0.178.0/codex-rs
 if [[ ! -f "$WORKSPACE/.stage" || "$(cat "$WORKSPACE/.stage")" != "$STAGE" ]]; then
 tar xzf source.tar.gz
 cd "$WORKSPACE"
 patch -p1 < "$BRIDGE/transport.patch"
+patch -p1 < "$BRIDGE/embedded.patch"
 cat "$BRIDGE/local.rs" >> exec-server/src/environment_bootstrap.rs
 cat "$BRIDGE/bootstrap.rs" >> app-server/src/in_process.rs
 mkdir -p conductor-codex/src
@@ -68,8 +69,8 @@ done
 export CARGO_TARGET_DIR="$PWD/target"
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DEV_PANIC=unwind
 export CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_PANIC=unwind
-export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_STRIP=symbols
-export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_OPT_LEVEL=2
+export CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_STRIP=symbols
+export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=4 CARGO_PROFILE_RELEASE_OPT_LEVEL=2
 cargo +stable build --profile "$profile" --locked -p conductor-codex --lib --bin conductor-codex-helper
 for file in libconductor_codex.dylib conductor-codex-helper; do
     install -m 755 "$CARGO_TARGET_DIR/$mode/$file" "$OUT/$file"
