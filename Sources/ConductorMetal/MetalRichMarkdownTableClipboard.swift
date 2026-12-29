@@ -1,0 +1,1 @@
+../ConductorKit/Rendering/MarkdownTableClipboard.swift

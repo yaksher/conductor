@@ -67,7 +67,8 @@ private final class Tile {
     private let pipeline: MTLRenderPipelineState
     private let white: MTLTexture
     private var encoder: MTLRenderCommandEncoder!
-    private var richText = [LabelKey:NSAttributedString]()
+    let selection = MetalRichSelection()
+    private var richText = [LabelKey:MetalRichLayout]()
     private var metrics = [LabelKey: CGSize]()
     private var cache = [TileKey: Tile]()
     private(set) var cost = 0
@@ -114,6 +115,7 @@ private final class Tile {
         guard let command = queue.makeCommandBuffer(),
               let enc = command.makeRenderCommandEncoder(descriptor: pass) else { return nil }
         frame += 1
+        selection.regions.removeAll(keepingCapacity:true)
         encoder = enc
         enc.setRenderPipelineState(pipeline)
         var dimensions = SIMD2<Float>(Float(size.width),Float(size.height))
@@ -192,13 +194,6 @@ private final class Tile {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = key.wrap ? .byWordWrapping : .byTruncatingTail
         paragraph.lineSpacing = key.wrap ? key.lineSpacing : 0
-        if key.style != .plain {
-            if let cached = richText[key] { return cached }
-            let text = MetalChatMarkdown.render(key.text,style:key.style,size:key.size,paragraph:paragraph)
-            if richText.count >= 128 { richText.removeAll(keepingCapacity:true) }
-            richText[key] = text
-            return text
-        }
         let font = NSFont.systemFont(ofSize: key.size, weight: key.bold ? .semibold : .regular)
         return NSAttributedString(string: key.text, attributes: [.font: font, .foregroundColor: NSColor.white,
                                                                         .paragraphStyle: paragraph])
@@ -209,7 +204,21 @@ private final class Tile {
                    [.usesLineFragmentOrigin, .usesFontLeading, .truncatesLastVisibleLine]
     }
 
+    private func layout(_ key:LabelKey) -> MetalRichLayout {
+        if let cached = richText[key] { return cached }
+        let layout = MetalRichLayout(text:key.text,style:key.style,width:key.width,pt:key.size)
+        if richText.count >= 96 { richText.removeAll(keepingCapacity:true) }
+        richText[key] = layout
+        return layout
+    }
+
+    func richLayout(_ text:String, width:CGFloat, pt:CGFloat, style:MetalChatMarkdown.Style) -> MetalRichLayout {
+        layout(LabelKey(text:text,width:floor(width),size:pt,bold:false,wrap:true,icon:false,
+                        lineSpacing:3,style:style,scale:scale))
+    }
+
     private func measureLabel(_ key: LabelKey) -> CGSize {
+        if key.style != .plain { return layout(key).size }
         if key.icon { return CGSize(width: key.size, height: key.size) }
         let limit = CGSize(width: max(1,key.width), height: key.wrap ? CGFloat.greatestFiniteMagnitude : ceil(key.size*1.45))
         let bounds = attributedString(key).boundingRect(with: limit, options: drawingOptions(key))
@@ -237,7 +246,12 @@ private final class Tile {
             icon.draw(in: Rect(x:(rect.width-iw)/2,y:(rect.height-ih)/2,width:iw,height:ih),
                       from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         } else {
-            attributedString(key).draw(with: rect, options: drawingOptions(key))
+            if key.style != .plain {
+                let region = Rect(x:0,y:CGFloat(pixelY)/scale,width:size.width,height:CGFloat(h)/scale)
+                NSAppearance(named:.darkAqua)?.performAsCurrentDrawingAppearance { layout(key).draw(in:region) }
+            } else {
+                attributedString(key).draw(with: rect, options: drawingOptions(key))
+            }
         }
         NSGraphicsContext.restoreGraphicsState()
         let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: w, height: h, mipmapped: false)
