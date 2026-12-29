@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-3e8a9e26-e9a",
   "createdAt" : "2026-12-29T18:45:13.994Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "phone-global",
   "status" : "todo",
   "title" : "Native iPhone and iPad app and build",
-  "updatedAt" : "2026-12-29T18:45:13.995Z"
+  "updatedAt" : "2026-12-29T18:45:30.260Z"
 }
