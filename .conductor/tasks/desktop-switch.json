@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-8e7aff0c-a6f",
   "createdAt" : "2026-12-29T21:24:01.552Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "desktop-polish",
   "status" : "todo",
   "title" : "Prevent centered title flash when switching chats",
-  "updatedAt" : "2026-12-29T21:24:01.554Z"
+  "updatedAt" : "2026-12-29T21:24:02.075Z"
 }
