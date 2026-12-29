@@ -12,6 +12,31 @@ import tempfile
 import time
 
 
+def check_helper(library):
+    helper = Path(library).resolve().with_name("conductor-codex-helper")
+    with tempfile.TemporaryDirectory() as tmp:
+        home = Path(tmp).resolve()
+        env = dict(HOME=str(home), CODEX_HOME=str(home), PATH="/usr/bin:/bin")
+
+        def invoke(*args, data="", expected=0):
+            result = subprocess.run([helper, *args], text=True, input=data, capture_output=True,
+                                    cwd=home, env=env, timeout=10)
+            assert result.returncode == expected, (args[0], result.returncode, result.stderr)
+            return result.stdout
+
+        invoke("app-server", expected=64)
+        assert not list(home.iterdir()), "unsupported mode ran CLI setup"
+        invoke("--codex-run-as-apply-patch", "*** Begin Patch\n*** Add File: fixture\n+local\n*** End Patch\n")
+        request = dict(operation="fs/readFile", params=dict(path=(home / "fixture").as_uri()))
+        replies = invoke("--codex-run-as-fs-helper", data=(json.dumps(request) + "\n") * 2).splitlines()
+        assert len(replies) == 2
+        for line in replies:
+            payload = json.loads(line)["payload"]
+            assert base64.b64decode(payload["response"]["dataBase64"]) == b"local\n"
+        assert invoke("--codex-run-as-arg0-exec-helper", "fixture", "/bin/sh", "-c", 'printf %s "$0"') == "fixture"
+        print("helper dispatch passed")
+
+
 def check(library, mode):
     bridge = c.CDLL(library)
     start = bridge.conductor_codex_open
@@ -142,6 +167,7 @@ if __name__ == "__main__":
     if len(sys.argv) == 3:
         check(*sys.argv[1:])
     else:
+        check_helper(sys.argv[1])
         for case in ("local", "remote", "mixed"):
             with tempfile.TemporaryDirectory() as tmp, socket.socket() as listener:
                 listener.bind(("127.0.0.1", 0))

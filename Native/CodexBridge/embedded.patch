@@ -1,0 +1,39 @@
+--- a/arg0/src/lib.rs
++++ b/arg0/src/lib.rs
+@@ -65,7 +65,9 @@
+     }
+ }
+ 
+-pub fn arg0_dispatch() -> Option<Arg0PathEntryGuard> {
++/// Only dispatch child-process modes. Unknown invocations return without
++/// loading CLI dotenv settings or modifying the caller's PATH.
++pub fn conductor_dispatch_helper() {
+     // Linux procfs retains the initial environment even after remove_var.
+     let keys = [TERMINAL_RESUME_TOKEN_ENV, LEGACY_RESUME_TOKEN_ENV];
+     #[cfg(target_os = "linux")]
+@@ -162,7 +164,10 @@
+         };
+         std::process::exit(exit_code);
+     }
+-
++}
++
++pub fn arg0_dispatch() -> Option<Arg0PathEntryGuard> {
++    conductor_dispatch_helper();
+     // This modifies the environment, which is not thread-safe, so do this
+     // before creating any threads/the Tokio runtime.
+     load_dotenv();
+--- a/app-server/src/lib.rs
++++ b/app-server/src/lib.rs
+@@ -107,11 +107,7 @@
+ mod command_exec;
+ mod config_layer;
+ mod plugin_mcp_launch;
+-mod startup_config;
+ pub use request_processors::account_processor::LogoutOutcome;
+-pub use startup_config::StartupConfigArgs;
+-pub use startup_config::logout_cli_account;
+-pub use startup_config::print_startup_config;
+ 
+ mod config_manager;
+ mod config_manager_service;
