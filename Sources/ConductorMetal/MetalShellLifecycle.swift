@@ -22,11 +22,13 @@ extension Desktop {
         guard !leasesStarted, ConductorInstallation.appURL != nil else { return }
         leasesStarted = true
         DaemonRuntime.shared.start()
+        attachMobile()
         Task { await BackgroundMode.shared.checkConnection() }
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
         guard leasesStarted else { return }
+        Task { await mobileControl?.refresh() }
         Task { await BackgroundMode.shared.checkConnection() }
     }
 
@@ -49,9 +51,9 @@ extension Desktop {
             let active = await projects.hasActiveWork()
             background.refresh()
             if !background.enabled && (active || mobileControl?.running == true || mobileControl?.starting == true ||
-                                       mobileControl?.statusUnavailable == true || projects.hasPendingActivity) {
+                                       mobileControl?.busy == true || mobileControl?.statusUnavailable == true || projects.hasPendingActivity) {
                 let warning = Dialog("Keep Conductor running in the background?",
-                    "Quitting may interrupt active work, multiplayer hosting or mobile control in your open projects.")
+                    "Quitting may interrupt active work, multiplayer hosting or Metal mobile control.")
                 warning.label(background.explanation ?? "A menu bar item can keep working after you quit and start at login.")
                 let approval = background.status == .requiresApproval
                 let options = (approval || background.canRegister) ?

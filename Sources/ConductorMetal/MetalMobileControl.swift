@@ -9,12 +9,42 @@ protocol MetalMobileService {
     func issuePairing(duration: MobileSessionDuration) async throws -> MobilePairing
     func cancelPairing() async throws
     func revoke(_ id: UUID) async throws
+    func setTerminal(_ enabled: Bool, for deviceID: UUID) async throws
     func stop() async throws
 }
 
 extension MobileClient: MetalMobileService {}
 
-/// Only the management service owns the listener and paired sessions. A window
+struct MobileConsent {
+    var allProjects = false
+    var approvals = false
+}
+
+extension MobileDevice {
+    var shortID: String { String(id.uuidString.prefix(8)) }
+}
+
+/// The confirmation follows the pairing, never its editable display name or list position.
+struct TerminalGrant: Identifiable {
+    let id: UUID
+    let pairedAt: Date
+    let shortID: String
+
+    init?(_ device: MobileDevice) {
+        guard device.isNative, !device.allowsTerminal else { return nil }
+        id = device.id
+        pairedAt = device.pairedAt
+        shortID = device.shortID
+    }
+
+    func isCurrent(in devices: [MobileDevice], now: Date = .now) -> Bool {
+        devices.contains {
+            $0.id == id && $0.pairedAt == pairedAt && $0.isNative && !$0.allowsTerminal && $0.expiresAt > now
+        }
+    }
+}
+
+/// Only the management service owns the listener and paired sessions. The app
 /// keeps a status view and, briefly, the code it requested for the pairing sheet.
 @MainActor
 final class MetalMobileControl: NSObject {
@@ -56,8 +86,8 @@ final class MetalMobileControl: NSObject {
 
     deinit { monitor?.cancel() }
 
-    func start(address: String, proxyPort: String?, approvals: Bool) async {
-        guard !running, !statusUnavailable, !busy, !starting, !detached else { return }
+    func start(address: String, proxyPort: String?, consent: MobileConsent) async {
+        guard consent.allProjects, !running, !statusUnavailable, !busy, !starting, !detached else { return }
         starting = true
         operationError = nil
         update()
@@ -82,7 +112,7 @@ final class MetalMobileControl: NSObject {
                 identity = selected
             }
             await perform { [self] in
-                status = try await client.start(origin: origin, port: port, identity: identity, approvals: approvals)
+                status = try await client.start(origin: origin, port: port, identity: identity, approvals: consent.approvals)
             }.value
         } catch {
             operationError = error.localizedDescription
@@ -101,7 +131,7 @@ final class MetalMobileControl: NSObject {
     }
 
     @discardableResult
-    func beginPairing(duration: MobileSessionDuration = .twelveHours) -> Task<Void, Never>? {
+    func beginPairing(duration: MobileSessionDuration = .sevenDays) -> Task<Void, Never>? {
         guard running, !busy, !statusUnavailable, !starting, !cancellationPending, pairing == nil, !detached else { return nil }
         requestingCode = true
         return perform { [self] in
@@ -128,6 +158,22 @@ final class MetalMobileControl: NSObject {
     func revoke(_ id: UUID) {
         guard running, !busy, !starting, !statusUnavailable, !detached else { return }
         perform { [client] in try await client.revoke(id) }
+    }
+
+    func allowTerminal(_ request: TerminalGrant) {
+        guard running, !busy, !starting, !statusUnavailable, !detached else { return }
+        perform { [self] in
+            let fresh = try await client.status()
+            guard !detached, fresh.running, request.isCurrent(in: fresh.devices) else {
+                throw ConductorError("The pairing changed. Check the device ID and try again.")
+            }
+            try await client.setTerminal(true, for: request.id)
+        }
+    }
+
+    func disableTerminal(_ id: UUID) {
+        guard running, !busy, !starting, !statusUnavailable, !detached else { return }
+        perform { [client] in try await client.setTerminal(false, for: id) }
     }
 
     func prepareToDetach(timeout: Duration = .seconds(3)) async -> Bool {
@@ -184,7 +230,7 @@ final class MetalMobileControl: NSObject {
             let updated = try await client.status()
             guard version == revision, !detached else { return }
             if running, !updated.running, operationError == nil {
-                operationError = "The mobile listener stopped. Check the project connection and start mobile control again."
+                operationError = "The mobile listener stopped. Check the management service and start mobile control again."
             }
             status = updated
             statusError = nil

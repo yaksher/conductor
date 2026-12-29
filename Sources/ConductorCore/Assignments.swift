@@ -226,7 +226,8 @@ extension ProjectEngine {
         try await delegate(assignment, originatingRun: nil)
     }
 
-    func delegate(_ assignment: Assignment, originatingRun: String?, incoming: MultiplayerJob? = nil) async throws -> Agent {
+    func delegate(_ assignment: Assignment, originatingRun: String?, incoming: MultiplayerJob? = nil,
+                  validateRegistration: (@Sendable (isolated ProjectEngine) throws -> Void)? = nil) async throws -> Agent {
         try writable()
         let session = state.participation?.key
         let generation = multiplayer.generation
@@ -291,8 +292,11 @@ extension ProjectEngine {
             worker.multiplayerJob = incoming
             worker.path = "/main/" + multiplayer.status.machineID + "/" + id
         }
-        if newTree, let workspace { state.workspaces.append(workspace) }
         do {
+            // Git creation yields the engine. Recheck the caller's authority
+            // before registering the checkout, assigning a ticket or queuing work.
+            try validateRegistration?(self)
+            if newTree, let workspace { state.workspaces.append(workspace) }
             try writable()
             try Task.checkCancellation()
             guard session == state.participation?.key, session == nil || generation == multiplayer.generation,

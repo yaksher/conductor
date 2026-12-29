@@ -2,21 +2,25 @@ import AppKit
 import ConductorCore
 import CoreImage.CIFilterBuiltins
 
+extension MobileSessionDuration {
+    var renewalLabel: String {
+        switch self {
+        case .twelveHours: "12 hours"
+        case .oneDay: "1 day"
+        case .threeDays: "3 days"
+        case .sevenDays: "7 days"
+        }
+    }
+}
+
 extension Desktop {
     func attachMobile() {
-        detachMobile()
-        guard let client = engine?.client else { return }
-        let control = MetalMobileControl(client: MobileClient(projectID: client.location.id))
+        guard mobileControl == nil else { return }
+        let control = MetalMobileControl(client: MobileClient())
         mobileControl = control
         view.mobileControl = control
         control.onUpdate = { [weak self] in self?.view.refresh() }
         Task { await control.refresh() }
-    }
-
-    func refreshMobile() {
-        guard let mobileControl else { return }
-        mobileControl.cancelPairing()
-        Task { await mobileControl.refresh() }
     }
 
     func prepareMobileDetach() async -> Bool {
@@ -30,12 +34,8 @@ extension Desktop {
     }
 
     func showMobile() {
-        guard let mobileControl, let location else {
-            notify("Mobile control requires a connected project.")
-            return
-        }
-        guard window.attachedSheet == nil else { return }
-        MetalMobileSheet(control: mobileControl).present(parent: window, path: location.root.path)
+        guard let mobileControl, window.attachedSheet == nil else { return }
+        MetalMobileSheet(control: mobileControl).present(parent: window)
     }
 }
 
@@ -49,11 +49,13 @@ final class MetalMobileSheet: NSView, NSTextFieldDelegate {
     private let start = NSButton()
     private let devices = NSScrollView()
     private var direct = false
-    private var approvals = false
-    private var duration = MobileSessionDuration.twelveHours
+    private var consent = MobileConsent()
+    private var duration = MobileSessionDuration.sevenDays
     private var includeCode = false
     private var copied = false
     private var confirmingStop = false
+    private weak var terminalDialog: Dialog?
+    private var dismissing = false
     private var displayedExpiry: Date?
     private weak var countdown: NSTextField?
     private var expiryTimer: Task<Void, Never>?
@@ -64,7 +66,7 @@ final class MetalMobileSheet: NSView, NSTextFieldDelegate {
 
     init(control: MetalMobileControl) {
         self.control = control
-        super.init(frame: NSRect(x: 0, y: 0, width: 530, height: 348))
+        super.init(frame: NSRect(x: 0, y: 0, width: 530, height: 424))
         address.placeholderString = "https://mac.example.ts.net"
         address.setAccessibilityLabel("HTTPS address on the phone")
         address.delegate = self
@@ -76,8 +78,8 @@ final class MetalMobileSheet: NSView, NSTextFieldDelegate {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    func present(parent: NSWindow, path: String) {
-        let dialog = Dialog("Mobile control", path, icon: "iphone", width: bounds.width)
+    func present(parent: NSWindow) {
+        let dialog = Dialog("Mobile control", "All current and future projects hosted by Conductor Metal", icon: "iphone", width: bounds.width)
         dialog.custom(self, height: bounds.height)
         dialog.shouldClose = { [weak control] _ in
             guard control?.starting != true else { return false }
@@ -91,10 +93,20 @@ final class MetalMobileSheet: NSView, NSTextFieldDelegate {
             render()
         }
         dialog.problem(control.error ?? "")
-        control.dismissSheet = { [weak dialog] in dialog?.dismiss() }
+        control.dismissSheet = { [weak self, weak dialog] in
+            self?.dismissing = true
+            if let confirmation = self?.terminalDialog {
+                // Let the child detach before ending its parent sheet.
+                confirmation.dismiss()
+            } else {
+                dialog?.dismiss()
+            }
+        }
         render()
         if !control.running { dialog.focus = address }
         dialog.present([], close: "Done", parent: parent) { [self] _ in
+            dismissing = true
+            terminalDialog?.dismiss()
             control.onSheetUpdate = nil
             control.dismissSheet = nil
             control.cancelPairing()
@@ -166,7 +178,7 @@ final class MetalMobileSheet: NSView, NSTextFieldDelegate {
     }
 
     private func setup() {
-        label("Pair a trusted phone to read project chats, tickets and board posts. It can send instructions, steer agents and interrupt work using your Mac’s account and permissions.", 0, 28, 530, 49, .labelColor)
+        label("Paired phones can read chats and board posts, change tickets and direct or interrupt work using your Mac’s account and permissions. This includes hidden and background projects.", 0, 28, 530, 49, .labelColor)
         let tabs = NSSegmentedControl(labels: ["HTTPS proxy", "Direct TLS"], trackingMode: .selectOne,
                                       target: self, action: #selector(changeConnectionMode))
         tabs.selectedSegment = direct ? 1 : 0
@@ -184,37 +196,42 @@ final class MetalMobileSheet: NSView, NSTextFieldDelegate {
               ? "Listens on all interfaces at the address’s port (443 by default). Restrict access with a firewall. Choose a Keychain identity matching the name or IP and trusted by your phone."
               : "Use Tailscale Serve or another trusted HTTPS proxy on this Mac. Forward the entire site to 127.0.0.1 on the local port. Preserve Host and set X-Forwarded-Proto to https.",
               0, 173, 530, 57, direct ? .systemOrange : .secondaryLabelColor)
-        toggle("Allow command approvals from paired phones", #selector(changeApprovals), approvals, 235)
+        toggle("Allow access to all current and future projects hosted by Metal", #selector(changeScope), consent.allProjects, 233)
+        toggle("Allow command approvals from paired phones", #selector(changeApprovals), consent.approvals, 259)
         label("Every paired phone could authorize commands on this Mac. Keep this off to review commands here.",
-              0, 263, 530, 37, approvals ? .systemOrange : .secondaryLabelColor)
+              0, 283, 530, 37, consent.approvals ? .systemOrange : .secondaryLabelColor)
+        label("Terminal is off by default and requires separate permission per iOS device. To run Standard and Metal together, use different ports and different HTTPS hostnames for web access.",
+              0, 323, 530, 55)
         start.title = direct ? "Choose Identity & Start…" : "Start Mobile Control"
         start.bezelStyle = .rounded
         start.bezelColor = Dialog.color(accent)
         start.contentTintColor = Dialog.color(dark)
         start.target = self
         start.action = #selector(begin)
-        place(start, 308, 308, 222, 30)
+        place(start, 308, 384, 222, 30)
         updateStart()
     }
 
     func controlTextDidChange(_ obj: Notification) { updateStart() }
     private func updateStart() {
-        start.isEnabled = enabled && !address.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        start.isEnabled = enabled && consent.allProjects && !address.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     @objc private func changeConnectionMode(_ sender: NSSegmentedControl) { direct = sender.selectedSegment == 1; render() }
-    @objc private func changeApprovals(_ sender: NSButton) { approvals = sender.state == .on; render() }
+    @objc private func changeScope(_ sender: NSButton) { consent.allProjects = sender.state == .on; updateStart() }
+    @objc private func changeApprovals(_ sender: NSButton) { consent.approvals = sender.state == .on; render() }
     @objc private func begin() {
         let origin = address.stringValue
         let proxy = direct ? nil : port.stringValue
-        let allow = approvals
-        approvals = false
-        Task { await control.start(address: origin, proxyPort: proxy, approvals: allow) }
+        guard consent.allProjects else { return }
+        let allow = consent
+        consent = MobileConsent()
+        Task { await control.start(address: origin, proxyPort: proxy, consent: allow) }
     }
 
     static func qrAddress(origin: String, pairing: MobilePairing?, includeCode: Bool) -> String {
         guard includeCode, let pairing, pairing.expiresAt > Date() else { return origin }
-        return origin + "/?code=" + pairing.code.replacingOccurrences(of: "-", with: "")
+        return origin + "/#code=" + pairing.code.replacingOccurrences(of: "-", with: "")
     }
 
     private static func remaining(_ expiry: Date) -> String {
@@ -262,7 +279,7 @@ final class MetalMobileSheet: NSView, NSTextFieldDelegate {
             button(copied ? "Copied" : "Copy Code", #selector(copyCode), 322, y - 2, 100)
             button("Cancel Code", #selector(cancelCode), 422, y - 2, 108).isEnabled = true
             toggle("Include code in QR for automatic pairing", #selector(changeQR), includeCode, y + 31)
-            label(includeCode ? "Anyone who scans can pair. The URL may appear in proxy logs or scanner history."
+            label(includeCode ? "Anyone who scans can pair. The URL may appear in scanner history."
                               : "Keep this code private. Switching apps or closing this sheet cancels it.",
                   0, y + 55, 530, 32, includeCode ? .systemOrange : .secondaryLabelColor)
             y += 89
@@ -271,17 +288,17 @@ final class MetalMobileSheet: NSView, NSTextFieldDelegate {
             button("Retry Cancellation", #selector(cancelCode), 345, y, 185).isEnabled = !busy
             y += 40
         } else {
-            label("Session length", 0, y + 6, 105, 19, .labelColor, bold: true)
+            label("Renewal window", 0, y + 6, 118, 19, .labelColor, bold: true)
             let picker = NSPopUpButton()
-            picker.addItems(withTitles: ["12 hours", "1 day", "3 days", "7 days"])
+            picker.addItems(withTitles: MobileSessionDuration.allCases.map(\.renewalLabel))
             picker.selectItem(at: MobileSessionDuration.allCases.firstIndex(of: duration) ?? 0)
-            picker.setAccessibilityLabel("Session length")
+            picker.setAccessibilityLabel("Renewal window")
             picker.target = self
             picker.action = #selector(changeDuration)
             picker.isEnabled = enabled
-            place(picker, 110, y, 142, 28)
+            place(picker, 122, y, 142, 28)
             button("Pair a Phone", #selector(pair), 385, y, 145)
-            label("The phone can renew for the same duration before expiry.", 0, y + 32, 530, 20)
+            label("Each renewal resets this window. Access can continue until you revoke it.", 0, y + 32, 530, 20)
             y += 58
         }
         label("Paired devices (\(control.devices.count))", 0, y, 530, 19, .labelColor, bold: true)
@@ -289,15 +306,29 @@ final class MetalMobileSheet: NSView, NSTextFieldDelegate {
         if control.devices.isEmpty {
             label("No paired devices", 0, y, 530, 20)
         } else if let document = devices.documentView {
-            place(devices, 0, y, 530, 304 - y)
+            place(devices, 0, y, 530, 380 - y)
             document.subviews = []
             document.frame.size = NSSize(width: 510, height: CGFloat(control.devices.count) * 46)
             for (index, device) in control.devices.enumerated() {
                 let top = CGFloat(index * 46)
                 let name = NSTextField(labelWithString: reviewText(device.name))
                 name.lineBreakMode = .byTruncatingMiddle
-                name.frame = NSRect(x: 0, y: top, width: 399, height: 19)
+                name.frame = NSRect(x: 0, y: top, width: 168, height: 19)
                 document.addSubview(name)
+                let kind = device.isNative ? "iOS" : "Web"
+                let identity = NSTextField(labelWithString: "\(kind) · \(device.shortID)")
+                identity.font = .monospacedSystemFont(ofSize: 11, weight: .medium)
+                identity.frame = NSRect(x: 170, y: top, width: 117, height: 19)
+                document.addSubview(identity)
+                if device.isNative {
+                    let toggle = NSButton(checkboxWithTitle: "Terminal", target: self, action: #selector(changeTerminal))
+                    toggle.identifier = .init(device.id.uuidString)
+                    toggle.state = device.allowsTerminal ? .on : .off
+                    toggle.isEnabled = enabled
+                    toggle.setAccessibilityLabel("Terminal access for device \(device.shortID)")
+                    toggle.frame = NSRect(x: 298, y: top, width: 108, height: 20)
+                    document.addSubview(toggle)
+                }
                 let times = NSTextField(labelWithString: "Last seen \(device.lastSeen.formatted(.relative(presentation: .numeric))) · Expires \(device.expiresAt.formatted(.relative(presentation: .numeric)))")
                 times.font = .systemFont(ofSize: 11)
                 times.textColor = .secondaryLabelColor
@@ -305,13 +336,13 @@ final class MetalMobileSheet: NSView, NSTextFieldDelegate {
                 document.addSubview(times)
                 let revoke = NSButton(title: "Revoke", target: self, action: #selector(revoke))
                 revoke.identifier = .init(device.id.uuidString)
-                revoke.setAccessibilityLabel("Revoke access for \(name.stringValue)")
+                revoke.setAccessibilityLabel("Revoke access for device \(device.shortID)")
                 revoke.isEnabled = enabled
                 revoke.frame = NSRect(x: 410, y: top + 4, width: 100, height: 29)
                 document.addSubview(revoke)
             }
         }
-        label("Mobile access can stay on while Conductor runs in the background. Stop mobile control to revoke all sessions.", 0, 310, 530, 35)
+        label("Mobile access can stay on while Conductor runs in the background. Stop mobile control to revoke all sessions.", 0, 386, 530, 35)
     }
 
     @objc private func toggleStop() { confirmingStop.toggle(); render() }
@@ -331,6 +362,30 @@ final class MetalMobileSheet: NSView, NSTextFieldDelegate {
         qrImage = nil
         render()
     }
+    @objc private func changeTerminal(_ sender: NSButton) {
+        let enable = sender.state == .on
+        // A grant is reflected only after confirmation and a fresh service response.
+        sender.state = enable ? .off : .on
+        guard enabled, let window,
+              let device = control.devices.first(where: { $0.id.uuidString == sender.identifier?.rawValue }),
+              device.isNative else { return }
+        guard enable else { control.disableTerminal(device.id); return }
+        guard let request = TerminalGrant(device), terminalDialog == nil, !dismissing,
+              let parent = window.sheetParent, window.attachedSheet == nil else { return }
+        let confirmation = Dialog("Allow full shell access for device \(request.shortID)?",
+                                  icon: "exclamationmark.triangle", width: 530)
+        confirmation.label(MobileDevice.terminalWarning)
+        terminalDialog = confirmation
+        confirmation.present(["Allow Terminal"], cautious: true, parent: window) { [weak self, weak window, weak parent] choice in
+            guard let self else { return }
+            terminalDialog = nil
+            if dismissing { control.dismissSheet?(); return }
+            guard choice == 0, let parent, let window, self.window === window,
+                  window.sheetParent === parent, parent.attachedSheet === window else { return }
+            control.allowTerminal(request)
+        }
+    }
+
     @objc private func revoke(_ sender: NSButton) {
         guard let id = sender.identifier.flatMap({ UUID(uuidString: $0.rawValue) }) else { return }
         control.revoke(id)

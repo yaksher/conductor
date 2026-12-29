@@ -170,7 +170,7 @@ struct Sidebar: View {
                 }
             }
             Button("Project Settings…") { project.sheet = .settings(.project) }
-            Button("Mobile Control…") { project.sheet = .mobile }
+            Button("Mobile Control…") { studio.showingMobile = true }
         } label: {
             HStack(spacing: 9) {
                 Symbol("folder", size: 15, weight: .medium)

@@ -54,7 +54,7 @@ import Foundation
 
     // Proxy mode binds only to IPv4 loopback. No phone, proxy or TLS identity is needed.
     static func startMobile() async throws {
-        let mobile = MobileClient(projectID: project.id)
+        let mobile = MobileClient()
         try require(try await !mobile.status().running, "Unexpected mobile listener before setup")
         for attempt in 1...3 {
             do {
@@ -77,7 +77,7 @@ import Foundation
         if !offline {
             try await startMobile()
             // Simulate leaving with the pairing sheet open. Never display or use its code.
-            let mobile = MobileClient(projectID: project.id)
+            let mobile = MobileClient()
             _ = try await mobile.issuePairing()
             try require(try await mobile.status().pairingExpiresAt != nil, "No pending pairing before app exit")
         }
@@ -103,7 +103,7 @@ import Foundation
         defer { client.detach() }
         let state = try await client.snapshot()
         let posts = try await client.posts()
-        let mobile = MobileClient(projectID: project.id)
+        let mobile = MobileClient()
         let status = try await mobile.status()
         if offline {
             try require(!status.running && state.multiplayer.mode == .solo, "Offline fixture started a listener")

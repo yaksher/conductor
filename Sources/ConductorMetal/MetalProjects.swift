@@ -15,12 +15,12 @@ import Foundation
     }
 
     private let attach: @MainActor (Desktop, ProjectLocation) async throws -> Session
-    private let mobileRunning: @MainActor @Sendable (String) async throws -> Bool
+    private let mobileRunning: @MainActor @Sendable () async throws -> Bool
 
     init(attach: @escaping @MainActor (Desktop, ProjectLocation) async throws -> Session = {
         try await Session($0, location: $1, history: false)
-    }, mobileRunning: @escaping @MainActor @Sendable (String) async throws -> Bool = {
-        try await MobileClient(projectID: $0).status().running
+    }, mobileRunning: @escaping @MainActor @Sendable () async throws -> Bool = {
+        try await MobileClient().status().running
     }) {
         self.attach = attach
         self.mobileRunning = mobileRunning
@@ -40,15 +40,18 @@ import Foundation
     func hasActiveWork(timeout: Duration = .seconds(2)) async -> Bool {
         if busy { return true }
         let clients = sessions.values.compactMap { $0.engine?.client }
-        guard !clients.isEmpty else { return false }
         let activity = await beforeDeadline(timeout) { [mobileRunning] in
             await withTaskGroup(of: Bool.self) { group in
+                // One listener per app family, including when no projects are open.
+                group.addTask {
+                    do { return try await mobileRunning() }
+                    catch { return true }
+                }
                 for client in clients {
                     group.addTask {
                         do {
                             let state = try await client.snapshot()
-                            if Self.active(state) { return true }
-                            return try await mobileRunning(client.location.id)
+                            return Self.active(state)
                         } catch { return true }
                     }
                 }

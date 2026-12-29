@@ -14,7 +14,9 @@ public struct MobileStatus: Codable, Sendable {
 }
 
 private struct MobileCommand: Codable, Sendable {
-    let projectID: String
+    // An older app only requested consent for its current project. Fail
+    // decoding in either direction when a daemon and app disagree on scope.
+    enum CodingKeys: String, CodingKey { case action = "allHostedProjects" }
     let action: Action
 
     enum Action: Codable, Sendable {
@@ -23,6 +25,7 @@ private struct MobileCommand: Codable, Sendable {
         case issuePairing(duration: MobileSessionDuration?)
         case cancelPairing
         case revoke(UUID)
+        case setTerminal(Bool, deviceID: UUID)
         case stop
     }
 }
@@ -37,25 +40,25 @@ private enum MobileResult: Codable, Sendable {
 public struct MobileClient: Sendable {
     private let send: @MainActor @Sendable (MobileCommand.Action) async throws -> MobileResult
 
-    public init(projectID: String) {
+    public init() {
         send = { action in
-            try await DaemonRPC.call(.management, "mobile.control", MobileCommand(projectID: projectID, action: action))
+            try await DaemonRPC.call(.management, "mobile.control", MobileCommand(action: action))
         }
     }
 
     // Exercise the same protocol and authority boundaries in isolated fixtures.
-    init(local engine: ProjectEngine) {
+    init(local engine: ProjectEngine, support: URL) {
         let host = HostMobileRPC(engine: engine)
-        let service = ManagementMobile { request in
+        let service = ManagementMobile(support: support) { request in
             let data = try await host.handle("mobile.session", DaemonRPC.encode(request))
             return try DaemonRPC.decode(Data.self, from: data)
         }
-        self.init(projectID: engine.location.id, service: service)
+        self.init(service: service)
     }
 
-    init(projectID: String, service: ManagementMobile) {
+    init(service: ManagementMobile) {
         send = { action in
-            let command = MobileCommand(projectID: projectID, action: action)
+            let command = MobileCommand(action: action)
             let data = try await service.handle(DaemonRPC.encode(command))
             return try DaemonRPC.decode(MobileResult.self, from: data)
         }
@@ -85,13 +88,16 @@ public struct MobileClient: Sendable {
         return status
     }
 
-    public func issuePairing(duration: MobileSessionDuration = .twelveHours) async throws -> MobilePairing {
+    public func issuePairing(duration: MobileSessionDuration = .sevenDays) async throws -> MobilePairing {
         guard case .pairing(let pairing) = try await send(.issuePairing(duration: duration)) else { throw MobileHTTPError.unavailable }
         return pairing
     }
 
     public func cancelPairing() async throws { _ = try await send(.cancelPairing) }
     public func revoke(_ id: UUID) async throws { _ = try await send(.revoke(id)) }
+    public func setTerminal(_ enabled: Bool, for deviceID: UUID) async throws {
+        _ = try await send(.setTerminal(enabled, deviceID: deviceID))
+    }
     public func stop() async throws { _ = try await send(.stop) }
 }
 
@@ -100,7 +106,7 @@ final class ManagementMobile {
     typealias Host = @Sendable (HostMobileRequest) async throws -> Data
 
     @MainActor private final class Listener {
-        let server = MobileServer()
+        let server: MobileServer
         let origin: String
         let localPort: UInt16?
         let approvals: Bool
@@ -109,12 +115,13 @@ final class ManagementMobile {
         var authorities = [ForwardedMobileSession]()
         var issuing: UUID?
 
-        init(project: String, origin: String, localPort: UInt16?, approvals: Bool, host: @escaping Host) {
+        init(support: URL, origin: String, localPort: UInt16?, approvals: Bool, host: @escaping Host) {
+            server = MobileServer(support: support)
             self.origin = origin
             self.localPort = localPort
             self.approvals = approvals
             let id = UUID()
-            send = { try await host(HostMobileRequest(projectID: project, listener: id, action: $0)) }
+            send = { try await host(HostMobileRequest(listener: id, action: $0)) }
         }
 
         var status: MobileStatus {
@@ -129,11 +136,13 @@ final class ManagementMobile {
         }
     }
 
-    private var listeners = [String: Listener]()
+    private var active: Listener?
+    private let support: URL
     private let host: Host
     private var stopping = false
 
-    init(host: @escaping Host = { try await DaemonRPC.call(.host, "mobile.session", $0) }) {
+    init(support: URL = .applicationSupportDirectory, host: @escaping Host = { try await DaemonRPC.call(.host, "mobile.session", $0) }) {
+        self.support = support
         self.host = host
     }
 
@@ -144,52 +153,51 @@ final class ManagementMobile {
 
     private func perform(_ command: MobileCommand) async throws -> MobileResult {
         guard !stopping else { throw CancellationError() }
-        let project = command.projectID
         switch command.action {
         case .start(let origin, let port, let certificate, let approvals):
-            guard listeners[project] == nil else { throw ConductorError("Mobile access is already starting or running.") }
+            guard active == nil else { throw ConductorError("Mobile access is already starting or running.") }
             let identity = try certificate.map(Self.identity)
             let origin = try MobileServer.normalizedOrigin(origin)
-            let listener = Listener(project: project, origin: origin, localPort: identity == nil ? port : nil,
+            let listener = Listener(support: support, origin: origin, localPort: identity == nil ? port : nil,
                                     approvals: approvals, host: host)
-            listeners[project] = listener
+            active = listener
             do {
                 _ = try await listener.send(.begin(approvals: approvals))
-                guard listeners[project] === listener else { throw CancellationError() }
+                guard active === listener else { throw CancellationError() }
                 try await listener.server.listen(origin: origin, port: port, identity: identity)
-                try await validate(listener, project: project)
-                // Keep checking the project authority after the GUI detaches.
+                try await validate(listener)
+                // Keep checking the host lease after the GUI detaches.
                 listener.monitor = Task { [weak self, weak listener] in
                     while !Task.isCancelled {
                         do {
                             try await Task.sleep(for: .seconds(3))
                             guard let self, let listener else { return }
-                            try await self.validate(listener, project: project)
+                            try await self.validate(listener)
                         } catch { return }
                     }
                 }
                 return .status(listener.status)
             } catch {
-                await close(listener, project: project)
+                await close(listener)
                 throw error
             }
         case .status:
-            guard let listener = listeners[project], listener.monitor != nil else { return .status(.stopped) }
-            do { try await validate(listener, project: project) }
+            guard let listener = active, listener.monitor != nil else { return .status(.stopped) }
+            do { try await validate(listener) }
             catch { return .status(.stopped) }
             return .status(listener.status)
         case .issuePairing(let duration):
-            guard let listener = listeners[project], listener.server.isRunning, listener.issuing == nil else {
+            guard let listener = active, listener.server.isRunning, listener.issuing == nil else {
                 throw ConductorError("Start mobile control before pairing a phone.")
             }
             let session = ForwardedMobileSession(send: listener.send)
             listener.issuing = session.id
             defer { if listener.issuing == session.id { listener.issuing = nil } }
             do {
-                try await validate(listener, project: project)
+                try await validate(listener)
                 _ = try await listener.send(.issue(session.id))
-                guard listeners[project] === listener, listener.issuing == session.id else { throw CancellationError() }
-                let pairing = try listener.server.issuePairing(for: session, duration: duration ?? .twelveHours)
+                guard active === listener, listener.issuing == session.id else { throw CancellationError() }
+                let pairing = try listener.server.issuePairing(for: session, duration: duration ?? .sevenDays)
                 listener.authorities.append(session)
                 await listener.flushRevocations()
                 return .pairing(pairing)
@@ -199,59 +207,63 @@ final class ManagementMobile {
                 throw error
             }
         case .cancelPairing:
-            if let listener = listeners[project] {
+            if let listener = active {
                 listener.issuing = nil
                 listener.server.cancelPairing()
                 await listener.flushRevocations()
             }
         case .revoke(let id):
-            if let listener = listeners[project] {
+            if let listener = active {
                 listener.server.revoke(id)
                 await listener.flushRevocations()
             }
+        case .setTerminal(let enabled, let id):
+            // Apply in order on the management actor. In particular, never
+            // suspend a grant across a later revocation, or wait for a
+            // project host round trip before stopping a terminal.
+            guard let listener = active else { throw MobileHTTPError.unavailable }
+            try listener.server.setTerminal(enabled, for: id)
         case .stop:
-            if let listener = listeners[project] { await close(listener, project: project) }
+            if let listener = active { await close(listener) }
         }
         return .ok
     }
 
-    private func validate(_ listener: Listener, project: String) async throws {
+    private func validate(_ listener: Listener) async throws {
         do {
             _ = try await listener.send(.validate)
-            guard listeners[project] === listener, listener.server.isRunning else {
+            guard active === listener, listener.server.isRunning else {
                 throw ConductorError("The mobile listener stopped.")
             }
         } catch {
-            await close(listener, project: project)
+            await close(listener)
             throw error
         }
     }
 
-    private func close(_ listener: Listener, project: String) async {
-        if listeners[project] === listener { listeners[project] = nil }
+    private func close(_ listener: Listener) async {
+        if active === listener { active = nil }
         listener.monitor?.cancel()
         listener.server.stop()
         if !stopping { _ = try? await listener.send(.stop) }
     }
 
     func cancelPairings() async {
-        let active = Array(listeners.values)
-        for listener in active {
-            listener.issuing = nil
-            listener.server.cancelPairing()
-        }
-        for listener in active { await listener.flushRevocations() }
+        guard let listener = active else { return }
+        listener.issuing = nil
+        listener.server.cancelPairing()
+        await listener.flushRevocations()
     }
 
     func stop() {
         stopping = true
-        for listener in listeners.values {
+        if let listener = active {
             listener.monitor?.cancel()
             // On host loss all sessions are already gone on the other end.
             for session in listener.authorities { session.abandon() }
             listener.server.stop()
         }
-        listeners.removeAll()
+        active = nil
     }
 
     private static func identity(_ bytes: Data) throws -> SecIdentity {

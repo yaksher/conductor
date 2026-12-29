@@ -18,7 +18,7 @@
 <body>
   <main id="start">
     <div class="brand"><img src="/icon-180.png" width="34" height="34" alt="">Conductor</div>
-    <div id="connecting" role="status">Connecting to your Mac…</div>
+    <div id="connecting" role="status">Connecting to Conductor…</div>
     <noscript>Enable JavaScript and reopen this page to pair your phone.</noscript>
     <form id="pair" hidden autocomplete="off">
       <div class="devices" aria-hidden="true">
@@ -32,7 +32,7 @@
         </svg>
         <img src="/icon-180.png" width="45" height="45" alt="">
       </div>
-      <h1>Pair with your Mac</h1>
+      <h1>Pair with Conductor</h1>
       <p>Open Mobile Control in Conductor on your Mac. Enter the code shown there within five minutes.</p>
       <label for="name">Device name</label>
       <input id="name" maxlength="64" required value="My phone" enterkeyhint="next">
@@ -40,16 +40,27 @@
       <input id="code" required placeholder="Paste or type your code" autocapitalize="characters" spellcheck="false" autocorrect="off" autocomplete="off" enterkeyhint="go" maxlength="64">
       <p id="pair-error" class="error" role="alert" hidden></p>
       <button class="primary" id="pair-button">Pair phone</button>
-      <small>Only pair with a Mac you trust. This phone can read project chats and direct agents.</small>
+      <small>Pair only with a Conductor app you trust. This browser can read chats and direct agents in all current and future projects hosted by this Conductor app.</small>
     </form>
+    <section id="projects" hidden>
+      <h1>Choose a project</h1>
+      <p>Projects hosted by this Conductor app</p>
+      <div id="choices"></div>
+      <button id="reload-projects">Refresh projects</button>
+      <button id="disconnect" class="error">Disconnect this phone</button>
+    </section>
     <button id="retry" class="primary" hidden>Try again</button>
+    <button id="other-project" hidden>Choose another project</button>
   </main>
 
   <main id="workspace" hidden>
     <header>
       <img id="mark" src="/icon-180.png" width="34" height="34" alt="">
       <button id="back" class="icon" aria-label="Back to chats" hidden></button>
-      <div class="grow"><strong id="project"></strong><small id="subtitle"></small></div>
+      <button id="switch" class="grow" aria-label="Switch project">
+        <span class="grow"><strong id="project"></strong><small id="subtitle"></small></span>
+        <span aria-hidden="true">⌄</span>
+      </button>
       <button id="controls" class="icon" aria-label="Chat controls" hidden></button>
       <button id="connection" aria-label="Connection settings"></button>
     </header>
