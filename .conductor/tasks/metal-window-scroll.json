@@ -1,0 +1,14 @@
+{
+  "createdAt" : "2026-12-29T19:44:55.394Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Main and side chat histories, human split conversations and thread sidebar. Preserve window controls and interaction. Verify GPU renders and signed Metal build.",
+  "id" : "metal-window-scroll",
+  "labels" : [
+
+  ],
+  "status" : "todo",
+  "title" : "Show Metal scroll position and remove visible window title bar",
+  "updatedAt" : "2026-12-29T19:44:55.396Z"
+}
