@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-14694865-6c6",
   "createdAt" : "2026-12-29T17:05:00.881Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "metal-experiment",
   "status" : "todo",
   "title" : "Metal actions",
-  "updatedAt" : "2026-12-29T17:05:00.883Z"
+  "updatedAt" : "2026-12-29T17:05:06.423Z"
 }
