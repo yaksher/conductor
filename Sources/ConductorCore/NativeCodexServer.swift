@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import os
+import Security
 
 /// Process-lifetime image. Rust runtime threads may outlive a connection.
 struct NativeCodexLibrary: Sendable {
@@ -8,6 +9,17 @@ struct NativeCodexLibrary: Sendable {
     let send: @convention(c) (UInt64, UnsafePointer<UInt8>?, Int) -> Int32
     let recv: @convention(c) (UInt64, UnsafeMutablePointer<UInt8>?, Int, UnsafeMutablePointer<Int>, UInt32) -> Int32
     let close: @convention(c) (UInt64) -> Int32
+
+    let waitForExit: @convention(c) (UInt64, UInt32) -> Int32
+
+    private static func signedFile(_ url: URL) -> Bool {
+        var code: SecStaticCode?
+        let flags = SecCSFlags(rawValue: 0)
+        guard url.resolvingSymlinksInPath().path == url.path,
+              (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
+              SecStaticCodeCreateWithPath(url as CFURL, flags, &code) == errSecSuccess, let code else { return false }
+        return SecStaticCodeCheckValidity(code, flags, nil) == errSecSuccess
+    }
 
     static let bundled = Result {
         var size: UInt32 = 0
@@ -30,10 +42,11 @@ struct NativeCodexLibrary: Sendable {
         let mac = executable.resolvingSymlinksInPath().deletingLastPathComponent()
         let contents = mac.deletingLastPathComponent()
         let file = contents.appendingPathComponent("Frameworks/libconductor_codex.dylib")
+        let helper = file.deletingLastPathComponent().appendingPathComponent("conductor-codex-helper")
         guard mac.lastPathComponent == "MacOS", contents.lastPathComponent == "Contents",
               contents.deletingLastPathComponent().pathExtension == "app",
-              file.resolvingSymlinksInPath().path == file.path,
-              (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
+              Self.signedFile(file), Self.signedFile(helper),
+              FileManager.default.isExecutableFile(atPath: helper.path),
               let image = dlopen(file.path, RTLD_LOCAL | RTLD_NOW | RTLD_FIRST) else { throw Self.unavailable }
 
         func symbol<T>(_ name: String) throws -> T {
@@ -46,6 +59,7 @@ struct NativeCodexLibrary: Sendable {
         send = try symbol("send")
         recv = try symbol("recv")
         close = try symbol("close")
+        waitForExit = try symbol("wait_for_exit")
     }
 }
 

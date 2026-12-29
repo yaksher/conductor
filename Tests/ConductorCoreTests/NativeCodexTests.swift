@@ -22,6 +22,8 @@ final class NativeCodexTests: XCTestCase {
         try compiler.run()
         compiler.waitUntilExit()
         XCTAssertEqual(compiler.terminationStatus, 0)
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"),
+            to: library.deletingLastPathComponent().appendingPathComponent("conductor-codex-helper"))
         return executable
     }
 
@@ -55,6 +57,14 @@ final class NativeCodexTests: XCTestCase {
         let file = valid.deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Frameworks/libconductor_codex.dylib")
         let outside = valid.deletingLastPathComponent().appendingPathComponent("external")
+        let helper = file.deletingLastPathComponent().appendingPathComponent("conductor-codex-helper")
+        try FileManager.default.removeItem(at: helper)
+        XCTAssertThrowsError(try NativeCodexLibrary(executable: valid, environment: [:]))
+        let signed = URL(fileURLWithPath: "/usr/bin/true")
+        try FileManager.default.createSymbolicLink(at: helper, withDestinationURL: signed)
+        XCTAssertThrowsError(try NativeCodexLibrary(executable: valid, environment: [:]))
+        try FileManager.default.removeItem(at: helper)
+        try FileManager.default.copyItem(at: signed, to: helper)
         try FileManager.default.moveItem(at: file, to: outside)
         try FileManager.default.createSymbolicLink(at: file, withDestinationURL: outside)
         XCTAssertThrowsError(try NativeCodexLibrary(executable: valid, environment: ["PATH": outside.path]))
@@ -252,6 +262,10 @@ final class NativeCodexTests: XCTestCase {
         locks[i] = [NSCondition new];
         queues[i] = [NSMutableArray new];
         return i;
+    }
+    int32_t conductor_codex_wait_for_exit(uint64_t i, uint32_t timeout) {
+        [NSThread sleepForTimeInterval:0.1];
+        return 0;
     }
     int32_t conductor_codex_close(uint64_t i) {
         [locks[i] lock]; closed[i] = YES; [locks[i] broadcast]; [locks[i] unlock];
