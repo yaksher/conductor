@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T17:34:46.913Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P0. Handle malformed, timed out or cancelled acknowledgments with transport still alive. Ensure pending turns cannot continue or get reused on resume. Prevent replay, cover known and unknown turn IDs, late notifications and unrelated sessions.",
+  "id" : "rust-quarantine",
+  "labels" : [
+
+  ],
+  "parentID" : "rust-agents",
+  "status" : "todo",
+  "title" : "Retire native threads after ambiguous delivery before resuming",
+  "updatedAt" : "2026-12-29T17:34:46.914Z"
+}
