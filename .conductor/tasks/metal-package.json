@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-14c9832f-d53",
   "createdAt" : "2026-12-29T17:05:00.881Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "metal-experiment",
   "status" : "todo",
   "title" : "Metal packaging",
-  "updatedAt" : "2026-12-29T17:05:00.883Z"
+  "updatedAt" : "2026-12-29T17:05:07.894Z"
 }
