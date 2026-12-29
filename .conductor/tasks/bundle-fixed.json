@@ -13,7 +13,7 @@
 
   ],
   "parentID" : "restore-apps",
-  "status" : "todo",
+  "status" : "inProgress",
   "title" : "P0 Integrate and verify both signed builds in fresh output",
-  "updatedAt" : "2026-12-29T20:49:14.582Z"
+  "updatedAt" : "2026-12-29T20:49:14.706Z"
 }
