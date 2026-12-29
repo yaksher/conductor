@@ -3,6 +3,9 @@ import ConductorCore
 
 @MainActor final class MetalChat {
     let mentions = MetalMentionPicker()
+    var approvalCard: MetalApprovalCard?
+    var reviewing = Set<UUID>()
+    var responded = Set<UUID>()
     var reply: ReplyReference?
     var expanded: String?
     var offset = 0
@@ -24,7 +27,13 @@ import ConductorCore
 extension Surface {
     func drawChat(_ rect: Rect) {
         let visible = displayed(current)
-        let pending = snapshot.approvals.first { $0.agentID == selected }
+        let pending = sample || preview ? nil : snapshot.approvals.first { $0.agentID == selected }
+        if chatState.approvalCard?.pending != pending {
+            chatState.approvalCard = pending.map(MetalApprovalCard.init)
+        }
+        if !chatState.responded.isEmpty {
+            chatState.responded.formIntersection(snapshot.approvals.map(\.lifetimeID))
+        }
         let fresh = editable && items.items.isEmpty && visible.run == nil && pending == nil && current.failure == nil
         let width = min(fresh ? 704 : 770, max(1,rect.width-52))
         let x = floor(rect.midX-width/2)
@@ -40,7 +49,6 @@ extension Surface {
                 let title = current.failure.map { "Retry  ·  " + $0 } ?? "Resume  ·  Thread paused"
                 alerts.append((title, snapshot.connection == .ready && !snapshot.state.paused ? .chat(.resume) : .ignore))
             }
-            if let pending { alerts.append(("Review request  ·  " + pending.request.title,.chat(.review(pending)))) }
             if snapshot.connection != .ready { alerts.append((connectionInfo + "  ·  Account and connection",.retry)) }
         }
         let queue = !sample && !preview ? visible.queue : []
@@ -49,7 +57,9 @@ extension Surface {
         let alertHeight = CGFloat(alerts.count)*41 + (queue.isEmpty ? 0 : CGFloat(rows+1)*29)
         let reply = chatState.reply.flatMap { $0.canDisplay(in: selected) ? $0 : nil }
         let attachments: CGFloat = (files.isEmpty ? 0 : 57) + (reply == nil ? 0 : 48) + (chatState.pendingAttachments ? 23 : 0)
-        let editor = editable ? min(editorHeight(), max(45,rect.height-attachments-alertHeight-148-suggestions)) : 0
+        let reviewSpace: CGFloat = pending == nil ? 0 : 136
+        let available = rect.height - attachments - alertHeight - 148 - suggestions - reviewSpace
+        let editor = editable ? min(editorHeight(), max(45, available)) : 0
         let composerHeight: CGFloat = editable ? editor+63+attachments : 36
         let welcomeHeight: CGFloat = conductor ? 100 : 106
         let stack = welcomeHeight+26+alertHeight+composerHeight+suggestions+15
@@ -76,6 +86,10 @@ extension Surface {
         if !queue.isEmpty {
             bottom -= CGFloat(rows+1)*29
             drawQueue(queue, rows:rows, x:x, y:bottom, width:width)
+        }
+        if let card = chatState.approvalCard {
+            let room = bottom - rect.minY - CGFloat(alerts.count) * 41 - 12
+            bottom -= drawApproval(card, x: x, bottom: bottom - 9, width: width, available: room) + 9
         }
         for (title,action) in alerts.reversed() {
             bottom -= 41

@@ -3,6 +3,7 @@ import ConductorCore
 
 enum MetalChatAction {
     case rich(MetalRichAction), review(PendingApproval), fresh, resume, cancelReply
+    case approval(MetalApprovalCard, MetalApprovalAction)
     case moveMention(MetalMentionPicker, Int)
     case context, mention, choose(MetalMentionPicker, Int), remove(URL), toggleQueue, queuePage(Int)
     case editQueued(String), removeQueued(String)
@@ -15,6 +16,11 @@ extension Desktop {
     func handleChat(_ action: MetalChatAction) {
         switch action {
         case .rich(let action): handleRich(action)
+        case .approval(let card, let choice):
+            guard let engine, view.chatState.approvalCard === card, view.editable,
+                  view.snapshot.approvals.first(where: { $0.agentID == view.selected }) == card.pending,
+                  card.actions.contains(choice) else { return }
+            review(card.pending, engine: engine, inline: choice)
         case .review(let request):
             guard request.agentID == view.selected,
                   view.snapshot.approvals.contains(where: { $0.lifetimeID == request.lifetimeID }) else { return }

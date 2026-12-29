@@ -11,6 +11,21 @@ import ConductorCore
         weak var owner: Dialog?
         override func cancelOperation(_ sender: Any?) { owner?.choose(nil) }
         override func performClose(_ sender: Any?) { owner?.choose(nil) }
+
+        override func performKeyEquivalent(with event: NSEvent) -> Bool {
+            // AppKit moves Return from the button to the window's default
+            // cell. Single-line field editors sometimes consume it first.
+            if event.charactersIgnoringModifiers == "\r",
+               event.modifierFlags.intersection([.shift, .control, .option, .command]).isEmpty,
+               let button = owner?.buttons.first, button.tag == 0, button.isEnabled,
+               defaultButtonCell === button.cell, let editor = firstResponder as? NSTextView,
+               editor.isFieldEditor, !editor.hasMarkedText(),
+               let field = editor.delegate as? NSTextField, field.action == nil {
+                button.performClick(nil)
+                return true
+            }
+            return super.performKeyEquivalent(with: event)
+        }
     }
 
     private let body = Document()

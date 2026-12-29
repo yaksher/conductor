@@ -17,14 +17,24 @@ func reviewText(_ text: String) -> String {
 }
 
 extension Desktop {
-    func review(_ pending: PendingApproval, engine: ProjectEngine) {
-        run { [self] in try await reviewPending(pending, engine: engine) }
+    func review(_ pending: PendingApproval, engine: ProjectEngine, inline: MetalApprovalAction? = nil) {
+        let state = view.chatState
+        run { [self] in
+            guard view.chatState === state, !state.responded.contains(pending.lifetimeID),
+                  state.reviewing.insert(pending.lifetimeID).inserted else { return }
+            view.refresh()
+            defer { state.reviewing.remove(pending.lifetimeID); view.refresh() }
+            try await reviewPending(pending, engine: engine, state: state, inline: inline)
+        }
     }
 
-    private func reviewPending(_ pending: PendingApproval, engine: ProjectEngine) async throws {
+    private func reviewPending(_ pending: PendingApproval, engine: ProjectEngine, state: MetalChat,
+                               inline: MetalApprovalAction?) async throws {
         func current() -> Bool {
-            self.engine === engine && !view.loading && view.canControl && view.selected == pending.agentID &&
-                view.snapshot.approvals.contains(pending) && activeAgents.contains { $0.id == pending.agentID }
+            self.engine === engine && view.chatState === state && !view.loading && view.canControl &&
+                view.selected == pending.agentID && view.snapshot.approvals.contains(pending) &&
+                activeAgents.contains { $0.id == pending.agentID } &&
+                (inline == nil || (view.editable && view.snapshot.approvals.first { $0.agentID == view.selected } == pending))
         }
         func verify() async throws {
             guard current(), await engine.snapshot().approvals.contains(pending), current() else {
@@ -34,6 +44,62 @@ extension Desktop {
         guard current() else { return }
         let request = pending.request
         let agent = view.snapshot.state.agents[pending.agentID]?.path ?? pending.agentID
+        func ask(chooseModel: Bool) async throws -> Bool {
+            guard request.canAskAboutCommand else { return false }
+            var selection: ModelSelection?
+            if chooseModel {
+                let ask = Dialog("Ask about this command", icon: "bubble.left.and.text.bubble.right")
+                let fields = ActionModelFields(ask, models: view.snapshot.models, fallback: "Project default")
+                guard await ask.decision(["Ask subagent"], parent: window, close: "Back") == 0 else { return false }
+                if fields.selection != .init() { selection = fields.selection }
+            }
+            let side = view.sideChat
+            try await verify()
+            let filtered = pending.agentID == Agent.mainID && view.filtered
+            let id = try await engine.askAboutCommand(pending, selection: selection, forUserOnly: filtered)
+            if current(), side === view.sideChat { view.action?(.sideChat(.show(id))) }
+            return true
+        }
+
+        func confirmed(_ option: Approval.Option) async -> Bool {
+            let warning: String
+            let action: String
+            switch option.effect {
+            case .once, .decline: return true
+            case .rule:
+                warning = "This saves a policy for future requests."
+                action = "Save Rule"
+            case .session:
+                warning = "This allows matching requests for the rest of the session."
+                action = "Allow for Session"
+            case .cancel:
+                warning = "This cancels the request and may stop the current turn."
+                action = option.title
+            }
+            let confirm = Dialog(option.title, warning, icon: request.reviewIcon)
+            confirm.label(reviewText(agent))
+            if let scope = option.detail { confirm.code(scope) }
+            if let destination = request.reviewDestination { confirm.code(destination) }
+            confirm.code(option.response.pretty)
+            return await confirm.decision([action], parent: window, close: "Back") == 0
+        }
+
+        func send(_ response: JSONValue, url: URL? = nil) async throws {
+            try await verify()
+            if let url, !NSWorkspace.shared.open(url) { throw ConductorError("Couldn’t open the browser.") }
+            try await engine.respond(pending.id, result: response, lifetimeID: pending.lifetimeID)
+            state.responded.insert(pending.lifetimeID)
+        }
+
+        if let inline {
+            switch inline {
+            case .ask(let chooseModel): _ = try await ask(chooseModel: chooseModel)
+            case .respond(let option):
+                guard request.options.contains(option), await confirmed(option) else { return }
+                try await send(option.response)
+            }
+            return
+        }
         let dialog = Dialog(reviewText(request.title), reviewText(agent), icon: request.reviewIcon, width: 560)
         dialog.reviewDetails(request)
 
@@ -110,19 +176,8 @@ extension Desktop {
         while current(), let action = await dialog.decision(actions, parent: window) {
             guard current() else { throw ConductorError("This request has expired.") }
             if action != 0 {
-                var selection: ModelSelection?
-                if action == 2 {
-                    let ask = Dialog("Ask about this command", icon: "bubble.left.and.text.bubble.right")
-                    let fields = ActionModelFields(ask, models: view.snapshot.models, fallback: "Project default")
-                    guard await ask.decision(["Ask subagent"], parent: window, close: "Back") == 0 else { continue }
-                    if fields.selection != .init() { selection = fields.selection }
-                }
-                let state = view.sideChat
-                try await verify()
-                let filtered = pending.agentID == Agent.mainID && view.filtered
-                let id = try await engine.askAboutCommand(pending, selection: selection, forUserOnly: filtered)
-                if current(), state === view.sideChat { view.action?(.sideChat(.show(id))) }
-                return
+                if try await ask(chooseModel: action == 2) { return }
+                continue
             }
             let index = decision.indexOfSelectedItem - 1
             guard labels.indices.contains(index) else { continue }
@@ -131,16 +186,7 @@ extension Desktop {
             if options.indices.contains(index) {
                 let option = options[index]
                 response = option.response
-                if option.effect == .session || option.effect == .rule {
-                    let warning = option.effect == .rule
-                        ? "This saves a policy for future requests."
-                        : "This allows matching requests for the rest of the session."
-                    let confirm = Dialog(option.title, warning)
-                    confirm.text(reviewText([agent, option.detail ?? request.reviewDestination, response.pretty]
-                        .compactMap { $0 }.joined(separator: "\n\n")))
-                    let action = option.effect == .rule ? "Save Rule" : "Allow for Session"
-                    guard await confirm.decision([action], parent: window, close: "Back") == 0 else { continue }
-                }
+                guard await confirmed(option) else { continue }
             } else {
                 guard let result = submit?() else { continue }
                 if request.kind == .permissions {
@@ -151,9 +197,7 @@ extension Desktop {
                 response = result
                 url = request.elicitationURL
             }
-            try await verify()
-            if let url, !NSWorkspace.shared.open(url) { throw ConductorError("Couldn’t open the browser.") }
-            try await engine.respond(pending.id, result: response, lifetimeID: pending.lifetimeID)
+            try await send(response, url: url)
             return
         }
     }
