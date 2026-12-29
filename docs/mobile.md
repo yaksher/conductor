@@ -2,13 +2,13 @@
 
 Use the [native iOS app](#build-the-ios-app) or a current phone browser. Both connect directly to the Mac or through your HTTPS proxy. They use the Mac’s existing Codex account, permissions and allowance. Keep the Mac awake and reachable. Keep Conductor open or enable [Run Conductor in the background](daemons.md).
 
-**Pair only a device you trust with every project in this edition.** Open **Conductor → Mobile Control…** on the Mac and check the edition shown. Mobile control starts off. To start it, consent to phone control of all current and future projects hosted by this installation, including hidden and background projects. Selecting a project on the phone only changes the view. Phones can read chats and board posts, change tickets, send instructions and interrupt work. Instructions can cause changes through full-access workers.
+**Pair only a device you trust with every project in this edition.** On the Mac, open **Conductor → Mobile Control…** in Standard or **File → Mobile Control…** in Metal. Check the edition shown. Mobile control starts off. To start it, consent to phone control of all current and future projects hosted by this installation, including hidden and background projects. Selecting a project on the phone only changes the view. Phones can read chats and board posts, change tickets, send instructions and interrupt work. Instructions can cause changes through full-access workers.
 
 Leave command approvals off to keep reviews on the Mac. Enabling them lets every paired phone approve or decline eligible one-time commands during this run. File edits and other permission prompts stay on the Mac. Stop and restart mobile control to change this choice. [Terminal](#use-terminal-on-ios) requires separate consent and bypasses command approvals.
 
 ## Choose an HTTPS address
 
-Use a dedicated hostname for each edition, with no other apps on that host. For example, give Standard `https://standard.example.org` and Metal `https://metal.example.org`, with separate local listener ports. **Changing only the port leaves browser cookies shared** ([RFC 6265 §8.5](https://www.rfc-editor.org/rfc/rfc6265.html#section-8.5)). Pair each edition separately. If Serve gives you one hostname, reserve it for one edition.
+Use a dedicated hostname for each edition, with no other apps on that host. For example, give Standard `https://standard.example.org` and Metal `https://metal.example.org`, with separate local listener ports. **Changing only the port leaves browser cookies shared** ([RFC 6265 §8.5](https://www.rfc-editor.org/rfc/rfc6265.html#section-8.5)). Conductor blocks simultaneous use of the same HTTPS hostname by both editions under one Mac user. Choose a different hostname and pair each edition separately. If Serve gives you one hostname, reserve it for one edition.
 
 Enter the HTTPS origin, including any nonstandard port, without a path, credentials, query or fragment. The phone uses standard TLS certificate validation. Use a trusted chain and a certificate matching the address. Never bypass a trust warning. A pairing code does not authenticate the server.
 

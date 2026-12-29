@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 import Network
@@ -5,33 +6,34 @@ import Security
 
 /// A stable inode shared by every installation of this app edition for the user.
 final class MobileListenerLock {
-    enum Family: String {
-        case desktop = "local.conductor.desktop"
-        case metal = "local.conductor.metal"
-
-        static func installed() throws -> Self {
-            guard let app = ConductorInstallation.appURL else { return .desktop }
-            let bundle = Bundle(url: app)
-            return try identify(id: bundle?.bundleIdentifier,
-                                executable: bundle?.object(forInfoDictionaryKey: "CFBundleExecutable") as? String)
+    static func family(enclosing app: URL?) throws -> ConductorInstallation.Family {
+        guard let app else { return ConductorInstallation.frontend }
+        guard let family = ConductorInstallation.Family.enclosing(app) else {
+            throw ConductorError("Could not identify the Conductor edition for Mobile Control.")
         }
-
-        static func identify(id: String?, executable: String?) throws -> Self {
-            switch (id, executable) {
-            case (desktop.rawValue, "Conductor"): return .desktop
-            case (metal.rawValue, "ConductorMetal"): return .metal
-            default: throw ConductorError("Could not identify the Conductor edition for Mobile Control.")
-            }
-        }
+        return family
     }
 
     private let descriptor: Int32
 
     convenience init(support: URL) throws {
-        try self.init(support: support, family: Family.installed())
+        try self.init(support: support, family: Self.family(enclosing: ConductorInstallation.appURL))
     }
 
-    init(support: URL, family: Family) throws {
+    convenience init(support: URL, family: ConductorInstallation.Family) throws {
+        try self.init(support: support, key: family.rawValue,
+                      conflict: "Another Conductor installation of this edition is serving phones. Stop Mobile Control in that app, then try again.")
+    }
+
+    // Browser cookies are host-only, but shared by all ports on that host.
+    // Hash the canonical host to keep the filename private and within NAME_MAX.
+    convenience init(support: URL, origin: MobileOrigin) throws {
+        let digest = SHA256.hash(data: Data(origin.host.utf8)).map { String(format: "%02x", $0) }.joined()
+        try self.init(support: support, key: "host." + digest,
+                      conflict: "Another edition is using this HTTPS hostname. Choose a different hostname to keep browser cookies separate. Changing the port alone won’t work.")
+    }
+
+    private init(support: URL, key: String, conflict: String) throws {
         let failure = ConductorError("Could not secure the Mobile Control lock. Check Conductor’s Application Support permissions.")
         let directory = support.appending(path: "Conductor", directoryHint: .isDirectory)
         do {
@@ -43,7 +45,7 @@ final class MobileListenerLock {
         defer { Darwin.close(parent) }
         var info = stat()
         guard fstat(parent, &info) == 0, info.st_uid == geteuid(), info.st_mode & 0o022 == 0 else { throw failure }
-        let fd = openat(parent, family.rawValue + ".MobileListener.lock", O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, 0o600)
+        let fd = openat(parent, key + ".MobileListener.lock", O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, 0o600)
         guard fd >= 0 else { throw failure }
         guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
               info.st_uid == geteuid(), info.st_mode & 0o7777 == 0o600, info.st_nlink == 1 else {
@@ -53,9 +55,7 @@ final class MobileListenerLock {
         guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
             let busy = errno == EWOULDBLOCK
             Darwin.close(fd)
-            if busy {
-                throw ConductorError("Another Conductor installation of this edition is serving phones. Stop Mobile Control in that app, then try again.")
-            }
+            if busy { throw ConductorError(conflict) }
             throw failure
         }
         descriptor = fd
@@ -69,7 +69,7 @@ final class MobileListenerLock {
 @MainActor
 public final class MobileServer {
     private let support: URL
-    private var lease: MobileListenerLock?
+    private var lease: (edition: MobileListenerLock, host: MobileListenerLock)?
     private var listener: NWListener?
     private var starting: CheckedContinuation<Void, Error>?
     private var connections = [ObjectIdentifier: MobileConnection]()
@@ -115,7 +115,7 @@ public final class MobileServer {
         }
         // In proxy mode the loopback endpoint already specifies the port.
         let server = try NWListener(using: parameters, on: identity == nil ? .any : localPort)
-        lease = try MobileListenerLock(support: support)
+        lease = try (MobileListenerLock(support: support), MobileListenerLock(support: support, origin: endpoint))
         listener = server
         sessions = MobileSessions(makeSession: makeSession)
         let proxy = identity == nil
@@ -204,14 +204,19 @@ public final class MobileServer {
         try sessions.setTerminal(enabled, for: deviceID)
     }
 
+    static func tlsTrust(_ certificate: SecCertificate, origin: MobileOrigin) throws -> SecTrust {
+        let host = origin.host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        var trust: SecTrust?
+        guard SecTrustCreateWithCertificates(certificate, SecPolicyCreateSSL(true, host as CFString), &trust) == errSecSuccess,
+              let trust, SecTrustSetNetworkFetchAllowed(trust, false) == errSecSuccess
+        else { throw ConductorError("Could not prepare the TLS server certificate for verification.") }
+        return trust
+    }
+
     private static func tlsParameters(_ identity: SecIdentity, origin: MobileOrigin) throws -> NWParameters {
         var certificate: SecCertificate?
-        var trust: SecTrust?
-        let host = URLComponents(string: origin.value)?.host?.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-        guard let host, SecIdentityCopyCertificate(identity, &certificate) == errSecSuccess, let certificate,
-              SecTrustCreateWithCertificates(certificate, SecPolicyCreateSSL(true, host as CFString), &trust) == errSecSuccess,
-              let trust, SecTrustSetNetworkFetchAllowed(trust, false) == errSecSuccess,
-              SecTrustEvaluateWithError(trust, nil),
+        guard SecIdentityCopyCertificate(identity, &certificate) == errSecSuccess, let certificate,
+              let trust = try? tlsTrust(certificate, origin: origin), SecTrustEvaluateWithError(trust, nil),
               let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
               let local = sec_identity_create_with_certificates(identity, Array(chain.dropFirst().dropLast()) as CFArray)
         else { throw ConductorError("Choose a trusted TLS server identity matching the HTTPS address.") }

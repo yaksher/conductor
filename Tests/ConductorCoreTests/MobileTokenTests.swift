@@ -191,6 +191,72 @@ final class MobileTokenTests: XCTestCase {
         XCTAssertThrowsError(try sessions.setTerminal(true, for: id))
     }
 
+    func testIndependentEditionsRevokeAndExpireRealNativeShells() async throws {
+        let home = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        // The two management processes each own a limiter and session store.
+        let metal = MobileSessions(limiter: MobileTokenLimiter(now: { [unowned self] in self.instant }), makeSession: nil)
+        defer { sessions.stop(); metal.stop() }
+        let desktopGrant = try JSONDecoder().decode(Grant.self, from: await pair().body)
+        let challenge = try metal.issuePairing(for: Authority(), duration: .twelveHours)
+        let response = try await metal.respond(request("/pair", body: #"{"name":"Fixture","code":"\#(challenge.code)"}"#))
+        let metalGrant = try JSONDecoder().decode(Grant.self, from: response.body)
+        instant += .seconds(1)
+        await reject(request("/projects", desktopGrant.access_token, desktopGrant.deviceID), .unauthorized, on: metal)
+        await reject(request("/projects", metalGrant.access_token, metalGrant.deviceID), .unauthorized)
+        XCTAssertThrowsError(try sessions.setTerminal(true, for: metalGrant.deviceID))
+
+        func startShell(_ store: MobileSessions, _ grant: Grant, _ directory: String) async throws -> Int32 {
+            let root = home.appending(path: directory)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            func call(_ action: MobileTerminalRequest) async throws -> MobileTerminalResponse {
+                let body = String(decoding: try JSONEncoder().encode(action), as: UTF8.self)
+                let req = request("/terminal", grant.access_token, grant.deviceID, body: body)
+                let result = try await store.respond(req)
+                let state = try JSONDecoder().decode(MobileTerminalResponse.self, from: result.body)
+                XCTAssertNil(state.error)
+                XCTAssertFalse(state.closed)
+                return state
+            }
+            await reject(request("/terminal", grant.access_token, grant.deviceID), .forbidden, on: store)
+            try store.setTerminal(true, for: grant.deviceID) { MobileTerminalSession(home: root) }
+            let start = try await call(.init(action: .start, columns: 80, rows: 24))
+            let command = "tty; pwd; echo $HOME; [[ -t 0 && . -ef $HOME ]] && echo $$ > shell.pid\n"
+            var state = try await call(.init(action: .input, sessionID: start.sessionID, sequence: start.sequence,
+                                              offset: start.offset, input: Data(command.utf8)))
+            var output = state.output
+            let file = root.appending(path: "shell.pid")
+            for _ in 0..<150 {
+                if let value = try? String(contentsOf: file), let pid = Int32(value.trimmingCharacters(in: .whitespacesAndNewlines)),
+                   pid > 1, kill(pid, 0) == 0 { return pid }
+                try await Task.sleep(for: .milliseconds(20))
+                state = try await call(.init(action: .poll, sessionID: state.sessionID,
+                                             sequence: state.sequence, offset: state.offset))
+                output.append(state.output)
+            }
+            XCTFail("No interactive shell in the disposable home: " + String(decoding: output, as: UTF8.self))
+            throw ConductorError("No interactive shell in the disposable home")
+        }
+
+        func checkReaped(_ pid: Int32) async throws {
+            for _ in 0..<150 where kill(pid, 0) == 0 { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertEqual(kill(pid, 0), -1)
+            XCTAssertEqual(errno, ESRCH)
+        }
+
+        let first = try await startShell(sessions, desktopGrant, "Standard")
+        let second = try await startShell(metal, metalGrant, "Metal")
+        XCTAssertNotEqual(first, second)
+        sessions.revoke(desktopGrant.deviceID)
+        try await checkReaped(first)
+        XCTAssertEqual(kill(second, 0), 0)
+        XCTAssertTrue(try XCTUnwrap(metal.devices.first).allowsTerminal)
+        instant += .seconds(12 * 3600)
+        XCTAssertTrue(metal.devices.isEmpty)
+        try await checkReaped(second)
+    }
+
     func testTerminalRevocationWhileHandlingRequestAndExpiry() async throws {
         let grant = try JSONDecoder().decode(Grant.self, from: await pair().body)
         let id = grant.deviceID

@@ -221,6 +221,52 @@ extension MetalMobileTests {
         XCTAssertTrue(fixture.events.isEmpty)
     }
 
+    @MainActor func testTerminalDialogRequiresExplicitConsentAndDetachesWithSheet() async throws {
+        _ = NSApplication.shared
+        let fixture = MobileFixture()
+        fixture.running = true
+        let native = try device()
+        fixture.devices = [native]
+        let control = MetalMobileControl(client: fixture, notifications: NotificationCenter())
+        let parent = NSWindow(contentRect: .init(x: 0, y: 0, width: 650, height: 660),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        parent.alphaValue = 0
+        parent.orderFront(nil)
+        defer { control.detach(); parent.orderOut(nil) }
+        await control.refresh()
+        let sheet = MetalMobileSheet(control: control)
+        sheet.present(parent: parent)
+        let panel = try XCTUnwrap(parent.attachedSheet)
+        func prompt() throws -> NSWindow {
+            let rows = try XCTUnwrap(sheet.subviews.compactMap { ($0 as? NSScrollView)?.documentView }.first)
+            let toggle = try XCTUnwrap(rows.subviews.compactMap { $0 as? NSButton }.first { $0.title == "Terminal" })
+            toggle.performClick(nil)
+            XCTAssertEqual(toggle.state, .off)
+            let dialog = try XCTUnwrap(panel.attachedSheet)
+            XCTAssertTrue(dialog.title.contains(native.shortID))
+            XCTAssertNil(dialog.defaultButtonCell)
+            return dialog
+        }
+        func waitUntil(_ done: () -> Bool) async throws {
+            let deadline = ContinuousClock.now + .seconds(3)
+            while !done(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertTrue(done())
+        }
+        for action in ["Cancel", "Allow Terminal"] {
+            let child = try prompt()
+            let buttons = try XCTUnwrap(child.contentView).subviews.compactMap { $0 as? NSButton }
+            XCTAssertTrue(fixture.events.isEmpty)
+            try XCTUnwrap(buttons.first { $0.title == action }).performClick(nil)
+            try await waitUntil { panel.attachedSheet == nil && (action == "Cancel" || !fixture.events.isEmpty) }
+        }
+        XCTAssertEqual(fixture.events, ["terminal-true-\(native.id)"])
+        try await waitUntil { !control.busy }
+        let pending = try prompt()
+        control.detach()
+        try await waitUntil { parent.attachedSheet == nil && pending.sheetParent == nil }
+        XCTAssertEqual(fixture.events, ["terminal-true-\(native.id)"])
+    }
+
     @MainActor func testDeviceListAndBackgroundWarningInAttachedSheet() async throws {
         _ = NSApplication.shared
         let fixture = MobileFixture()

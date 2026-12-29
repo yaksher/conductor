@@ -98,7 +98,7 @@ struct MobileControlSheet: View {
         .alert(item: $terminalRequest) { request in
             Alert(
                 title: Text("Allow full shell access for device \(request.shortID)?"),
-                message: Text("Compare this ID with the one on your phone. This device can run commands as your Mac user, read or delete files, and access data outside Conductor projects without command approval. Access lasts until you turn it off, revoke the device, or its session ends."),
+                message: Text(MobileDevice.terminalWarning),
                 primaryButton: .destructive(Text("Allow Terminal")) { mobile.allowTerminal(request) },
                 secondaryButton: .cancel()
             )
@@ -134,7 +134,7 @@ struct MobileControlSheet: View {
                 Text("Every paired phone could authorize commands on this Mac. Keep this off to review commands here.")
                     .foregroundStyle(consent.approvals ? Color.warn : Color.mutedInk).font(.callout)
             }
-            Text("This controls the Standard edition only. Use a different port and HTTPS address for another edition. Terminal access is off by default and requires separate permission for each paired iOS device.")
+            Text("This controls the Standard edition only. Use a different port and HTTPS hostname for Metal. Terminal access is off by default and requires separate permission for each paired iOS device.")
                 .font(.callout).foregroundStyle(Color.mutedInk)
         }.fixedSize(horizontal: false, vertical: true).disabled(mobile.starting)
     }

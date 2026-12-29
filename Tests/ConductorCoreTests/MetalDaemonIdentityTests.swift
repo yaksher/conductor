@@ -31,6 +31,8 @@ final class MetalDaemonIdentityTests: XCTestCase {
                         "CFBundlePackageType": "APPL"]
             try PropertyListEncoder().encode(info).write(to: contents.appending(path: "Info.plist"))
             XCTAssertEqual(ConductorInstallation.Family.enclosing(app), index == 0 ? .metal : nil)
+            if index == 0 { XCTAssertEqual(try MobileListenerLock.family(enclosing: app), .metal) }
+            else { XCTAssertThrowsError(try MobileListenerLock.family(enclosing: app)) }
         }
     }
 

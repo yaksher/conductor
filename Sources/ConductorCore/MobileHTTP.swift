@@ -5,6 +5,7 @@ import Network
 /// credentials, path prefixes and aliases that browsers serialize differently.
 struct MobileOrigin {
     let value: String
+    let host: String
     let authority: String
     let port: UInt16
 
@@ -33,6 +34,7 @@ struct MobileOrigin {
             }
             canonicalHost = host
         }
+        self.host = canonicalHost
         self.port = port
         authority = canonicalHost + (port == 443 ? "" : ":\(port)")
         value = "https://" + authority
@@ -190,8 +192,9 @@ enum MobileHTTPError: Int, Error {
 }
 
 struct MobileHTTPResponse {
-    static let cookie = "__Host-ConductorMobile"
-    static let refreshCookie = "__Host-ConductorRefresh"
+    private static let prefix = ConductorInstallation.frontend == .metal ? "__Host-ConductorMetal" : "__Host-Conductor"
+    static let cookie = prefix + "Mobile"
+    static let refreshCookie = prefix + "Refresh"
     var body: Data
     var contentType = "application/json"
     var error: MobileHTTPError?

@@ -106,7 +106,7 @@ struct ProjectBar: View {
                 .buttonStyle(HoverStyle())
                 .foregroundStyle(studio.mobile.allowsApprovals ? Color.warn : Color.brand)
                 .accessibilityLabel("Mobile control on, \(studio.mobile.devices.count) paired devices")
-                .help("Manage mobile control for this Mac")
+                .help("Manage mobile control for all Conductor projects")
             }
             if project.snapshot.activeCount > 0 {
                 Button { project.select(.overview) } label: {

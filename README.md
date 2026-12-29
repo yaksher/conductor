@@ -138,7 +138,7 @@ Choose **Project → Multiplayer…** to host a project or join from another Mac
 
 ## Control from a phone
 
-Open **Conductor → Mobile Control…** on the Mac to pair the native iOS app or a phone browser. **Pairing grants access to every current and future project hosted by that edition**, including hidden and background projects. Phones can read chats, change tickets and direct agents using the Mac’s account and permissions. Mobile control, command approvals and native Terminal access start off. Terminal requires a separate grant per device and gives full shell access as the Mac user. Choose **Stop Mobile Control** to revoke all devices for that edition.
+To pair the native iOS app or a phone browser, open **Conductor → Mobile Control…** in Standard or **File → Mobile Control…** in Metal. **Pairing grants access to every current and future project hosted by that edition**, including hidden and background projects. Phones can read chats, change tickets and direct agents using the Mac’s account and permissions. Mobile control, command approvals and native Terminal access start off. Terminal requires a separate grant per device and gives full shell access as the Mac user. Choose **Stop Mobile Control** to revoke all devices for that edition.
 
 The [mobile setup guide](docs/mobile.md) covers building the iOS app, trusted HTTPS, pairing, Terminal and revocation. Give each edition a dedicated hostname because browser cookies are shared across ports.
 

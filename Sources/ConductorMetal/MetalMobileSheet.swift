@@ -54,6 +54,8 @@ final class MetalMobileSheet: NSView, NSTextFieldDelegate {
     private var includeCode = false
     private var copied = false
     private var confirmingStop = false
+    private weak var terminalDialog: Dialog?
+    private var dismissing = false
     private var displayedExpiry: Date?
     private weak var countdown: NSTextField?
     private var expiryTimer: Task<Void, Never>?
@@ -91,10 +93,20 @@ final class MetalMobileSheet: NSView, NSTextFieldDelegate {
             render()
         }
         dialog.problem(control.error ?? "")
-        control.dismissSheet = { [weak dialog] in dialog?.dismiss() }
+        control.dismissSheet = { [weak self, weak dialog] in
+            self?.dismissing = true
+            if let confirmation = self?.terminalDialog {
+                // Let the child detach before ending its parent sheet.
+                confirmation.dismiss()
+            } else {
+                dialog?.dismiss()
+            }
+        }
         render()
         if !control.running { dialog.focus = address }
         dialog.present([], close: "Done", parent: parent) { [self] _ in
+            dismissing = true
+            terminalDialog?.dismiss()
             control.onSheetUpdate = nil
             control.dismissSheet = nil
             control.cancelPairing()
@@ -166,7 +178,7 @@ final class MetalMobileSheet: NSView, NSTextFieldDelegate {
     }
 
     private func setup() {
-        label("Paired phones can read chats, tickets and board posts, send instructions, steer agents and interrupt work using your Mac’s account and permissions.", 0, 28, 530, 49, .labelColor)
+        label("Paired phones can read chats and board posts, change tickets and direct or interrupt work using your Mac’s account and permissions. This includes hidden and background projects.", 0, 28, 530, 49, .labelColor)
         let tabs = NSSegmentedControl(labels: ["HTTPS proxy", "Direct TLS"], trackingMode: .selectOne,
                                       target: self, action: #selector(changeConnectionMode))
         tabs.selectedSegment = direct ? 1 : 0
@@ -276,17 +288,17 @@ final class MetalMobileSheet: NSView, NSTextFieldDelegate {
             button("Retry Cancellation", #selector(cancelCode), 345, y, 185).isEnabled = !busy
             y += 40
         } else {
-            label("Session length", 0, y + 6, 105, 19, .labelColor, bold: true)
+            label("Renewal window", 0, y + 6, 118, 19, .labelColor, bold: true)
             let picker = NSPopUpButton()
             picker.addItems(withTitles: MobileSessionDuration.allCases.map(\.renewalLabel))
             picker.selectItem(at: MobileSessionDuration.allCases.firstIndex(of: duration) ?? 0)
-            picker.setAccessibilityLabel("Session length")
+            picker.setAccessibilityLabel("Renewal window")
             picker.target = self
             picker.action = #selector(changeDuration)
             picker.isEnabled = enabled
-            place(picker, 110, y, 142, 28)
+            place(picker, 122, y, 142, 28)
             button("Pair a Phone", #selector(pair), 385, y, 145)
-            label("The phone can renew for the same duration before expiry.", 0, y + 32, 530, 20)
+            label("Each renewal resets this window. Access can continue until you revoke it.", 0, y + 32, 530, 20)
             y += 58
         }
         label("Paired devices (\(control.devices.count))", 0, y, 530, 19, .labelColor, bold: true)
@@ -358,19 +370,18 @@ final class MetalMobileSheet: NSView, NSTextFieldDelegate {
               let device = control.devices.first(where: { $0.id.uuidString == sender.identifier?.rawValue }),
               device.isNative else { return }
         guard enable else { control.disableTerminal(device.id); return }
-        guard let request = TerminalGrant(device) else { return }
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = "Allow full shell access for device \(request.shortID)?"
-        alert.informativeText = """
-        Compare this ID with the one on your phone. This device can run commands as your Mac user, read or delete files, and access data outside Conductor projects without command approval.
-
-        Turning Terminal off, revoking the device or ending its session closes the shell. Deliberately detached processes can continue running.
-        """
-        alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Allow Terminal").hasDestructiveAction = true
-        alert.beginSheetModal(for: window) { [weak self] response in
-            guard response == .alertSecondButtonReturn, let self, self.window?.sheetParent != nil else { return }
+        guard let request = TerminalGrant(device), terminalDialog == nil, !dismissing,
+              let parent = window.sheetParent, window.attachedSheet == nil else { return }
+        let confirmation = Dialog("Allow full shell access for device \(request.shortID)?",
+                                  icon: "exclamationmark.triangle", width: 530)
+        confirmation.label(MobileDevice.terminalWarning)
+        terminalDialog = confirmation
+        confirmation.present(["Allow Terminal"], cautious: true, parent: window) { [weak self, weak window, weak parent] choice in
+            guard let self else { return }
+            terminalDialog = nil
+            if dismissing { control.dismissSheet?(); return }
+            guard choice == 0, let parent, let window, self.window === window,
+                  window.sheetParent === parent, parent.attachedSheet === window else { return }
             control.allowTerminal(request)
         }
     }

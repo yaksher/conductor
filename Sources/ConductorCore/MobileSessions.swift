@@ -24,6 +24,12 @@ public struct MobileDevice: Codable, Identifiable, Sendable, Equatable {
     public fileprivate(set) var lastSeen: Date
     public let isNative: Bool
     public fileprivate(set) var allowsTerminal = false
+
+    package static let terminalWarning = """
+    Compare this ID with the one on your phone. This device can run commands as your Mac user and read or delete files outside Conductor projects without command approval.
+
+    Turning Terminal off, revoking the device or ending its session closes the shell. Deliberately detached processes can continue running.
+    """
 }
 
 /// The listener authenticates before invoking either a local test session or

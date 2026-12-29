@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import Security
 import XCTest
 @testable import ConductorCore
 
@@ -13,6 +14,48 @@ final class MobileServerTests: XCTestCase {
                     "https://host:abc", "https://%68ost", "https://host..example", "https://host.",
                     "https://127.1", "https://2130706433", "https://host\r\nHost: bad"] {
             XCTAssertThrowsError(try MobileOrigin(bad), bad)
+        }
+    }
+
+    @MainActor
+    func testOfflineTLSChecksTrustAndExactDNSOrIPAddress() throws {
+        // Create a short-lived, private fixture. Never import it into a Keychain
+        // or change system trust, and never start a public listener.
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let config = root.appending(path: "fixture.cnf")
+        try """
+        [req]
+        distinguished_name = name
+        prompt = no
+        x509_extensions = server
+        [name]
+        CN = mac.example
+        [server]
+        subjectAltName = DNS:mac.example,IP:192.0.2.1,IP:2001:db8::1
+        extendedKeyUsage = serverAuth
+        """.write(to: config, atomically: true, encoding: .utf8)
+        let process = Process()
+        process.executableURL = URL(filePath: "/usr/bin/openssl")
+        process.environment = ["HOME": root.path]
+        process.arguments = ["req", "-x509", "-nodes", "-newkey", "rsa:2048", "-sha256", "-days", "1",
+                             "-config", config.path, "-keyout", "/dev/null", "-outform", "DER"]
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0)
+        let certificate = try XCTUnwrap(SecCertificateCreateWithData(nil, data as CFData))
+        for host in ["mac.example", "192.0.2.1", "[2001:db8::1]", "other.example", "192.0.2.2", "[2001:db8::2]"] {
+            let origin = try MobileOrigin("https://" + host + ":8443")
+            let trust = try MobileServer.tlsTrust(certificate, origin: origin)
+            XCTAssertFalse(SecTrustEvaluateWithError(trust, nil))
+            XCTAssertEqual(SecTrustSetAnchorCertificates(trust, [certificate] as CFArray), errSecSuccess)
+            XCTAssertEqual(SecTrustSetAnchorCertificatesOnly(trust, true), errSecSuccess)
+            XCTAssertEqual(SecTrustEvaluateWithError(trust, nil), ["mac.example", "192.0.2.1", "[2001:db8::1]"].contains(host), host)
         }
     }
 
@@ -129,14 +172,29 @@ final class MobileServerTests: XCTestCase {
         XCTAssertNil(try check(raw(cookie: "__Host-ConductorMobile=a; __Host-ConductorMobile=b")).token)
     }
 
+    func testBrowserHostnameLockIgnoresPortAndReleasesOnStop() throws {
+        let fixture = try ProjectFixture()
+        defer { withExtendedLifetime(fixture) {} }
+        func reserve(_ origin: String) throws -> MobileListenerLock {
+            try MobileListenerLock(support: fixture.folder, origin: MobileOrigin(origin))
+        }
+        for (first, alias) in [("HTTPS://Mac.Example:443/", "https://mac.example:9443"),
+                               ("https://[0:0:0:0:0:0:0:1]", "https://[::1]:8443")] {
+            do {
+                let lock = try reserve(first)
+                defer { withExtendedLifetime(lock) {} }
+                XCTAssertThrowsError(try reserve(alias)) {
+                    XCTAssertTrue($0.localizedDescription.contains("different hostname"))
+                }
+                XCTAssertNoThrow(try reserve("https://metal.example"))
+            }
+            XCTAssertNoThrow(try reserve(alias))
+        }
+    }
+
     func testListenerLockRejectsUnsafeFilesAndCompetingInstallations() throws {
         let fixture = try ProjectFixture()
         let support = fixture.folder
-        typealias Family = MobileListenerLock.Family
-        XCTAssertEqual(try Family.identify(id: "local.conductor.desktop", executable: "Conductor"), .desktop)
-        XCTAssertEqual(try Family.identify(id: "local.conductor.metal", executable: "ConductorMetal"), .metal)
-        XCTAssertThrowsError(try Family.identify(id: "local.conductor.metal", executable: "Conductor"))
-        XCTAssertThrowsError(try Family.identify(id: nil, executable: nil))
         let path = support.appending(path: "Conductor/local.conductor.desktop.MobileListener.lock")
         let files = FileManager.default
         let other = support.appending(path: "other")
@@ -371,6 +429,8 @@ final class MobileServerTests: XCTestCase {
         try await server.start(origin: "https://mac.example", port: port, identity: nil) { MobileControlSession(engine: engine) }
         XCTAssertGreaterThanOrEqual(start.duration(to: .now), .seconds(1))
         defer { server.stop() }
+        let otherPort = try MobileOrigin("https://mac.example:8443")
+        XCTAssertThrowsError(try MobileListenerLock(support: fixture.folder, origin: otherPort))
         XCTAssertThrowsError(try MobileListenerLock(support: fixture.folder))
         func send(_ request: String, _ status: Int) async throws -> String {
             let response = try await Task.detached { try Self.loopback(port, request) }.value
@@ -425,6 +485,7 @@ final class MobileServerTests: XCTestCase {
         _ = try server.issuePairing()
         server.stop()
         XCTAssertFalse(server.isRunning)
+        XCTAssertNoThrow(try MobileListenerLock(support: fixture.folder, origin: otherPort))
         XCTAssertNoThrow(try MobileListenerLock(support: fixture.folder))
         XCTAssertTrue(server.devices.isEmpty)
         XCTAssertNil(server.pairingExpiresAt)
