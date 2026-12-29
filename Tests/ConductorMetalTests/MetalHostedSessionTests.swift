@@ -26,7 +26,7 @@ final class MetalHostedSessionTests: XCTestCase {
             return .ok
         }
         let projects = MetalProjects(attach: { desktop, _ in Session(desktop, client: client) },
-                                     mobileRunning: { _ in false })
+                                     mobileRunning: { false })
         let session = try await projects.open(desktop, location: location, history: false)
         XCTAssertTrue(session.engine?.client === client)
         XCTAssertFalse(session.canOpenConversation(Agent.mainID))
@@ -70,10 +70,14 @@ final class MetalHostedSessionTests: XCTestCase {
                 return .snapshot(state)
             }
             return Session(desktop, client: client)
-        }, mobileRunning: { id in
+        }, mobileRunning: {
             if stalled.withLock({ $0 }) { try await Task.sleep(for: .seconds(5)) }
-            return id == parked.id && mobile.withLock { $0 }
+            return mobile.withLock { $0 }
         })
+        mobile.withLock { $0 = true }
+        let noProjectActive = await projects.hasActiveWork()
+        XCTAssertTrue(noProjectActive)
+        mobile.withLock { $0 = false }
         let first = try await projects.open(desktop, location: parked, history: false)
         await projects.park(first)
         _ = try await projects.open(desktop, location: current, history: false)

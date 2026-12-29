@@ -59,6 +59,11 @@ extension Surface {
                fill:ink,tint:.background,weight:true)
         button(Rect(x:w/2+5,y:y+174,width:138,height:32),.setup,"New Project…","plus",
                fill:.panel,weight:true)
+        if let mobile = mobileControl {
+            button(Rect(x:w/2-110,y:y+210,width:220,height:29), .mobile,
+                   mobile.statusUnavailable ? "Mobile Control · Unavailable" : mobile.running ? "Mobile Control · On" : "Mobile Control…", "iphone",
+                   tint: mobile.statusUnavailable ? .warn : mobile.running ? accent : muted)
+        }
         if count > 0 {
             canvas.label("Recent projects",x+8,y+246,420,12,muted,bold:true)
             for (i,path) in recent.prefix(count).enumerated() {
@@ -209,18 +214,18 @@ extension Surface {
             if !remoteMode { trailing(.inspector, "sidebar.right", tint: inspectorVisible && !sideChatVisible ? accent : muted) }
             if !narrow && !sample && !remoteMode { trailing(.inspect(.changes), "doc.text.magnifyingglass") }
         } else if !sample { trailing(.page(.refresh), "arrow.clockwise") }
+        if let mobile = mobileControl, mobile.running {
+            let tint = mobile.allowsApprovals || mobile.devices.contains(where: \.allowsTerminal) ? MetalColor.warn : accent
+            if compact { trailing(.mobile, "iphone", tint: tint) }
+            else {
+                right -= 60
+                button(Rect(x: right, y: 10, width: 60, height: 29), .mobile,
+                       String(mobile.devices.count), "iphone", tint: tint)
+                right -= gap
+            }
+        }
         if live {
             if !remoteMode {
-                if let mobile = mobileControl, mobile.running {
-                    let tint = mobile.allowsApprovals ? MetalColor.warn : accent
-                    if compact { trailing(.mobile, "iphone", tint: tint) }
-                    else {
-                        right -= 60
-                        button(Rect(x: right, y: 10, width: 60, height: 29), .mobile,
-                               String(mobile.devices.count), "iphone", tint: tint)
-                        right -= gap
-                    }
-                }
                 trailing(.pause, snapshot.state.paused ? "play" : "pause")
             }
             trailing(.sideChat(.toggle), "bubble.left.and.bubble.right", tint: sideChatVisible ? accent : muted)
