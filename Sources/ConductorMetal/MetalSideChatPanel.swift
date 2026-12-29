@@ -84,10 +84,9 @@ extension Surface {
 
     private func sideMessage(_ chat: SideChat, _ message: SideChat.Message, x: CGFloat, y: CGFloat,
                              width: CGFloat, measure: Bool) -> CGSize {
-        if chat.allowsMarkdown(message) {
-            return richLabel(message.text, x, y, width, 14, measure: measure, agentID: chat.parentID)
-        }
-        return canvas.label(chat.displayedText(message), x, y, width, 14, ink, wrap: true, measure: measure)
+        richLabel(chat.displayedText(message), x, y, width, 14, measure: measure,
+                  agentID: chat.parentID, messageID: message.id,
+                  style: chat.allowsMarkdown(message) ? .prose : .literal)
     }
 
     private func drawSideMessages(_ chat: SideChat, _ rect: Rect) {

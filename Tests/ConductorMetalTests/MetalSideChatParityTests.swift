@@ -4,6 +4,33 @@ import XCTest
 @testable import ConductorMetal
 
 final class MetalSideChatParityTests: XCTestCase {
+    @MainActor func testIdenticalRepliesUseSeparateSelectionScopes() throws {
+        _ = NSApplication.shared
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Metal unavailable") }
+        let canvas = try Canvas(device)
+        let surface = Surface(canvas: canvas)
+        var chat = SideChat(title: "Questions", context: "", approvalID: nil, model: .init())
+        chat.messages = [.init(isUser: false, text: "**Repeated**"), .init(isUser: false, text: "**Repeated**")]
+        surface.snapshot.sideChats = [chat]
+        surface.sideChat.show(chat.id, in: surface)
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm,
+                                                                   width: 420, height: 680, mipmapped: false)
+        descriptor.usage = .renderTarget
+        let texture = try XCTUnwrap(device.makeTexture(descriptor: descriptor))
+        let command = try XCTUnwrap(canvas.render(texture, scale: 1) {
+            surface.drawSideChat(CGRect(x: 0, y: 0, width: 420, height: 680))
+        })
+        command.waitUntilCompleted()
+        XCTAssertEqual(command.status, .completed)
+        let regions = canvas.selection.regions
+        XCTAssertEqual(regions.count, 2)
+        let first = try XCTUnwrap(regions.first)
+        let last = try XCTUnwrap(regions.last)
+        XCTAssertNotNil(first.key.row)
+        XCTAssertNotEqual(first.key.row, last.key.row)
+        XCTAssertTrue(surface.beginRichSelection(at: CGPoint(x: first.visible.midX, y: first.visible.midY)))
+    }
+
     func testSwitchingModelKeepsOnlyCompatiblePreferences() {
         let chat = SideChat(title: "", context: "", approvalID: nil,
                             model: .init(model: "old", effort: "high", fastMode: true))
