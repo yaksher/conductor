@@ -17,9 +17,10 @@
     "ios-review",
     "phone-metal",
     "phone-terminal",
-    "ios-terminal"
+    "ios-terminal",
+    "phone-docs"
   ],
-  "details" : "Verify integrated service, app, TLS, token rotation, rate limiting and isolation offline with isolated fixtures. Build Mac and iOS. Update docs and tests. Verify app-scoped isolation across Metal/standard, terminal PTY lifecycle/consent/expiry and iOS interaction. Disambiguate duplicate names in browser project picker.",
+  "details" : "Verify integrated service, app, TLS, token rotation, rate limiting and isolation offline with isolated fixtures. Build Mac and iOS. Update docs and tests. Verify app-scoped isolation across Metal/standard, terminal PTY lifecycle/consent/expiry and iOS interaction. Disambiguate duplicate names in browser project picker. Review docs by phone-docs. Reuse ConductorInstallation.Family.enclosing for lock identity fail closed unknown bundled app. Correct ProjectBar help to Conductor scope. Check browser hostname isolation.",
   "id" : "phone-integrate",
   "labels" : [
 
@@ -27,5 +28,5 @@
   "parentID" : "phone-global",
   "status" : "todo",
   "title" : "Combined remote integration and release validation",
-  "updatedAt" : "2026-12-29T18:51:31.394Z"
+  "updatedAt" : "2026-12-29T18:56:55.770Z"
 }

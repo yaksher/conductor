@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T18:56:55.770Z",
+  "dependencies" : [
+
+  ],
+  "details" : "Own docs/mobile.md and root README.md mobile references only. Verify sources against shared checkout, document standard TLS and trust, dedicated hostnames per edition for cookie isolation, per-app 1s auth budget semantics, ≤7 day rolling expiry, no automatic mutation replay, native iOS build and pairing, consent, session interruption, revocation and shell account boundaries.",
+  "id" : "phone-docs",
+  "labels" : [
+
+  ],
+  "parentID" : "phone-global",
+  "status" : "todo",
+  "title" : "Document native iOS, terminal and app-specific pairing",
+  "updatedAt" : "2026-12-29T18:56:55.771Z"
+}
