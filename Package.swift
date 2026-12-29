@@ -5,6 +5,7 @@ let package = Package(
     name: "Conductor",
     platforms: [.macOS(.v14)],
     products: [
+        .executable(name: "ConductorMetal", targets: ["ConductorMetal"]),
         .executable(name: "Conductor", targets: ["ConductorApp"]),
         .executable(name: "ConductorHost", targets: ["ConductorHost"]),
         .executable(name: "ConductorManagement", targets: ["ConductorManagement"]),
@@ -16,6 +17,7 @@ let package = Package(
     targets: [
         .target(name: "ConductorCore", resources: [.copy("MobileWeb")]),
         .target(name: "ConductorKit", dependencies: ["ConductorCore", .product(name: "SwiftMath", package: "SwiftMath")]),
+        .executableTarget(name: "ConductorMetal", dependencies: ["ConductorCore"]),
         .executableTarget(name: "ConductorApp", dependencies: ["ConductorKit", "ConductorCore"]),
         .executableTarget(name: "ConductorHost", dependencies: ["ConductorCore"]),
         .executableTarget(name: "ConductorManagement", dependencies: ["ConductorCore"]),

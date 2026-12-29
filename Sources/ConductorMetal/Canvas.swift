@@ -1,0 +1,198 @@
+import AppKit
+import MetalKit
+import ConductorCore
+
+typealias Rect = CGRect
+typealias V4 = SIMD4<Float>
+
+private let shader = """
+#include <metal_stdlib>
+using namespace metal;
+struct Quad { float4 box, color, shape, clip; };
+struct Vertex { float4 pos [[position]]; float2 uv; float2 point; float4 color; float4 shape; float4 clip; };
+vertex Vertex vertexMain(uint i [[vertex_id]], constant Quad &q [[buffer(0)]], constant float2 &size [[buffer(1)]]) {
+    float2 uv = float2(i & 1, i >> 1);
+    float2 p = q.box.xy + uv*q.box.zw;
+    return {float4((p/size*2-1)*float2(1,-1),0,1), uv, p, q.color, q.shape, q.clip};
+}
+fragment float4 fragmentMain(Vertex v [[stage_in]], texture2d<float> image [[texture(0)]]) {
+    if (any(v.point < v.clip.xy) || any(v.point >= v.clip.zw)) discard_fragment();
+    if (v.shape.w > 0) {
+        constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
+        return image.sample(s,v.uv)*v.color;
+    }
+    float radius = v.shape.z;
+    float2 d = abs(v.uv-0.5)*v.shape.xy - v.shape.xy*0.5 + radius;
+    float dist = length(max(d,0.0)) + min(max(d.x,d.y),0.0) - radius;
+    float a = v.color.a * saturate(0.5 - dist / max(fwidth(dist),0.01));
+    return float4(v.color.rgb*a, a);
+}
+"""
+
+private struct Quad {
+    var box, color, shape, clip: V4
+}
+
+private struct LabelKey: Hashable {
+    var text: String
+    var width, size: CGFloat
+    var bold, wrap, icon: Bool
+    var scale: CGFloat
+}
+
+private final class Tile {
+    let texture: MTLTexture
+    let size: CGSize
+    var used: Int
+    var bytes: Int { texture.width * texture.height * 4 }
+    init(_ texture: MTLTexture, scale: CGFloat, frame: Int) {
+        self.texture = texture
+        size = CGSize(width: CGFloat(texture.width)/scale, height: CGFloat(texture.height)/scale)
+        used = frame
+    }
+}
+
+/// Metal owns compositing and clipping. AppKit shapes each unique text run once,
+/// including fallback fonts and emoji. No view hierarchy or full-window bitmap.
+@MainActor final class Canvas {
+    let device: MTLDevice
+    private let queue: MTLCommandQueue
+    private let pipeline: MTLRenderPipelineState
+    private let white: MTLTexture
+    private var encoder: MTLRenderCommandEncoder!
+    private var cache = [LabelKey: Tile]()
+    private var cost = 0
+    private(set) var frame = 0
+    private(set) var misses = 0
+    private(set) var size = CGSize.zero
+    var scale: CGFloat = 1
+    var clip = Rect.zero
+    private let limit = 64 * 1024 * 1024
+
+    init(_ device: MTLDevice) throws {
+        self.device = device
+        guard let queue = device.makeCommandQueue(),
+              let fallback = device.makeTexture(descriptor: .texture2DDescriptor(pixelFormat: .bgra8Unorm,
+                    width: 1, height: 1, mipmapped: false)) else { throw ConductorError("Metal resources unavailable.") }
+        self.queue = queue
+        white = fallback
+        let lib = try device.makeLibrary(source: shader, options: nil)
+        let desc = MTLRenderPipelineDescriptor()
+        desc.vertexFunction = lib.makeFunction(name: "vertexMain")
+        desc.fragmentFunction = lib.makeFunction(name: "fragmentMain")
+        let color = desc.colorAttachments[0]!
+        color.pixelFormat = .bgra8Unorm
+        color.isBlendingEnabled = true
+        color.sourceRGBBlendFactor = .one
+        color.destinationRGBBlendFactor = .oneMinusSourceAlpha
+        color.sourceAlphaBlendFactor = .one
+        color.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+        pipeline = try device.makeRenderPipelineState(descriptor: desc)
+    }
+
+    @discardableResult
+    func render(_ target: MTLTexture, scale: CGFloat, drawable: CAMetalDrawable? = nil,
+                scene: () -> Void) -> MTLCommandBuffer? {
+        self.scale = scale
+        size = .init(width: CGFloat(target.width)/scale, height: CGFloat(target.height)/scale)
+        clip = Rect(origin: .zero, size: size)
+        let pass = MTLRenderPassDescriptor()
+        let color = pass.colorAttachments[0]!
+        color.texture = target
+        color.loadAction = .clear
+        color.clearColor = MTLClearColorMake(0.071,0.078,0.094,1)
+        color.storeAction = .store
+        guard let command = queue.makeCommandBuffer(),
+              let enc = command.makeRenderCommandEncoder(descriptor: pass) else { return nil }
+        frame += 1
+        encoder = enc
+        enc.setRenderPipelineState(pipeline)
+        var dimensions = SIMD2<Float>(Float(size.width),Float(size.height))
+        enc.setVertexBytes(&dimensions, length: 8, index: 1)
+        scene()
+        enc.endEncoding()
+        encoder = nil
+        if let drawable { command.present(drawable) }
+        command.commit()
+        if cost > limit || cache.count > 2400 {
+            for (key,tile) in cache.sorted(by: { $0.value.used < $1.value.used }) {
+                if cost < limit*3/4 && cache.count <= 1800 { break }
+                cache[key] = nil
+                cost -= tile.bytes
+            }
+        }
+        return command
+    }
+
+    func box(_ r: Rect, _ rgb: Int, _ radius: CGFloat = 0, image: MTLTexture? = nil) {
+        guard !r.isEmpty, clip.intersects(r) else { return }
+        let tint = V4(Float(rgb >> 16 & 255)/255, Float(rgb >> 8 & 255)/255, Float(rgb & 255)/255, 1)
+        var q = Quad(box: V4(Float(r.minX),Float(r.minY),Float(r.width),Float(r.height)), color: tint,
+                     shape: V4(Float(r.width), Float(r.height), Float(radius), image == nil ? 0 : 1),
+                     clip: V4(Float(clip.minX),Float(clip.minY),Float(clip.maxX),Float(clip.maxY)))
+        encoder.setVertexBytes(&q, length: MemoryLayout<Quad>.stride, index: 0)
+        encoder.setFragmentTexture(image ?? white, index: 0)
+        encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+    }
+
+    @discardableResult
+    func label(_ text: String, _ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ pt: CGFloat = 14,
+               _ color: Int = 0xe9ebf2, bold: Bool = false, wrap: Bool = false,
+               icon: Bool = false, measure: Bool = false) -> CGSize {
+        guard width > 0, !text.isEmpty else { return .zero }
+        let key = LabelKey(text: text, width: floor(width), size: pt, bold: bold, wrap: wrap, icon: icon, scale: scale)
+        let tile: Tile
+        if let existing = cache[key] { tile = existing }
+        else {
+            guard let next = makeTile(key) else { return .zero }
+            cache[key] = next
+            cost += next.bytes
+            misses += 1
+            tile = next
+        }
+        tile.used = frame
+        if !measure {
+            let origin = CGPoint(x: (x*scale).rounded()/scale, y: (y*scale).rounded()/scale)
+            box(Rect(origin: origin, size: tile.size), color, image: tile.texture)
+        }
+        return tile.size
+    }
+
+    private func makeTile(_ key: LabelKey) -> Tile? {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = key.wrap ? .byWordWrapping : .byTruncatingTail
+        paragraph.lineSpacing = key.wrap ? 3 : 0
+        let font = NSFont.systemFont(ofSize: key.size, weight: key.bold ? .semibold : .regular)
+        let string = NSAttributedString(string: key.text, attributes: [.font: font, .foregroundColor: NSColor.white,
+                                                                        .paragraphStyle: paragraph])
+        let options: NSString.DrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading, .truncatesLastVisibleLine]
+        let maxSize = CGSize(width: max(1,key.width), height: key.wrap ? 2048 : ceil(key.size*1.45))
+        let bounds = string.boundingRect(with: maxSize, options: options)
+        let w = Int(ceil((key.icon ? key.size : min(maxSize.width, ceil(bounds.width)+2))*scale))
+        let h = Int(ceil((key.icon ? key.size : min(maxSize.height, ceil(bounds.height)+2))*scale))
+        guard w > 0, h > 0, let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
+                  bytesPerRow: w*4, space: CGColorSpaceCreateDeviceRGB(),
+                  bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue),
+              let data = context.data else { return nil }
+        context.translateBy(x: 0, y: CGFloat(h))
+        context.scaleBy(x: scale, y: -scale)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+        let rect = Rect(x:0,y:0,width:CGFloat(w)/scale,height:CGFloat(h)/scale)
+        if key.icon, let icon = NSImage(systemSymbolName: key.text, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(paletteColors: [.white])) {
+            let ratio = min(rect.width/icon.size.width, rect.height/icon.size.height)
+            let iw = icon.size.width*ratio, ih = icon.size.height*ratio
+            icon.draw(in: Rect(x:(rect.width-iw)/2,y:(rect.height-ih)/2,width:iw,height:ih),
+                      from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        } else {
+            string.draw(with: rect, options: options)
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: w, height: h, mipmapped: false)
+        desc.storageMode = .shared
+        guard let texture = device.makeTexture(descriptor: desc) else { return nil }
+        texture.replace(region: MTLRegionMake2D(0,0,w,h), mipmapLevel: 0, withBytes: data, bytesPerRow: w*4)
+        return Tile(texture, scale: scale, frame: frame)
+    }
+}
