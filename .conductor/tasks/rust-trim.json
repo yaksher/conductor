@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-a99130fe-1c7",
   "createdAt" : "2026-12-29T20:06:03.364Z",
   "dependencies" : [
 
@@ -10,5 +11,5 @@
   ],
   "status" : "todo",
   "title" : "Reduce integrated Rust footprint without size optimization or feature regressions",
-  "updatedAt" : "2026-12-29T20:06:03.369Z"
+  "updatedAt" : "2026-12-29T20:06:03.544Z"
 }
