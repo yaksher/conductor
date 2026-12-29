@@ -9,7 +9,7 @@
   "labels" : [
 
   ],
-  "status" : "todo",
+  "status" : "inProgress",
   "title" : "Reduce integrated Rust footprint without size optimization or feature regressions",
-  "updatedAt" : "2026-12-29T20:06:03.544Z"
+  "updatedAt" : "2026-12-29T20:06:03.692Z"
 }
