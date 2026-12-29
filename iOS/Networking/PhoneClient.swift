@@ -218,9 +218,11 @@ actor PhoneClient: PhoneAPI, PhoneTerminalAPI {
         timer?.cancel()
         timer = nil
         removalPending = true
-        try removalMarker.begin()
+        // Even if the filesystem cannot record intent, the Keychain may
+        // still be writable. Never skip deletion for a marker write error.
+        try? removalMarker.begin()
         try vault.clear()
-        try removalMarker.finish()
+        if try removalMarker.isPending() { try removalMarker.finish() }
         removalPending = false
     }
 

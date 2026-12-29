@@ -266,6 +266,23 @@ final class PhoneClientTests: XCTestCase {
         XCTAssertEqual(paths, ["/pair", "/pair"])
     }
 
+    func testMarkerWriteFailureStillDeletesWritableCredential() async throws {
+        let client = try await paired()
+        // Make creation of the marker directory impossible without changing
+        // permissions or exhausting the simulator's actual storage.
+        let obstruction = URL(fileURLWithPath: markerDirectory.path, isDirectory: false)
+        try Data().write(to: obstruction)
+        XCTAssertThrowsError(try PhoneRemovalMarker(directory: markerDirectory).begin())
+        do { try await client.disconnect() }
+        catch { XCTAssertEqual(error as? PhoneClientError, .storage) }
+        XCTAssertNil(vault.read())
+        let info = await client.info()
+        XCTAssertNil(info)
+        try FileManager.default.removeItem(at: obstruction)
+        let restored = try await makeClient().restore()
+        XCTAssertNil(restored)
+    }
+
     func testDisconnectDuringRenewal() async throws {
         let client = try await paired()
         await server.pause()
