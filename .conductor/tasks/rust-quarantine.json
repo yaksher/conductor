@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-ae44c279-491",
   "createdAt" : "2026-12-29T17:34:46.913Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "rust-agents",
   "status" : "todo",
   "title" : "Retire native threads after ambiguous delivery before resuming",
-  "updatedAt" : "2026-12-29T17:34:46.914Z"
+  "updatedAt" : "2026-12-29T17:34:59.273Z"
 }
