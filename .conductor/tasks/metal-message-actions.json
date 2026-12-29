@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T21:55:09.756Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P1. Make pencil and trash discoverable without right-click or hover, ensure hit testing, existing permissions and confirmation. Add focused tests.",
+  "id" : "metal-message-actions",
+  "labels" : [
+
+  ],
+  "parentID" : "metal-message-controls",
+  "status" : "todo",
+  "title" : "Expose Edit and Delete on the Metal message action strip",
+  "updatedAt" : "2026-12-29T21:55:09.757Z"
+}

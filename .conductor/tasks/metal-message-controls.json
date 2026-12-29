@@ -1,0 +1,14 @@
+{
+  "createdAt" : "2026-12-29T21:55:09.756Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P1. Visible actions for eligible messages, preserve revision, queue and confirmation semantics, verify with isolated tests.",
+  "id" : "metal-message-controls",
+  "labels" : [
+
+  ],
+  "status" : "todo",
+  "title" : "Make Metal message editing and deletion discoverable",
+  "updatedAt" : "2026-12-29T21:55:09.757Z"
+}
