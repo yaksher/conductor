@@ -179,10 +179,11 @@ final class MetalMobileTests: XCTestCase {
 
 extension MetalMobileTests {
     private func device(id: UUID = UUID(), native: Bool = true, enabled: Bool = false,
-                        paired: Int = 100, expiry: Date = .distantFuture) throws -> MobileDevice {
+                        paired: Int = 100, expiry: Date = .distantFuture,
+                        lastSeen: Date = Date(timeIntervalSinceReferenceDate: 120)) throws -> MobileDevice {
         let data = try JSONSerialization.data(withJSONObject: [
             "id": id.uuidString, "name": "Same name", "duration": 168, "pairedAt": paired,
-            "expiresAt": expiry.timeIntervalSinceReferenceDate, "lastSeen": 120,
+            "expiresAt": expiry.timeIntervalSinceReferenceDate, "lastSeen": lastSeen.timeIntervalSinceReferenceDate,
             "isNative": native, "allowsTerminal": enabled
         ])
         return try JSONDecoder().decode(MobileDevice.self, from: data)
@@ -298,7 +299,12 @@ extension MetalMobileTests {
         _ = NSApplication.shared
         let fixture = MobileFixture()
         fixture.running = true
-        fixture.devices = try [device(), device(native: false), device(enabled: true)]
+        let now = Date()
+        fixture.devices = try [(true, false), (false, false), (true, true)].enumerated().map { index, kind in
+            let seen = now.addingTimeInterval(-Double(index + 1) * 600)
+            return try device(native: kind.0, enabled: kind.1, paired: Int(seen.timeIntervalSinceReferenceDate) - 3600,
+                              expiry: seen.addingTimeInterval(7 * 86400), lastSeen: seen)
+        }
         let control = MetalMobileControl(client: fixture, notifications: NotificationCenter())
         let parent = NSWindow(contentRect: .init(x: 0, y: 0, width: 650, height: 560),
                               styleMask: [.titled], backing: .buffered, defer: false)
