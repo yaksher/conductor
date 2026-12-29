@@ -1,0 +1,15 @@
+{
+  "createdAt" : "2026-12-29T21:24:01.552Z",
+  "dependencies" : [
+
+  ],
+  "details" : "P1. Show ready chat immediately or plain chat background during pending loads. Preserve real empty states. Test rapid switches and delayed loads.",
+  "id" : "desktop-switch",
+  "labels" : [
+
+  ],
+  "parentID" : "desktop-polish",
+  "status" : "todo",
+  "title" : "Prevent centered title flash when switching chats",
+  "updatedAt" : "2026-12-29T21:24:01.554Z"
+}
