@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-473dbf3d-e90",
   "createdAt" : "2026-12-29T17:36:01.861Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "rust-agents",
   "status" : "todo",
   "title" : "Isolate uncertain delivery to the affected managed session",
-  "updatedAt" : "2026-12-29T17:36:01.862Z"
+  "updatedAt" : "2026-12-29T17:36:09.657Z"
 }
