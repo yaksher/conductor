@@ -1,0 +1,111 @@
+"""Run against the built dylib with disposable homes and no inherited credentials."""
+import base64
+import ctypes as c
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+
+
+def check(library, mode):
+    bridge = c.CDLL(library)
+    start = bridge.conductor_codex_open
+    start.restype = c.c_uint64
+    send = bridge.conductor_codex_send
+    send.argtypes = [c.c_uint64, c.c_char_p, c.c_size_t]
+    recv = bridge.conductor_codex_recv
+    recv.argtypes = [c.c_uint64, c.c_void_p, c.c_size_t, c.POINTER(c.c_size_t), c.c_uint32]
+    close = bridge.conductor_codex_close
+    close.argtypes = [c.c_uint64]
+
+    def write(handle, **frame):
+        data = json.dumps(frame).encode()
+        assert send(handle, data, len(data)) == 0
+
+    events = []
+    def read(handle, wanted):
+        buffer, size = c.create_string_buffer(1024 * 1024), c.c_size_t()
+        for _ in range(100):
+            status = recv(handle, buffer, len(buffer), c.byref(size), 10000)
+            assert status == 0, (mode, status, wanted)
+            frame = json.loads(buffer[:size.value])
+            if frame.get("method") == wanted or frame.get("id") == wanted:
+                return frame
+            assert "method" in frame and "id" not in frame
+            events.append(frame)
+        raise AssertionError("response starvation")
+
+    handles = [start() for _ in range(2 if mode == "local" else 1)]
+    for h in handles:
+        assert h
+        write(h, id="init", method="initialize", params={
+            "clientInfo": {"name": "conductor", "version": "0.1.0"},
+            "capabilities": {"experimentalApi": True, "requiredHumanApproval": True},
+        })
+    for h in handles:
+        init = read(h, "init")
+        if mode != "local":
+            assert "local-only" in init["error"]["message"], init.keys()
+            assert close(h) == 0
+            return
+        assert "userAgent" in init["result"]
+        write(h, method="initialized")
+        write(h, id=2, method="account/read", params={"refreshToken": False})
+        assert read(h, 2)["result"]["account"] is None
+    assert close(handles[0]) == 0
+    h = handles[1]
+    write(h, id=3, method="environment/add", params={})
+    assert "local execution" in read(h, 3)["error"]["message"]
+    # Real ordered notifications without a model. The fixture remains alive
+    # until the steer rejection arrives and we explicitly release stdin.
+    write(h, id=4, method="process/spawn", params={
+        "command": ["/bin/sh", "-c", "printf first; read line; printf second"],
+        "processHandle": "stream", "cwd": str(Path.cwd()),
+        "streamStdin": True, "streamStdoutStderr": True, "timeoutMs": 10000,
+    })
+    spawned = read(h, 4)
+    assert "result" in spawned, spawned
+    first = next((e for e in events if e["method"] == "process/outputDelta"), None)
+    first = first or read(h, "process/outputDelta")
+    assert base64.b64decode(first["params"]["deltaBase64"]) == b"first"
+    write(h, id="steer", method="turn/steer", params={
+        "threadId": "nonexistent", "expectedTurnId": "none",
+        "input": [{"type": "text", "text": "test"}],
+    })
+    error = read(h, "steer")["error"]
+    assert error["code"] == -32600 and "invalid thread id" in error["message"]
+    write(h, id=5, method="process/writeStdin", params={
+        "processHandle": "stream", "closeStdin": True,
+    })
+    assert "result" in read(h, 5)
+    if not any(e["method"] == "process/exited" for e in events):
+        read(h, "process/exited")
+    assert base64.b64decode([e["params"]["deltaBase64"] for e in events
+                             if e["method"] == "process/outputDelta"][-1]) == b"second"
+    assert close(h) == 0
+    time.sleep(0.3)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3:
+        check(*sys.argv[1:])
+    else:
+        for case in ("local", "remote", "mixed"):
+            with tempfile.TemporaryDirectory() as tmp:
+                home = Path(tmp).resolve()
+                env = dict(HOME=str(home), CODEX_HOME=str(home), PATH="/usr/bin:/bin",
+                           HTTP_PROXY="http://127.0.0.1:1", HTTPS_PROXY="http://127.0.0.1:1")
+                (home / "config.toml").write_text(
+                    'cli_auth_credentials_store = "file"\n[analytics]\nenabled = false\n')
+                if case == "remote":
+                    env["CODEX_EXEC_SERVER_URL"] = "ws://127.0.0.1:1"
+                elif case == "mixed":
+                    (home / "environments.toml").write_text(
+                        'include_local = true\ndefault = "local"\n[[environments]]\n'
+                        'id = "remote"\nurl = "ws://127.0.0.1:1"\n')
+                subprocess.run([sys.executable, str(Path(__file__).resolve()),
+                                str(Path(sys.argv[1]).resolve()), case],
+                               cwd=home, env=env, check=True, timeout=45)
+                print(case, "passed")

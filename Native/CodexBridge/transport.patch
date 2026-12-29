@@ -1,0 +1,31 @@
+--- a/app-server/src/in_process.rs
++++ b/app-server/src/in_process.rs
+@@ -763,7 +762,0 @@
+-                                    if let Some(response_tx) =
+-                                        pending_request_responses.remove(&request_id)
+-                                    {
+-                                        let _ = response_tx.send(Err(internal_error(
+-                                            "in-process app-server request processor is closed",
+-                                        )));
+-                                    }
+@@ -778 +771 @@
+-                                    warn!("dropping in-process client notification (queue full)");
++                                    break;
+@@ -832,4 +825,2 @@
+-                                let result = serde_json::to_value(response.result).map_err(|err| {
+-                                    internal_error(format!("failed to serialize response: {err}"))
+-                                });
+-                                let _ = response_tx.send(result);
++                                let Ok(result) = serde_json::to_value(response.result) else { break };
++                                let _ = response_tx.send(Ok(result));
+@@ -887 +878 @@
+-                            if server_notification_requires_delivery(
++                            if args.initialize.client_info.name == "conductor" || server_notification_requires_delivery(
+@@ -933,5 +924,2 @@
+-        for (_, response_tx) in pending_request_responses {
+-            let _ = response_tx.send(Err(internal_error(
+-                "in-process app-server runtime is shutting down",
+-            )));
+-        }
++        // Dropping oneshots reports transport loss without fabricating an RPC rejection.
++        drop(pending_request_responses);
