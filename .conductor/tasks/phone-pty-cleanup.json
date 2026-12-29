@@ -10,7 +10,7 @@
 
   ],
   "parentID" : "phone-global",
-  "status" : "review",
+  "status" : "done",
   "title" : "Restore terminal signal defaults and verify attached job cleanup under daemon conditions",
-  "updatedAt" : "2026-12-29T19:17:41.317Z"
+  "updatedAt" : "2026-12-29T19:17:50.136Z"
 }
