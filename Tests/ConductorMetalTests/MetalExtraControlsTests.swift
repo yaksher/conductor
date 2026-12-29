@@ -38,7 +38,17 @@ final class MetalExtraControlsTests: XCTestCase {
             XCTAssertNotNil(cell.cancelButtonCell?.action)
             XCTAssertFalse(field.cancelButtonBounds.isEmpty)
             XCTAssertFalse(field.searchButtonBounds.isEmpty)
-            XCTAssertFalse(field.searchTextBounds.intersects(field.cancelButtonBounds))
+            // AppKit can overlap the editor and cancel hit regions. Replacing
+            // the images must preserve the native field's layout and action.
+            let reference = NSSearchField(frame: field.frame)
+            reference.controlSize = field.controlSize
+            reference.isBordered = false
+            reference.isBezeled = false
+            reference.drawsBackground = false
+            reference.stringValue = field.stringValue
+            XCTAssertEqual(field.searchTextBounds, reference.searchTextBounds)
+            XCTAssertEqual(field.cancelButtonBounds, reference.cancelButtonBounds)
+            XCTAssertEqual(field.searchButtonBounds, reference.searchButtonBounds)
         }
     }
 }
