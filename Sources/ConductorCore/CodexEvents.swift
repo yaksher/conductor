@@ -22,7 +22,10 @@ struct CodexEventDecoder {
 
     mutating func notification(_ method: String, _ p: JSONValue) -> ProviderEvent? {
         switch method {
-        case "account/updated": return .accountChanged
+        case "account/updated":
+            // Routing discovery can finish after account/read for the same authenticated owner.
+            if p["reason"].string == "workspaceRoutingReady" { return nil }
+            return .accountChanged
         case "account/login/completed":
             return .loginEnded(error: p["success"].bool == true ? nil : (p["error"].string ?? "Sign-in was cancelled."))
         case "account/rateLimits/updated": return .limits(Self.windows(p["rateLimits"]))
