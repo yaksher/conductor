@@ -65,8 +65,8 @@ final class MetalAppearanceTests: XCTestCase {
             XCTAssertEqual(surface.input.string, text)
             let before = canvas.misses
             let pixels = try draw()
-            XCTAssertEqual(pixels[0] & 0xffffff, night ? 0x232325 : 0xffffff)
-            XCTAssertEqual(pixels[315 * texture.width + 680] & 0xffffff, night ? 0x26364a : 0xeaf3ff)
+            XCTAssertEqual(pixels[0] & 0xffffff, night ? 0x121418 : 0xffffff)
+            XCTAssertEqual(pixels[315 * texture.width + 680] & 0xffffff, night ? 0x2b303a : 0xe9eef5)
             if mode != "system" { XCTAssertGreaterThan(canvas.misses, before) }
             let warm = canvas.misses
             XCTAssertTrue(try draw() == pixels)

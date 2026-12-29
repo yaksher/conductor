@@ -26,7 +26,7 @@ extension Surface {
         guard canvas.clip.intersects(r) else { return }
         if let a { hits.append((r.intersection(canvas.clip),a)) }
         let hovered = a != nil && r.contains(hover)
-        if let fill = hovered ? (fill == accent ? MetalColor.hover : fill == ink ? muted : MetalColor.selection) : fill {
+        if let fill = hovered ? (fill == accent ? MetalColor.hover : fill == ink ? muted : MetalColor.controlHover) : fill {
             canvas.box(r,fill, 8)
         }
         if !icon.isEmpty { badge(icon,title.isEmpty ? r.midX-8 : r.minX+10,r.midY-8,16,tint) }
@@ -40,7 +40,7 @@ extension Surface {
         for (i,h) in [8,16,24,13,19,9].enumerated() {
             let height = CGFloat(h)*factor
             canvas.box(Rect(x:x+CGFloat(i)*4.5*factor,y:y-height/2,width:2.6*factor,height:height),
-                       i == 4 ? MetalColor.dim : accent,1.3*factor)
+                       i == 4 ? MetalColor.waveDetail : accent,1.3*factor)
         }
     }
 
@@ -56,7 +56,7 @@ extension Surface {
         centered("Conductor",y+78,34,ink,bold:true)
         centered("Plan with Codex and run agents in local Git worktrees.",y+129,15,muted)
         button(Rect(x:w/2-143,y:y+174,width:139,height:32),.open,"Open Project…","folder",
-               fill:ink,tint:.background,weight:true)
+               fill:accent,tint:dark,weight:true)
         button(Rect(x:w/2+5,y:y+174,width:138,height:32),.setup,"New Project…","plus",
                fill:.panel,weight:true)
         if count > 0 {
@@ -247,7 +247,7 @@ extension Surface {
         }
         if mainThread && !sample && !remoteMode && right-left >= 202 {
             right -= 168
-            canvas.box(Rect(x:right,y:12,width:168,height:25),line,6)
+            canvas.box(Rect(x:right,y:12,width:168,height:25),backplate,6)
             button(Rect(x:right+2,y:13,width:70,height:23),filtered ? nil : .stream,"For You",
                    fill:filtered ? .segment : nil,tint:filtered ? ink : muted,weight:filtered)
             button(Rect(x:right+72,y:13,width:94,height:23),filtered ? .stream : nil,"Full Stream",
