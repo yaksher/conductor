@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-987817ce-a19",
   "createdAt" : "2026-12-29T17:39:20.260Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "metal-parity",
   "status" : "todo",
   "title" : "In-place Overview, Tickets and Message board",
-  "updatedAt" : "2026-12-29T17:39:20.261Z"
+  "updatedAt" : "2026-12-29T17:39:39.290Z"
 }
