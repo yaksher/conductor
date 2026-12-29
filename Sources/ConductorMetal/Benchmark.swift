@@ -82,5 +82,6 @@ extension Surface {
         }
         guard peak < 40 else { throw ConductorError("Viewport visited too many rows") }
         print("Peak rows visited per frame: \(peak)")
+        try RendererSelfTest.run(self)
     }
 }
