@@ -1,0 +1,19 @@
+{
+  "createdAt" : "2026-12-29T17:05:35.506Z",
+  "dependencies" : [
+    "metal-desktop",
+    "metal-actions",
+    "metal-render",
+    "metal-widgets",
+    "metal-package"
+  ],
+  "details" : "P0. Verify main contains all accepted worker commits and no temporary stubs. Resolve cross-file issues, exercise demo and read-only browsing and live engine lifecycle using fixtures only. Build, sign and verify the combined experimental bundle, confirm no SwiftUI linkage, run tests and offscreen performance checks, document limitations. No installation, real projects or live prompts.",
+  "id" : "metal-integrate",
+  "labels" : [
+
+  ],
+  "parentID" : "metal-experiment",
+  "status" : "todo",
+  "title" : "Integrate and verify the complete Metal app",
+  "updatedAt" : "2026-12-29T17:05:35.507Z"
+}
