@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-f7e7d52f-b6d",
   "createdAt" : "2026-12-29T17:42:30.849Z",
   "dependencies" : [
 
@@ -10,5 +11,5 @@
   ],
   "status" : "todo",
   "title" : "Diagnose and fix Luna idle review failure",
-  "updatedAt" : "2026-12-29T17:42:30.850Z"
+  "updatedAt" : "2026-12-29T17:42:39.124Z"
 }
