@@ -11,7 +11,7 @@ final class WidgetLifecycleTests: XCTestCase {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let location = ProjectLocation(root: root, storage: folder.appendingPathComponent("data"))
         try location.requiredSetup()?.initialize()
-        let engine = try await ProjectEngine.open(location)
+        let engine = try await ConductorCore.ProjectEngine.open(location)
         addTeardownBlock {
             await engine.shutdown()
             try FileManager.default.removeItem(at: folder)
@@ -26,7 +26,7 @@ final class WidgetLifecycleTests: XCTestCase {
         let marker = location.root.appendingPathComponent("child.pid")
         for dismissed in [false, true] {
             do {
-                let panel = WidgetPanel(widget: widget, file: nil, engine: engine)
+                let panel = WidgetPanel(widget: widget, file: nil, engine: MetalProject(direct: engine))
                 desktop.widgetPanel = panel
                 panel.show(in: window, review: true) { true }
                 panel.run.performClick(nil)

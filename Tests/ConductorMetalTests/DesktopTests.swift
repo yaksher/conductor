@@ -41,7 +41,7 @@ final class DesktopTests: XCTestCase {
         let location = ProjectLocation(root: root, storage: folder.appendingPathComponent("state"))
         try location.requiredSetup()?.initialize()
         do {
-            let live = try await Session(desktop, location: location, history: false)
+            let live = Session(desktop, direct: try await ConductorCore.ProjectEngine.open(location))
             XCTAssertNotNil(live.engine)
             XCTAssertThrowsError(try ProjectJournal(storage: location.storage))
             let reader = try await Session(desktop, location: location, history: true)
@@ -50,7 +50,7 @@ final class DesktopTests: XCTestCase {
             await reader.shutdown()
             await live.shutdown()
         }
-        let reopened = try await Session(desktop, location: location, history: false)
+        let reopened = Session(desktop, direct: try await ConductorCore.ProjectEngine.open(location))
         await reopened.shutdown()
     }
 
