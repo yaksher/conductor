@@ -1,4 +1,5 @@
 {
+  "assignee" : "worker-dff41f35-007",
   "createdAt" : "2026-12-29T19:14:02.040Z",
   "dependencies" : [
 
@@ -11,5 +12,5 @@
   "parentID" : "phone-global",
   "status" : "todo",
   "title" : "Restore terminal signal defaults and verify attached job cleanup under daemon conditions",
-  "updatedAt" : "2026-12-29T19:14:02.042Z"
+  "updatedAt" : "2026-12-29T19:14:02.222Z"
 }
